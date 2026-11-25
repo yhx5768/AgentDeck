@@ -7116,7 +7116,11 @@ async function historyLoadUntil(targetIndex) {
   if (!state.current || typeof targetIndex !== 'number') return false;
   const sid = state.current.id;
   let guard = 0;
-  while (guard++ < 120) {
+  // Each fetch pulls 500 events (the server's per-page cap) while rendering
+  // still walks one 50-event page at a time. The guard is deliberately
+  // generous: a main-agent hit can be thousands of events behind the hot
+  // window, and a jump to it must survive the full walk.
+  while (guard++ < 600) {
     if (!state.current || state.current.id !== sid) return false;
     const renderedStart = state.histBase + state.histRenderedFrom;
     if (renderedStart <= targetIndex) return true;
@@ -7125,7 +7129,7 @@ async function historyLoadUntil(targetIndex) {
       continue;
     }
     if (state.histBase <= 0) return false;
-    const res = await api(`/api/sessions/${sid}/history?before=${state.histBase}&limit=200`);
+    const res = await api(`/api/sessions/${sid}/history?before=${state.histBase}&limit=500`);
     const evs = (res && res.events) || [];
     if (!evs.length) { state.histBase = 0; return false; }
     state.historyBuf = evs.concat(state.historyBuf);

@@ -348,7 +348,7 @@ func (s *Server) refreshMainAgentHistoryIndexes() {
 		// Don't index a session mid-turn: the transcript is still growing, and
 		// the turn's own completion will leave a new fingerprint for the next
 		// tick. This keeps the 263 MB parse off the critical path.
-		if s.mgr.Busy(sess.ID) {
+		if s.mgr != nil && s.mgr.Busy(sess.ID) {
 			continue
 		}
 		// ensureHistoryIndex only replays when the cheap file fingerprint says

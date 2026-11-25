@@ -113,6 +113,14 @@ func TestHistorySearchEndpoint(t *testing.T) {
 		t.Fatalf("unknown role status = %d", w.Code)
 	}
 
+	// A query made only of punctuation has no searchable terms → 400, not 500.
+	req = httptest.NewRequest(http.MethodGet, "/api/history-search?q=%21%21%21&session=main&wait=1", nil)
+	w = httptest.NewRecorder()
+	s.handleHistorySearch(w, req)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no searchable terms") {
+		t.Fatalf("punctuation-only status = %d: %s", w.Code, w.Body.String())
+	}
+
 	// Status endpoint reports the index footprint.
 	req = httptest.NewRequest(http.MethodGet, "/api/history-index/status", nil)
 	w = httptest.NewRecorder()
