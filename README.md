@@ -388,7 +388,7 @@ flowchart LR
 
 五个引擎的事件格式各不相同，但都经各自的适配层转成同一套 canonical 事件再渲染，所以工具卡片、轨迹视图、回放与实时的一致性在前端是共用一套逻辑。`qoder` 是 Claude Code 的 fork，事件格式与 transcript 布局都与 `claude` 同构（历史放在 `~/.qoder-cn` 下），因此两者共用适配层。
 
-- **持久化边界**：AgentDeck 自己只落盘 `user`、`status`、`rewind` 三类事件；assistant / tool / thinking 等 stream 事件不落盘，每次 SSE 连接时从各引擎自己的 transcript 现场解析后合并回放。历史只有一份权威副本（在 CLI 那边），服务重启不丢，也不会出现两份互相打架的记录。回放只发尾部窗口，更早的事件按页拉。
+- **持久化边界**：AgentDeck 自己只落盘 `user`、`status`、`rewind` 三类事件；assistant / tool / thinking 等 stream 事件不落盘，每次 SSE 连接时从各引擎自己的 transcript 现场解析后合并回放。历史只有一份权威副本（在 CLI 那边），服务重启不丢，也不会出现两份互相打架的记录。回放只发尾部窗口，更早的事件按页拉；主 Agent 会话默认再按「最近 N 轮」冷热分层（只影响展示，不删历史）。
 - **续接**：claude / qoder 首轮从 `system/init` 捕获 session id，之后 `--resume`；opencode 建会话时拿到 `ses_…`，每轮在 prompt body 里带上当前 model / variant；mcode 用 `--session`；codex 用 `exec resume`。
 - **停止**：claude / qoder / mcode / codex 杀掉当前进程组（启动时 `Setpgid`，杀整棵树）；opencode 调 serve 的 `interrupt` 接口。
 - **轮次边界**：前四者以子进程结束或 `result` / `turn.completed` 为准；opencode 是共享长驻进程，靠 `/event` 的 `session.status`（busy → idle）关闭轮次，并有定时回查兜底。
@@ -450,6 +450,7 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | HTML / Mermaid 可视化 | `html` 围栏点「渲染」成沙箱 iframe，`mermaid` 围栏画成图并跟随深浅主题。iframe 不给 `allow-same-origin`，页面完全自包含。完整报告优先发布成产物，聊天里只回链接与结论。 |
 | 会话分叉 | claude / qoder 可把当前 transcript 复制成新会话，从同一上下文另开一条分支（不动原会话）。 |
 | 轨迹视图 | 会话内「轨迹」tab 把同一份事件流投影成按轮分组的台账：折叠/展开轮次、按角色筛选、关键词搜索，点开单条记录看 summary / preview / raw 三档详情。 |
+| 历史检索（主 Agent） | 长会话默认只加载最近 N 轮（`main_agent.history_rounds`，缺省 100），更早的按「加载更多」从归档翻页；本地 SQLite FTS5 全文索引（BM25，无模型/embedding 依赖）支持按角色、时间范围检索 user/assistant/peer 文本与工具名/命令摘要，结果带 snippet/轮次并可跳转定位。索引可随时删了重建，也可由主 Agent 通过 `search_session_history` MCP 工具查询。 |
 | 使用统计 | 五个引擎的会话合并计数（页面上标出各自的会话数）：8 个指标 + GitHub 式热力图，按日按模型看 tokens 构成。增量缓存——首次全量扫描较慢，之后秒回。qoder 的 `usage` 不上报 token（计费走 credits），所以它的 token 类指标无意义，消息数/工具数/活跃天数仍准。 |
 | 本地文件与图片预览 | 点击消息里的本地文件链接（如 `/path/to/file.md:12`）直接开右侧工作区面板并定位到那一行（工作区外退回旧的预览浮层）。模型回复里的 `![](/abs/path.png)` 经 `/api/image` 代理显示，同样限制在会话工作区内。 |
 | 工作区面板 | 右侧文件区（照 Codex 桌面端布局）：文件树懒加载、可筛选、可只看有改动的文件；预览支持 Markdown、代码高亮、图片，带面包屑与「显示更改 / 查看源代码 / 刷新 / 用系统默认程序打开」。全部路径严格限制在当前会话的工作区内。 |
@@ -496,6 +497,9 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | POST | `/api/sessions/{id}/permissions/{pid}` | 审批决策 `{behavior: allow\|allow_tool_session\|deny, message?}` |
 | GET | `/api/sessions/{id}/permissions/pending` | 未决审批列表（重连补卡） |
 | GET | `/api/sessions/{id}/events` | SSE：历史回放 + 实时事件 |
+| GET | `/api/sessions/{id}/history?before=&limit=` | 更早事件的历史分页（「加载更多」/检索跳转） |
+| GET | `/api/history-search?q=&session=&role=&since=&until=&limit=&wait=` | 本地全文索引检索（SQLite FTS5 + BM25；返回 snippet/时间/角色/round） |
+| GET | `/api/history-index/status` | 索引大小、文档数、每会话指纹与查询延迟 |
 | GET / POST | `/api/groups` | 群列表 / 建群 `{name, cwd, members[]}` |
 | GET / DELETE | `/api/groups/{id}` | 群详情＋transcript / 解散群聊 |
 | PATCH | `/api/groups/{id}/members/{memberId}` | 改单个成员档案（下轮生效） |

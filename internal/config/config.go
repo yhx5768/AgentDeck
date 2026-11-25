@@ -272,6 +272,13 @@ type MainAgentConfig struct {
 	// preference yet: "agent" (default) or "chat". Once the user toggles the
 	// mode, localStorage wins over this value.
 	DefaultUI string `yaml:"default_ui" json:"default_ui,omitempty"`
+	// HistoryRounds caps how much of the main agent's conversation the UI
+	// loads on first open: only the most recent N user rounds are sent over
+	// the SSE replay, older turns page in on demand ("加载更多"). Zero/unset
+	// means the default (100); a negative value disables the cap (send the
+	// whole replay window like any other session). This is display-layer
+	// only — nothing is deleted from the transcript or event log.
+	HistoryRounds int `yaml:"history_rounds" json:"history_rounds,omitempty"`
 	// Worker is the default profile the main agent uses when it creates a
 	// worker via new_session. Its values are interpolated into the built-in
 	// role prompt so the model knows the house default; the model can still
@@ -284,6 +291,22 @@ type MainAgentConfig struct {
 	// (incidents: a worker turn errored or stalled; escalations: a worker parked
 	// on a human-only gate). See internal/server/incidents.go.
 	Notify NotifyConfig `yaml:"notify" json:"notify"`
+}
+
+// DefaultMainAgentHistoryRounds is how many user rounds a main agent session
+// loads on first open when main_agent.history_rounds is unset.
+const DefaultMainAgentHistoryRounds = 100
+
+// MainAgentHistoryRounds returns the hot-history window for main agent
+// sessions (in user rounds). Unset = 100; negative = no cap (0 is returned).
+func (c *Config) MainAgentHistoryRounds() int {
+	if c != nil && c.MainAgent != nil && c.MainAgent.HistoryRounds != 0 {
+		if c.MainAgent.HistoryRounds < 0 {
+			return 0
+		}
+		return c.MainAgent.HistoryRounds
+	}
+	return DefaultMainAgentHistoryRounds
 }
 
 // MainAgentAutocreateEnabled reports whether a missing main agent should be

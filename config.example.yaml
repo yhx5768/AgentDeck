@@ -93,6 +93,10 @@ main_agent:
   # 浏览器没有本地界面偏好时的默认模式：agent（Personal Agent）或 chat。
   # 用户手动切过界面模式后以 localStorage 为准。
   default_ui: "agent"
+  # 主 Agent 会话首次打开只加载最近多少「轮用户输入」，更早的按「加载更多」
+  # 从归档按页读取（仅展示层分层，不删 transcript / 事件日志）。
+  # 不写 = 100；负值 = 不限制（与普通会话一样只发 SSE 尾部窗口）。
+  history_rounds: 100
 #   worker:              # 主 Agent 建 worker（new_session）时的默认档，会拼进提示
 #     cli: "claude"
 #     provider: "sensenova"

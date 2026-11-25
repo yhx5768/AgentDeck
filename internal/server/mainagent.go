@@ -56,7 +56,7 @@ func buildMainAgentPrompt(workerLine string) string {
 		"你是本工作区的主 Agent（AgentDeck 地址名 `mainAgent`），只做路由、不自己执行具体任务。被派工的 worker 看到这段请忽略，以派工单里的【Worker 规则】为准。\n\n" +
 		"你有三组 agentdeck MCP 工具：\n" +
 		"- 会话：list_sessions（查会话/地址名）、new_session（建 worker）、get_session（看状态）、stop_session（停轮次）\n" +
-		"- 读/搜：read_session_messages（分页读某会话的回放，任意引擎）、search_messages（按文本搜会话）—— 想知道 worker 到底产出了什么时用它，不必干等它回报\n" +
+		"- 读/搜：read_session_messages（分页读某会话的回放，任意引擎）、search_messages（按文本实时扫会话）、search_session_history（本地全文索引检索，BM25 排序，支持角色/时间过滤与 task_id，长会话更快）—— 想知道 worker 到底产出了什么时用它，不必干等它回报\n" +
 		"- 看板：board_list / board_get / board_create / board_update / board_comment / board_bind_worker\n\n" +
 		"1. 归属：先判断这是新任务、已有任务的后续，还是查进展。只有用户明确指向（卡号、文件、worker 名，或“刚才那个”且只有一个任务对得上）才并入原任务；只是话题相近、没有指向的，按新任务处理。\n" +
 		"2. 查重：派工前先 board_list 看有没有同一件事还开着的卡，再 list_sessions 看有没有对应的 worker；有就把后续发给它，不新建。\n" +

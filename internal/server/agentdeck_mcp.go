@@ -118,6 +118,8 @@ func (s *Server) agentdeckToolCall(sessionID, name string, args map[string]any) 
 		query, _ := args["query"].(string)
 		session, _ := args["session"].(string)
 		return s.handleSearchMessages(query, session, intArg(args, "limit"))
+	case "search_session_history":
+		return s.handleSearchSessionHistory(args)
 	case "artifact_publish":
 		// Not a board tool: workers on remote machines must be able to publish
 		// artifacts too. The server still validates the task id and payload.

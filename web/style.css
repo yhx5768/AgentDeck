@@ -6438,3 +6438,136 @@ html.pa-mode-pending body { visibility: hidden; }
 @media (prefers-reduced-motion: reduce) {
   #worker-cards { transition: none; }
 }
+
+/* =============================================================
+   历史全文检索（主 Agent）：本地 FTS5 索引的只读检索面板
+   ============================================================= */
+.history-search-card {
+  width: min(760px, 94vw);
+  max-height: min(82vh, 760px);
+  display: flex;
+  flex-direction: column;
+}
+.hs-desc {
+  margin: 0 0 var(--sp-4);
+  color: var(--dim);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+.hs-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+}
+.hs-filters #hs-query {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+.hs-filters #hs-role,
+.hs-filters #hs-since,
+.hs-filters #hs-until {
+  width: auto;
+}
+.hs-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.hs-date input { width: auto; }
+.hs-status {
+  min-height: 18px;
+  margin: var(--sp-3) 0 var(--sp-2);
+  color: var(--dim);
+  font-size: var(--fs-sm);
+}
+.hs-results {
+  flex: 1 1 auto;
+  min-height: 120px;
+  max-height: 52vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-right: 2px;
+}
+.hs-empty {
+  padding: var(--sp-5);
+  text-align: center;
+  color: var(--dim);
+  font-size: var(--fs-sm);
+}
+.hs-hit {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg2);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+.hs-hit:hover,
+.hs-hit:focus-visible {
+  border-color: var(--accent);
+  background: var(--bg);
+  outline: none;
+}
+.hs-hit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  align-items: center;
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+.hs-role {
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+  font-size: var(--fs-xs);
+  background: var(--tag-bg);
+  color: var(--accent);
+}
+.hs-role-assistant { background: var(--bg3); color: var(--fg); }
+.hs-role-tool { background: color-mix(in srgb, var(--thinking) 10%, transparent); color: var(--thinking); }
+.hs-role-peer { background: color-mix(in srgb, var(--thinking) 14%, transparent); color: var(--thinking); }
+.hs-round,
+.hs-time { white-space: nowrap; }
+.hs-session {
+  padding: 1px 6px;
+  border-radius: var(--r-full);
+  background: var(--bg3);
+  color: var(--dim);
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hs-snippet {
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.hs-snippet mark {
+  background: var(--warning-bg);
+  color: var(--fg);
+  border-radius: 2px;
+  font-weight: 600;
+  padding: 0 1px;
+}
+/* 从检索结果跳转过去时闪一下目标消息，便于在长对话里定位。 */
+.msg-hit-flash {
+  animation: msgHitFlash 1.6s var(--ease);
+}
+@keyframes msgHitFlash {
+  0%, 35% { background: var(--accent-dim); }
+  100% { background: transparent; }
+}
