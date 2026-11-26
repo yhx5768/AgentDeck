@@ -545,6 +545,20 @@ function syncHtmlFrameThemes() {
 
 
 const $ = (sel) => document.querySelector(sel);
+
+// 看板状态列的折叠状态。单独一个键：侧栏项目分组是 cc-webui-collapsed-groups，
+// 两者折叠的是不同东西，混用会让用户刷新后看到另一组莫名其妙地收起/展开。
+const BOARD_COLLAPSED_KEY = 'cc-webui-board-collapsed';
+function loadBoardCollapsed() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BOARD_COLLAPSED_KEY) || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []);
+  } catch (_) { return new Set(); }
+}
+function saveBoardCollapsed() {
+  try { localStorage.setItem(BOARD_COLLAPSED_KEY, JSON.stringify([...state.boardCollapsed])); } catch (_) {}
+}
+
 const state = {
   clis: [],
   providers: [],
@@ -591,7 +605,7 @@ const state = {
   agentBoard: null,        // GET /api/agent-board snapshot (read-only)
   agentBoardLoading: false, // 全量快照请求进行中（只有初次加载会显示 loading）
   boardSelectedId: null,   // 抽屉里展示的任务 id
-  boardCollapsed: new Set(), // 已折叠的状态列
+  boardCollapsed: loadBoardCollapsed(), // 已折叠的状态列（localStorage 持久化）
   boardEs: null,           // /api/agent-board/events SSE
   // worker 会话右侧「绑定卡片」面板（见 wc* 段）：抽屉式 SSE 只在面板展开时连。
   workerCardsEs: null,     // /api/agent-board/events（worker 面板专用连接）
@@ -4146,6 +4160,14 @@ function boardArtifactViewURL(artifact) {
   return location.origin + parsed.pathname + parsed.search;
 }
 
+// 原始字节旁路：预览 iframe / markdown fetch 必须拿字节，不能拿浏览器文档
+// 请求的包装页；服务端对顶层导航才返回 viewer，这里显式加 ?raw=1 兜底。
+function boardArtifactRawURL(artifact) {
+  const view = boardArtifactViewURL(artifact);
+  if (!view) return '';
+  return view + (view.includes('?') ? '&' : '?') + 'raw=1';
+}
+
 function boardArtifactAction(label, href, download) {
   const a = document.createElement('a');
   a.className = 'board-artifact-action';
@@ -4273,6 +4295,7 @@ function boardOpenArtifactPreview(artifact) {
   // 预览 iframe / 新窗口 / fetch 全部走当前 origin，复用本窗口的登录 cookie；
   // artifact.url 指向的 public origin 在别的 cookie jar 里可能根本没登录态。
   const viewURL = boardArtifactViewURL(artifact);
+  const rawURL = boardArtifactRawURL(artifact);
   boardPreviewArtifact = artifact;
   const title = $('#board-artifact-preview-title');
   if (title) title.textContent = artifact.title || artifact.filename || '产物预览';
@@ -4287,12 +4310,12 @@ function boardOpenArtifactPreview(artifact) {
     frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-popups allow-modals');
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.title = artifact.title || 'HTML 产物预览';
-    frame.src = viewURL;
+    frame.src = rawURL || viewURL;
     body.append(frame);
   } else {
     const loading = boardMuted('加载中…');
     body.append(loading);
-    fetch(viewURL, { credentials: 'same-origin' })
+    fetch(rawURL || viewURL, { credentials: 'same-origin' })
       .then((resp) => {
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
         return resp.text();
@@ -5734,6 +5757,7 @@ function boardColumnNode(status, list) {
     e.stopPropagation();
     if (collapsed) state.boardCollapsed.delete(status);
     else state.boardCollapsed.add(status);
+    saveBoardCollapsed();
     renderBoard();
   };
   const name = document.createElement('span');

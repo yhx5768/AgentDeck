@@ -274,6 +274,19 @@ func (s *Server) handleAgentBoardArtifact(w http.ResponseWriter, r *http.Request
 		http.Redirect(w, r, artifact.URL, http.StatusFound)
 		return
 	}
+	// A viewer opened with ?token= needs the login cookie for its follow-up
+	// share-management calls; the same validated token is embedded in the raw
+	// URLs so a browser with cookies disabled can still load the content.
+	token := s.queryToken(r)
+	s.setGatewayCookieFromQuery(w, r)
+	// Top-level browser navigation gets the sharing/markdown wrapper; API
+	// clients, iframe embeds, downloads and ?raw=1 keep the raw bytes.
+	if artifactWantsViewer(r) {
+		if err := s.serveArtifactViewer(w, artifact, false, token); err != nil {
+			log.Printf("artifact viewer %s: %v", artifact.ID, err)
+		}
+		return
+	}
 	s.serveArtifactFile(w, r, artifact, false, nil)
 }
 
