@@ -19,8 +19,10 @@
 //      [InfoFlow Context]/[Bridge Security Policy] 前缀，正文只留用户消息；
 //      渲染成 .msg-user.msg-infoflow-im + 整行折叠壳（默认 closed，pinned 仍生效）；
 //   ⑥ 轨迹：普通 IM 也投影成紧凑记录，正文只用清洗后的消息；
-//   ⑦ 折叠壳交互：默认 closed、点击 summary 展开/收起、状态文案与预览行联动；
-//   ⑧ CSS 契约：.if-fold / .msg-infoflow / .msg-infoflow-im 用主题变量。
+//   ⑦ 两级折叠：连续 InfoFlow 消息进一个「N 条如流消息」外层组（默认展开），
+//      内层行默认折叠；非 InfoFlow 消息打断分组、前插历史在边界合并；
+//   ⑧ 折叠壳交互：外层组/内层行点击展开收起、状态文案与预览行联动、计数/chips；
+//   ⑨ CSS 契约：外层中性卡、内层无独立卡片边框、分隔线与主题变量。
 //
 // 局限：jsdom 不做布局，折叠高度 / 滚动观感仍需人工过一眼。
 
@@ -187,6 +189,9 @@ ${GROUP_MESSAGE}`;
 // 旧事件：只有桥接头，没有 Context（真实存在）。
 const OLD_ENVELOPE = '[InfoFlow 桥接] 下面这条消息来自如流 IM。\n\n旧事件正文';
 
+// 分组类型表是数组常量，grabConst 只认对象字面量，这里按行原样带进沙箱。
+const GROUP_TYPES_LINE = src.match(/const INFOFLOW_GROUP_TYPES = .*;/)[0];
+
 // ---------- jsdom：执行 app.js 里的真函数 ----------
 const dom = new JSDOM('<!doctype html><html><body><div id="messages"></div></body></html>',
   { runScripts: 'outside-only', pretendToBeVisual: true });
@@ -209,7 +214,14 @@ ${grabFn('infoflowEventName')}
 ${grabFn('parseInfoflowEventTask')}
 ${grabFn('infoflowPreviewLine')}
 ${grabFn('infoflowFoldTime')}
-${grabFn('addInfoflowFold')}
+${GROUP_TYPES_LINE}
+let infoflowGroupByBox = new WeakMap();
+${grabFn('activeInfoflowGroup')}
+${grabFn('resetInfoflowGrouping')}
+${grabFn('updateInfoflowGroupHead')}
+${grabFn('ensureInfoflowGroup')}
+${grabFn('mergeAdjacentInfoflowGroups')}
+${grabFn('addInfoflowRow')}
 ${grabFn('renderInfoflowEventTask')}
 ${grabFn('infoflowContextField')}
 ${grabFn('infoflowBlockBody')}
@@ -223,6 +235,7 @@ window.__x = {
   infoflowEventName, parseInfoflowEventTask, renderInfoflowEventTask,
   parseInfoflowMessage, renderInfoflowMessage,
   stripInfoflowEnvelope, infoflowMessageLabel, renderEvent,
+  resetInfoflowGrouping, mergeAdjacentInfoflowGroups,
 };
 window.__pinnedCalls = () => pinnedCalls;
 `;
@@ -233,6 +246,12 @@ function freshBox() {
   const box = doc.createElement('div');
   doc.body.appendChild(box);
   return box;
+}
+
+// 内层行本身就是 <details class="if-fold if-rep">；querySelector 不含自身。
+function asFold(el) {
+  if (!el) return null;
+  return el.matches('details.if-fold') ? el : el.querySelector('details.if-fold');
 }
 
 // ---------- ① 检测 ----------
@@ -269,7 +288,7 @@ const eventMsg = box1.querySelector('.msg-infoflow');
 check('渲染成 .msg-infoflow', !!eventMsg);
 check('不落成 .msg-user', box1.querySelector('.msg-user') === null);
 check('不触发 pinned prompt（refreshPinnedPrompt 零调用）', w.__pinnedCalls() === 0, 'calls=' + w.__pinnedCalls());
-const eventFold = eventMsg && eventMsg.querySelector('details.if-fold');
+const eventFold = asFold(eventMsg);
 check('外层是折叠壳 details.if-fold', !!eventFold);
 check('折叠壳默认 closed', eventFold && eventFold.open === false && !eventFold.hasAttribute('open'));
 const eventHead = eventFold && eventFold.querySelector('summary.if-fold-head');
@@ -389,7 +408,7 @@ X.renderEvent({ kind: 'user', ts: '2026-11-30T12:01:00Z', data: { source: 'infof
 const dmMsg = messagesBox.querySelector('.msg-user.msg-infoflow-im');
 check('私聊渲染成 .msg-user.msg-infoflow-im', !!dmMsg);
 check('私聊不是事件气泡 .msg-infoflow', messagesBox.querySelector('.msg-infoflow') === null);
-const dmFold = dmMsg && dmMsg.querySelector('details.if-fold');
+const dmFold = asFold(dmMsg);
 const dmHead = dmFold && dmFold.querySelector('summary.if-fold-head');
 check('私聊外层是折叠壳且默认 closed', dmFold && dmFold.tagName === 'DETAILS' && dmFold.open === false);
 check('私聊标题：如流私聊 · yanghaoxiang',
@@ -426,7 +445,7 @@ check('私聊展开后正文仍在', dmMsg.querySelector('.bubble').textContent 
 const grpBox = freshBox();
 X.renderEvent({ kind: 'user', ts: '2026-11-30T12:02:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } }, grpBox);
 const grpMsg = grpBox.querySelector('.msg-user.msg-infoflow-im');
-const grpFold = grpMsg && grpMsg.querySelector('details.if-fold');
+const grpFold = asFold(grpMsg);
 const grpHead = grpFold && grpFold.querySelector('summary.if-fold-head');
 check('群聊渲染成 .msg-user.msg-infoflow-im', !!grpMsg);
 check('群聊折叠壳默认 closed', grpFold && grpFold.open === false);
@@ -469,6 +488,137 @@ X.renderEvent({
   data: { source: 'a2a', from: 'mainAgent', body: '你好' },
 }, box3);
 check('A2A 仍是 .msg-peer', !!box3.querySelector('.msg-peer') && box3.querySelector('.msg-infoflow') === null);
+
+// ---------- 如流消息组：两级折叠 ----------
+console.log('如流消息组 · 两级折叠');
+const groupBox = freshBox();
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:10:00Z', data: EVENT_DATA }, groupBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:11:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, groupBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:12:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } }, groupBox);
+let ifGroups = groupBox.querySelectorAll('.if-group');
+check('连续 3 条如流消息 → 一个外层组', ifGroups.length === 1, 'groups=' + ifGroups.length);
+const bigGroup = ifGroups[0];
+const bigDetails = bigGroup && bigGroup.querySelector('details.if-group-details');
+const bigHead = bigDetails && bigDetails.querySelector('summary.if-group-head');
+check('外层组默认展开', bigDetails && bigDetails.open === true);
+check('外层组标题 3 条如流消息',
+  bigHead && bigHead.querySelector('.if-group-title').textContent === '3 条如流消息',
+  bigHead && bigHead.querySelector('.if-group-title').textContent);
+check('外层状态「已展开」', bigHead && bigHead.querySelector('.if-group-state').textContent === '已展开');
+const bigChips = bigHead ? [...bigHead.querySelectorAll('.if-group-chips .if-chip')].map((c) => c.textContent) : [];
+check('外层 chips 私聊/群聊/订阅计数',
+  JSON.stringify(bigChips) === JSON.stringify(['私聊 1', '群聊 1', '订阅 1']),
+  JSON.stringify(bigChips));
+const bigRows = [...bigGroup.querySelectorAll('details.if-rep')];
+check('组内 3 条内层行', bigRows.length === 3, 'rows=' + bigRows.length);
+check('内层行默认全部折叠', bigRows.every((r) => r.open === false));
+check('内层标题覆盖事件/私聊/群聊',
+  bigRows.map((r) => r.querySelector('.if-fold-title').textContent).join('|') ===
+    '如流订阅事件 · 会议结束|如流私聊 · yanghaoxiang|如流群聊 · 13261724 · xiongpan',
+  bigRows.map((r) => r.querySelector('.if-fold-title').textContent).join('|'));
+
+// 外层折叠/展开
+bigHead.click();
+check('点击外层 header 折叠整组', bigDetails.open === false);
+check('外层折叠状态「已折叠」', bigHead.querySelector('.if-group-state').textContent === '已折叠');
+bigHead.click();
+check('再次点击展开整组', bigDetails.open === true);
+check('外层展开状态「已展开」', bigHead.querySelector('.if-group-state').textContent === '已展开');
+
+// 内层折叠/展开
+const firstRow = bigRows[0];
+const firstRowHead = firstRow.querySelector('summary.if-fold-head');
+firstRowHead.click();
+check('内层行点击展开', firstRow.open === true);
+check('内层展开状态「已展开」', firstRow.querySelector('.if-fold-state').textContent === '已展开');
+check('内层展开时预览行隐藏', firstRow.querySelector('.if-fold-preview').hidden === true);
+check('内层展开后事件内容仍在', !!firstRow.querySelector('.if-raw'));
+firstRowHead.click();
+check('内层再次点击折叠', firstRow.open === false);
+check('内层折叠状态「已折叠」', firstRow.querySelector('.if-fold-state').textContent === '已折叠');
+
+// 用户折叠外层后，新消息只更新计数，不强制重开
+bigHead.click(); // 折叠
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:13:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, groupBox);
+check('追加后仍是同一外层组', groupBox.querySelectorAll('.if-group').length === 1);
+check('追加后计数更新为 4 条',
+  bigHead.querySelector('.if-group-title').textContent === '4 条如流消息',
+  bigHead.querySelector('.if-group-title').textContent);
+check('用户折叠的外层组不被新消息强制重开', bigDetails.open === false);
+check('追加后 chips 私聊 2', [...bigHead.querySelectorAll('.if-chip')].some((c) => c.textContent === '私聊 2'));
+check('追加后内层行数 4', bigGroup.querySelectorAll('details.if-rep').length === 4);
+
+// 非如流消息打断分组；后续如流消息新建组（单条也显示 1 条）
+const breakBox = freshBox();
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:20:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, breakBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:21:00Z', data: { source: 'a2a', from: 'mainAgent', body: '打断' } }, breakBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:22:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } }, breakBox);
+ifGroups = breakBox.querySelectorAll('.if-group');
+check('非如流消息打断分组 → 两个组', ifGroups.length === 2, 'groups=' + ifGroups.length);
+const secondGroup = ifGroups[1];
+check('后续如流消息新建「1 条如流消息」组',
+  secondGroup && secondGroup.querySelector('.if-group-title').textContent === '1 条如流消息',
+  secondGroup && secondGroup.querySelector('.if-group-title').textContent);
+check('新组默认展开', secondGroup && secondGroup.querySelector('details.if-group-details').open === true);
+check('新组内层 1 行且默认折叠',
+  secondGroup && [...secondGroup.querySelectorAll('details.if-rep')].length === 1 &&
+    secondGroup.querySelector('details.if-rep').open === false);
+
+// 加载更早历史：前插组与已有组在边界合并，保留已有组的展开状态。
+const mergeBox = freshBox();
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:30:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, mergeBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:31:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } }, mergeBox);
+const newerGroup = mergeBox.querySelector('.if-group');
+const newerDetails = newerGroup.querySelector('details.if-group-details');
+newerDetails.open = false; // 模拟用户手动折叠
+const olderFrag = doc.createDocumentFragment();
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:28:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, olderFrag);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:29:00Z', data: EVENT_DATA }, olderFrag);
+mergeBox.insertBefore(olderFrag, newerGroup);
+X.mergeAdjacentInfoflowGroups(mergeBox);
+check('前插页与已有组在边界合并成一个组', mergeBox.querySelectorAll('.if-group').length === 1,
+  'groups=' + mergeBox.querySelectorAll('.if-group').length);
+const mergedGroup = mergeBox.querySelector('.if-group');
+check('合并后计数 4 条',
+  mergedGroup.querySelector('.if-group-title').textContent === '4 条如流消息',
+  mergedGroup.querySelector('.if-group-title').textContent);
+check('合并保留已有组的折叠状态', mergedGroup.querySelector('details.if-group-details').open === false);
+check('合并后行数 4', mergedGroup.querySelectorAll('details.if-rep').length === 4);
+// 幂等：再次合并不应改变行数/计数。
+X.mergeAdjacentInfoflowGroups(mergeBox);
+check('重复合并幂等（行数仍 4）', mergedGroup.querySelectorAll('details.if-rep').length === 4);
+check('重复合并幂等（计数仍 4）',
+  mergedGroup.querySelector('.if-group-title').textContent === '4 条如流消息');
+
+// 回放幂等：清空后重放同一批事件，仍是同一个 3 条组、3 行。
+const replayBox = freshBox();
+const replay = () => {
+  X.renderEvent({ kind: 'user', ts: '2026-11-30T12:40:00Z', data: EVENT_DATA }, replayBox);
+  X.renderEvent({ kind: 'user', ts: '2026-11-30T12:41:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, replayBox);
+  X.renderEvent({ kind: 'user', ts: '2026-11-30T12:42:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } }, replayBox);
+};
+replay();
+X.resetInfoflowGrouping(replayBox);
+replayBox.innerHTML = '';
+replay();
+check('回放幂等：仍是一个组',
+  replayBox.querySelectorAll('.if-group').length === 1,
+  'groups=' + replayBox.querySelectorAll('.if-group').length);
+check('回放幂等：计数与行数不翻倍',
+  replayBox.querySelector('.if-group-title').textContent === '3 条如流消息' &&
+    replayBox.querySelectorAll('details.if-rep').length === 3);
+
+// 普通用户消息同样打断分组。
+const userBreakBox = freshBox();
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:43:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, userBreakBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:44:00Z', data: { text: '普通输入' } }, userBreakBox);
+X.renderEvent({ kind: 'user', ts: '2026-11-30T12:45:00Z', data: { source: 'infoflow', text: DM_ENVELOPE } }, userBreakBox);
+check('普通用户消息打断分组 → 两个组', userBreakBox.querySelectorAll('.if-group').length === 2);
+
+// 事件行不是 .msg-user；IM 行仍保留 .msg-user。
+check('事件内层行不落 .msg-user', !firstRow.classList.contains('msg-user'));
+check('IM 内层行保留 .msg-user',
+  [...bigGroup.querySelectorAll('details.if-rep')].some((r) => r.classList.contains('msg-user')));
 
 // ---------- ⑤ 轨迹投影 ----------
 console.log('如流订阅事件气泡 · 轨迹投影');
@@ -589,8 +739,6 @@ check('.msg-infoflow-im 气泡用主题底色 + accent 描边',
   /\.msg-infoflow-im \.bubble\s*\{[^}]*background:\s*var\(--bg2\)[^}]*color-mix\(in srgb, var\(--accent\)/.test(css));
 check('.msg-infoflow-im 正文按普通 HTML 排版（white-space: normal）',
   /\.msg-infoflow-im \.bubble\s*\{[^}]*white-space:\s*normal/.test(css));
-check('折叠壳整行显示（.if-fold-msg display:block）',
-  /\.if-fold-msg\s*\{[^}]*display:\s*block/.test(css));
 check('折叠壳中性底 + --border 描边（对齐 worker 回报）',
   /\.if-fold\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*background:\s*var\(--bg2\)/.test(css));
 check('折叠壳自身不再用 accent 色',
@@ -618,8 +766,27 @@ check('展开内容上边框用 --border',
   /\.if-fold-body\s*\{[^}]*border-top:\s*1px solid var\(--border\)/.test(css));
 check('展开时预览行隐藏（[hidden] 规则）',
   /\.if-fold-preview\[hidden\]\s*\{[^}]*display:\s*none/.test(css));
-check('折叠壳内不再套第二层边框',
-  /\.if-fold-msg \.bubble\s*\{[^}]*border:\s*0/.test(css));
+
+check('外层组中性卡：--border + --bg2 + r-xl',
+  /\.if-group-details\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*border-radius:\s*var\(--r-xl\)[^}]*background:\s*var\(--bg2\)/.test(css));
+check('外层 header padding 9px 12px + 4% accent 淡底',
+  /\.if-group-top\s*\{[^}]*padding:\s*9px 12px[^}]*color-mix\(in srgb, var\(--accent\) 4%/.test(css));
+check('外层标题 accent、状态 dim',
+  /\.if-group-title\s*\{[^}]*color:\s*var\(--accent\)/.test(css) &&
+    /\.if-group-state\s*\{[^}]*color:\s*var\(--dim\)/.test(css));
+check('外层 chips 右对齐', /\.if-group-chips\s*\{[^}]*margin-left:\s*auto/.test(css));
+check('外层 chevron 展开旋转 90°',
+  /\.if-group-details\[open\] \.if-group-chev svg\s*\{[^}]*transform:\s*rotate\(90deg\)/.test(css));
+check('内层行整行显示（display:block，覆盖 .msg-user 的 flex）',
+  /\.if-group-body \.if-rep\s*\{[^}]*display:\s*block/.test(css));
+check('内层行无独立卡片边框/底色，仅 --border 分隔',
+  /\.if-group-body \.if-rep\s*\{[^}]*border:\s*0[^}]*border-top:\s*1px solid var\(--border\)[^}]*background:\s*transparent/.test(css));
+check('内层首行不重复分隔线',
+  /\.if-group-body \.if-rep:first-child\s*\{[^}]*border-top:\s*0/.test(css));
+check('内层行 hover 用 accent 8% 淡底',
+  /\.if-group-body \.if-rep > \.if-fold-head:hover\s*\{[^}]*color-mix\(in srgb, var\(--accent\) 8%/.test(css));
+check('内层展开正文不套第二层卡片（透明/无边框）',
+  /\.if-group-body \.if-rep > \.if-fold-body > \.bubble\s*\{[^}]*background:\s*transparent[^}]*border:\s*0/.test(css));
 
 if (failed) {
   console.error('\n如流订阅事件气泡：' + failed + ' 项失败');

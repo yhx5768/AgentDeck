@@ -1422,7 +1422,6 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
    风格对齐 AgentDeck 的 worker 回报折叠（.pa-fold / .pa-rep）：中性底 +
    细边框 + accent 只做标题/chevron/链接/chip 的点缀。整行长条、默认折叠；
    summary 两行：标题行 + 预览行，展开后预览隐藏、露出原有内容。 */
-.if-fold-msg { display: block; }
 .if-fold {
   border: 1px solid var(--border);
   border-radius: var(--r-xl);
@@ -1538,10 +1537,76 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
 .if-fold-body {
   border-top: 1px solid var(--border);
   padding: 4px 0;
+}@media (max-width: 640px) {
+  .if-fold-source { display: none; }
 }
-/* 展开内容不再套第二层卡片边框：折叠壳本身就是卡片；横向 12px 与 worker
-   回报的行内缩进一致。 */
-.if-fold-msg .bubble {
+
+/* ---------- 如流消息组（两级折叠的外层） ----------
+   外层中性卡（--bg2 + --border + r-xl，header 4% accent 淡底）；内层行不再
+   套独立卡片，仅用 --border 分隔 + 行 hover。外层默认展开、内层行默认折叠。 */
+.if-group-details {
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background: var(--bg2);
+  overflow: hidden;
+}
+.if-group-head {
+  display: block;
+  padding: 0;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  font-size: var(--fs-sm);
+}
+.if-group-head::-webkit-details-marker { display: none; }
+.if-group-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--r-xl);
+}
+.if-group-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.if-group-head:hover .if-group-top { background: color-mix(in srgb, var(--accent) 8%, var(--bg2)); }
+.if-group-details[open] .if-group-chev svg { transform: rotate(90deg); }
+.if-group-title {
+  flex: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+.if-group-state {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+.if-group-chips {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.if-group-body { display: block; }
+/* 内层行：无独立边框/底色，仅分隔线；hover 走 accent 8% 淡底。 */
+.if-group-body .if-rep {
+  display: block;
+  max-width: none;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+.if-group-body .if-rep:first-child { border-top: 0; }
+.if-group-body .if-rep .if-fold-top { background: transparent; }
+.if-group-body .if-rep > .if-fold-head:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.if-group-body .if-rep > .if-fold-head:hover .if-fold-top { background: transparent; }
+.if-group-body .if-rep > .if-fold-body > .bubble {
   display: block;
   max-width: none;
   background: transparent;
@@ -1551,11 +1616,6 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
   white-space: normal;
   font-size: var(--fs-md);
   line-height: var(--lh-normal);
-}
-.if-fold-msg .bubble > :first-child { margin-top: 0; }
-.if-fold-msg .bubble > :last-child { margin-bottom: 0; }
-@media (max-width: 640px) {
-  .if-fold-source { display: none; }
 }
 .role-tag {
   display: flex;
