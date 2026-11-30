@@ -9112,6 +9112,100 @@ function closeUserImageLightbox() {
   if (back && typeof back.focus === 'function' && document.contains(back)) back.focus();
 }
 
+// ---------- 如流（InfoFlow）订阅事件 ----------
+// 如流桥接网关把订阅事件当作一轮 user 消息投进来：source=infoflow，正文是
+// [EVENT_TASK] + [EVENT_METADATA] + [EXECUTION_GUIDE] + [SOURCE_EVENT] 的完整
+// 信封（常 1 万～2 万字）。它和「如流直通 IM」共用 source=infoflow，靠信封里
+// 的 [EVENT_TASK]/[EVENT_METADATA] 区分：普通 IM 消息没有这两个标记，仍走
+// 右侧用户气泡。旧事件可能没带 source，回退看文本前缀（[InfoFlow 桥接] 或
+// 直接以 [EVENT_TASK] 开头）。
+const INFOFLOW_EVENT_NAMES = {
+  'infoflow:calendar:meeting:end_v1': '会议结束',
+  'infoflow:calendar:meeting:start_v1': '会议开始',
+  'infoflow:calendar:meeting:reminder_v1': '会议提醒',
+  'infoflow:calendar:event:start_v1': '日程开始',
+  'infoflow:calendar:event:end_v1': '日程结束',
+  'infoflow:calendar:event:reminder_v1': '日程提醒',
+};
+
+// subscription_type → 中文事件名。已知类型查表；未知类型退回最后两段
+// （去掉 _vN 版本后缀），例如 foo:bar:baz_v1 → 「bar · baz」。
+function infoflowEventName(type) {
+  const t = String(type || '').trim();
+  if (!t) return '未知事件';
+  if (INFOFLOW_EVENT_NAMES[t]) return INFOFLOW_EVENT_NAMES[t];
+  const parts = t.split(':').filter(Boolean);
+  if (!parts.length) return '未知事件';
+  return parts.slice(-2).map((s) => s.replace(/_v\d+$/i, '')).join(' · ');
+}
+
+// 识别并解析如流订阅事件（EVENT_TASK 信封）。普通如流 IM 消息返回 null。
+function parseInfoflowEventTask(d) {
+  if (!d || typeof d !== 'object') return null;
+  // A2A 消息的正文本身也可能引用这些标记（比如用户在任务里贴了样例），
+  // source=a2a 一律不认。
+  if (d.source === 'a2a') return null;
+  const text = typeof d.text === 'string' ? d.text : (typeof d.body === 'string' ? d.body : '');
+  if (!text.includes('[EVENT_TASK]') || !text.includes('[EVENT_METADATA]')) return null;
+  const head = text.trimStart();
+  const fromInfoflow = d.source === 'infoflow' ||
+    text.includes('[InfoFlow 桥接]') ||
+    head.startsWith('[EVENT_TASK]');
+  if (!fromInfoflow) return null;
+  const block = (text.match(/\[EVENT_METADATA\]([\s\S]*?)\[\/EVENT_METADATA\]/) || [])[1] || '';
+  const field = (name) => {
+    const m = block.match(new RegExp('^\\s*' + name + '\\s*:\\s*(.+?)\\s*$', 'm'));
+    return m ? m[1].trim() : '';
+  };
+  const taskId = field('task_id');
+  const subscriptionId = field('subscription_id');
+  const subscriptionType = field('subscription_type');
+  return {
+    text,
+    taskId,
+    subscriptionId,
+    subscriptionType,
+    eventName: infoflowEventName(subscriptionType),
+  };
+}
+
+// 订阅事件专用气泡：左侧 accent 蓝卡片。只展示事件名 / 类型 / 任务号，
+// 完整信封默认折叠，按纯文本放进 <pre>（不整段走 md()——信封里是规则和
+// JSON，markdown 渲染只会把结构搅乱）。不落成 .msg-user，避免被顶部
+// pinned prompt 钉住。
+function renderInfoflowEventTask(d, box, ts) {
+  const info = parseInfoflowEventTask(d);
+  if (!info) return false;
+  const bubble = addMsg('msg-infoflow', `⇢ 如流订阅事件 · ${escapeHtml(info.eventName)}`, box, ts);
+  const lead = document.createElement('div');
+  lead.className = 'if-lead';
+  lead.textContent = '来自如流 IM，回复会发回如流';
+  const meta = document.createElement('div');
+  meta.className = 'if-meta';
+  const typeCode = document.createElement('code');
+  typeCode.textContent = info.subscriptionType || '未知类型';
+  const taskCode = document.createElement('code');
+  const shortId = info.taskId ? info.taskId.slice(0, 8) : '未知';
+  taskCode.textContent = shortId + (info.taskId && info.taskId.length > 8 ? '…' : '');
+  if (info.taskId) taskCode.title = info.taskId;
+  meta.append('事件类型 ', typeCode, ' · 任务 ', taskCode);
+  if (info.subscriptionId) {
+    const sub = document.createElement('span');
+    sub.className = 'if-sub';
+    sub.textContent = ` · 订阅 ${info.subscriptionId}`;
+    meta.appendChild(sub);
+  }
+  const details = document.createElement('details');
+  details.className = 'if-raw';
+  const summary = document.createElement('summary');
+  summary.textContent = `查看事件原文（${info.text.length.toLocaleString()} 字）`;
+  const pre = document.createElement('pre');
+  pre.textContent = info.text; // 纯文本，不解析 markdown
+  details.append(summary, pre);
+  bubble.append(lead, meta, details);
+  return true;
+}
+
 function renderEvent(ev, box) {
   box = box || $('#messages');
   const d = ev.data;
@@ -9130,6 +9224,9 @@ function renderEvent(ev, box) {
       markPeerMsg(bubble, d.from, ev.ts, 'a2a');
       return;
     }
+    // 如流订阅事件：紧凑专用气泡。必须排在普通用户气泡之前，否则两万字
+    // 信封会落成 .msg-user 长气泡（还会被 pinned prompt 钉住）。
+    if (renderInfoflowEventTask(d, box, ev.ts)) return;
     // Replace any pending optimistic bubble with the authoritative one.
     const last = box.lastElementChild;
     if (last && last.classList.contains('msg-optimistic')) last.remove();
