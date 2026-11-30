@@ -11,6 +11,7 @@ package claudehist
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -19,6 +20,36 @@ import (
 
 	"cc-webui/internal/store"
 )
+
+// SubagentsFingerprintIn is a cheap change detector for a session's subagent
+// transcripts: the sorted name:size:mtime of every agent-*.jsonl and its
+// meta.json. Empty when the directory does not exist. The server uses it to
+// avoid re-converting subagent files that have not moved.
+func SubagentsFingerprintIn(p Profile, cwd, sessionID string) string {
+	dir := filepath.Join(HistoryDirIn(p, cwd), sessionID, "subagents")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	parts := make([]string, 0, len(entries))
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() {
+			continue
+		}
+		if !strings.HasPrefix(name, "agent-") ||
+			!(strings.HasSuffix(name, ".jsonl") || strings.HasSuffix(name, ".meta.json")) {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s:%d:%d", name, fi.Size(), fi.ModTime().UnixNano()))
+	}
+	sort.Strings(parts)
+	return strings.Join(parts, "|")
+}
 
 // subagentMeta mirrors agent-<agentId>.meta.json.
 type subagentMeta struct {
@@ -110,7 +141,16 @@ func ConvertSubagentsIn(p Profile, cwd, sessionID string) ([]*store.Event, error
 					"subagent":           map[string]string{"title": title, "type": agentType},
 					"message":            msg,
 				})
-				events = append(events, &store.Event{Ts: ts, Kind: "stream", Data: data})
+				toolUses := 0
+				for _, b := range blocks {
+					if t, _ := b["type"].(string); t == "tool_use" {
+						toolUses++
+					}
+				}
+				events = append(events, &store.Event{
+					Ts: ts, Kind: "stream", Data: data,
+					Stat: &store.EventStat{Type: "assistant", ToolUses: toolUses},
+				})
 			case "user":
 				trs := toolResultBlocks(l.Message.Content)
 				if len(trs) == 0 {
@@ -121,7 +161,10 @@ func ConvertSubagentsIn(p Profile, cwd, sessionID string) ([]*store.Event, error
 					"parent_tool_use_id": parentKey,
 					"message":            map[string]any{"role": "user", "content": trs},
 				})
-				events = append(events, &store.Event{Ts: ts, Kind: "stream", Data: data})
+				events = append(events, &store.Event{
+					Ts: ts, Kind: "stream", Data: data,
+					Stat: &store.EventStat{Type: "user"},
+				})
 			}
 		}
 	}
