@@ -11,8 +11,10 @@ package claudehist
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/user"
@@ -447,93 +449,202 @@ func Convert(cwd, sessionID string) ([]*store.Event, error) {
 	return ConvertIn(ClaudeProfile, cwd, sessionID)
 }
 
+// IncrementalRead is one parsed chunk of a transcript, starting at the
+// requested byte offset. Offset is always advanced to the end of the last
+// COMPLETE line (a trailing half-written line is left for the next call);
+// Reset is true when the requested offset could not be trusted (file shrank,
+// rotated, or the offset was not on a line boundary) and the events are a
+// full re-read from byte 0.
+type IncrementalRead struct {
+	Events []*store.Event
+	Offset int64
+	Lines  int
+	Reset  bool
+}
+
+// ReadEventsFromIn parses complete transcript lines starting at offset. It is
+// the incremental counterpart of ConvertIn: callers keep the previous Offset
+// and only pay for bytes appended since. See IncrementalRead for the
+// half-line and rotation semantics.
+func ReadEventsFromIn(p Profile, cwd, sessionID string, offset int64) (IncrementalRead, error) {
+	return readEventsFromPath(HistoryPathIn(p, cwd, sessionID), offset)
+}
+
+func readEventsFromPath(path string, offset int64) (IncrementalRead, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return IncrementalRead{}, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return IncrementalRead{}, err
+	}
+	reset := false
+	if offset < 0 || offset > fi.Size() {
+		offset, reset = 0, offset > 0
+	} else if offset > 0 {
+		// Never resync mid-line: a previous read could have been interrupted
+		// or the file rewritten with a different length. Fall back to a full
+		// parse instead of decoding a fragment as a line.
+		var prev [1]byte
+		if _, err := f.ReadAt(prev[:], offset-1); err != nil || prev[0] != '\n' {
+			offset, reset = 0, true
+		}
+	}
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return IncrementalRead{}, err
+	}
+	r := bufio.NewReaderSize(f, 1<<20)
+	var events []*store.Event
+	var consumed int64
+	lines := 0
+	for {
+		line, readErr := r.ReadBytes('\n')
+		complete := len(line) > 0 && line[len(line)-1] == '\n'
+		if complete {
+			consumed += int64(len(line))
+			if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+				var l histLine
+				if json.Unmarshal(trimmed, &l) == nil {
+					lines++
+					events = appendLineEvents(events, &l)
+				}
+			}
+		}
+		if readErr != nil {
+			if readErr == io.EOF {
+				break
+			}
+			return IncrementalRead{Events: events, Offset: offset + consumed, Lines: lines, Reset: reset}, readErr
+		}
+		if !complete {
+			break
+		}
+	}
+	return IncrementalRead{Events: events, Offset: offset + consumed, Lines: lines, Reset: reset}, nil
+}
+
+// countToolUses decodes just the block types of a message.content payload.
+// The result feeds store.EventStat so replay stats never re-decode the whole
+// event.
+func countToolUses(raw json.RawMessage) int {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return 0
+	}
+	n := 0
+	for _, b := range blocks {
+		if b.Type == "tool_use" {
+			n++
+		}
+	}
+	return n
+}
+
+// appendLineEvents converts one transcript line into canonical events. It is
+// shared by the full and incremental readers so both paths stay byte-for-byte
+// compatible.
+func appendLineEvents(events []*store.Event, l *histLine) []*store.Event {
+	if l.IsSidechain {
+		return events
+	}
+	if l.IsMeta && !isPeerAttachment(*l) &&
+		!(l.Type == "user" && l.Origin != nil && l.Origin.Kind == "peer") {
+		// 跳过元数据行，但放行入站 peer 消息——否则别的会话发来的消息
+		// 在回放里完全消失（transcript 是其唯一持久层）。忙时并入的
+		// 消息落成 attachment 行（类型 queued_command），同样放行。
+		return events
+	}
+	ts, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
+	switch l.Type {
+	case "user":
+		if l.Origin != nil && l.Origin.Kind == "peer" {
+			// 入站 peer 消息：作为 stream 事件透传 origin，前端用
+			// origin.body 渲染专用气泡（不落盘成 cc-webui 的 user 事件）。
+			events = append(events, &store.Event{
+				Ts:   ts,
+				Kind: "stream",
+				Data: peerStreamEvent(l.UUID, l.Origin, l.Message.Content),
+				Stat: &store.EventStat{Type: "user"},
+			})
+			return events
+		}
+		if t := strings.TrimSpace(textOf(l.Message.Content)); t != "" {
+			// 跳过系统注入/控制类消息，它们不是真实用户输入：
+			// xml-ish 注入（<task-notification> 等）和中断标记。
+			if strings.HasPrefix(t, "<") || strings.HasPrefix(t, "[Request interrupted by user") {
+				return events
+			}
+			data, _ := json.Marshal(map[string]string{"text": t})
+			events = append(events, &store.Event{Ts: ts, Kind: "user", Data: data})
+		} else if len(l.Message.Content) > 0 {
+			// tool_result message: forward as a stream event for rendering.
+			data, _ := json.Marshal(map[string]any{
+				"type":    "user",
+				"message": map[string]any{"role": "user", "content": l.Message.Content},
+			})
+			events = append(events, &store.Event{
+				Ts: ts, Kind: "stream", Data: data,
+				Stat: &store.EventStat{Type: "user"},
+			})
+		}
+	case "attachment":
+		// 忙时并入的 peer 消息：CLI 在正在跑的这一轮里把它折进来，写的是
+		// attachment 行而不是 user 行。转成与空闲时同形的 stream 事件，
+		// 回放里也画成「⇢ 来自 xxx」气泡。
+		if isPeerAttachment(*l) {
+			events = append(events, &store.Event{
+				Ts:   ts,
+				Kind: "stream",
+				Data: peerStreamEvent(l.UUID, l.Attachment.Origin, l.Attachment.Prompt),
+				Stat: &store.EventStat{Type: "user"},
+			})
+		}
+	case "assistant":
+		// Forward id/model/usage so history replay carries per-step token
+		// counts and split lines (thinking/tool_use blocks of one API step
+		// share a message id) can be merged by the trajectory projection.
+		msg := map[string]any{"role": "assistant", "content": l.Message.Content}
+		if l.Message.ID != "" {
+			msg["id"] = l.Message.ID
+		}
+		if l.Message.Model != "" {
+			msg["model"] = l.Message.Model
+		}
+		if len(l.Message.Usage) > 0 {
+			var usage any
+			if json.Unmarshal(l.Message.Usage, &usage) == nil {
+				msg["usage"] = usage
+			}
+		}
+		data, _ := json.Marshal(map[string]any{
+			"type":    "assistant",
+			"message": msg,
+		})
+		events = append(events, &store.Event{
+			Ts: ts, Kind: "stream", Data: data,
+			Stat: &store.EventStat{Type: "assistant", ToolUses: countToolUses(l.Message.Content)},
+		})
+	}
+	return events
+}
+
 // ConvertIn is Convert for an arbitrary profile. Qoder's transcripts carry a
 // few extra bookkeeping line types (runtime-config, active-leaf, last-prompt,
 // workspace-directories) that carry no message content and fall through the
 // type switch untouched, so the same conversion applies verbatim.
 func ConvertIn(p Profile, cwd, sessionID string) ([]*store.Event, error) {
-	path := filepath.Join(HistoryDirIn(p, cwd), sessionID+".jsonl")
-	lines := scanFile(path)
-	if len(lines) == 0 {
+	res, err := ReadEventsFromIn(p, cwd, sessionID, 0)
+	if err != nil {
 		return nil, os.ErrNotExist
 	}
-	var events []*store.Event
-	for _, l := range lines {
-		if l.IsSidechain {
-			continue
-		}
-		if l.IsMeta && !isPeerAttachment(l) &&
-			!(l.Type == "user" && l.Origin != nil && l.Origin.Kind == "peer") {
-			// 跳过元数据行，但放行入站 peer 消息——否则别的会话发来的消息
-			// 在回放里完全消失（transcript 是其唯一持久层）。忙时并入的
-			// 消息落成 attachment 行（类型 queued_command），同样放行。
-			continue
-		}
-		ts, _ := time.Parse(time.RFC3339Nano, l.Timestamp)
-		switch l.Type {
-		case "user":
-			if l.Origin != nil && l.Origin.Kind == "peer" {
-				// 入站 peer 消息：作为 stream 事件透传 origin，前端用
-				// origin.body 渲染专用气泡（不落盘成 cc-webui 的 user 事件）。
-				events = append(events, &store.Event{
-					Ts:   ts,
-					Kind: "stream",
-					Data: peerStreamEvent(l.UUID, l.Origin, l.Message.Content),
-				})
-				continue
-			}
-			if t := strings.TrimSpace(textOf(l.Message.Content)); t != "" {
-				// 跳过系统注入/控制类消息，它们不是真实用户输入：
-				// xml-ish 注入（<task-notification> 等）和中断标记。
-				if strings.HasPrefix(t, "<") || strings.HasPrefix(t, "[Request interrupted by user") {
-					continue
-				}
-				data, _ := json.Marshal(map[string]string{"text": t})
-				events = append(events, &store.Event{Ts: ts, Kind: "user", Data: data})
-			} else if len(l.Message.Content) > 0 {
-				// tool_result message: forward as a stream event for rendering.
-				data, _ := json.Marshal(map[string]any{
-					"type":    "user",
-					"message": map[string]any{"role": "user", "content": l.Message.Content},
-				})
-				events = append(events, &store.Event{Ts: ts, Kind: "stream", Data: data})
-			}
-		case "attachment":
-			// 忙时并入的 peer 消息：CLI 在正在跑的这一轮里把它折进来，写的是
-			// attachment 行而不是 user 行。转成与空闲时同形的 stream 事件，
-			// 回放里也画成「⇢ 来自 xxx」气泡。
-			if isPeerAttachment(l) {
-				events = append(events, &store.Event{
-					Ts:   ts,
-					Kind: "stream",
-					Data: peerStreamEvent(l.UUID, l.Attachment.Origin, l.Attachment.Prompt),
-				})
-			}
-		case "assistant":
-			// Forward id/model/usage so history replay carries per-step token
-			// counts and split lines (thinking/tool_use blocks of one API step
-			// share a message id) can be merged by the trajectory projection.
-			msg := map[string]any{"role": "assistant", "content": l.Message.Content}
-			if l.Message.ID != "" {
-				msg["id"] = l.Message.ID
-			}
-			if l.Message.Model != "" {
-				msg["model"] = l.Message.Model
-			}
-			if len(l.Message.Usage) > 0 {
-				var usage any
-				if json.Unmarshal(l.Message.Usage, &usage) == nil {
-					msg["usage"] = usage
-				}
-			}
-			data, _ := json.Marshal(map[string]any{
-				"type":    "assistant",
-				"message": msg,
-			})
-			events = append(events, &store.Event{Ts: ts, Kind: "stream", Data: data})
-		}
+	if res.Lines == 0 {
+		return nil, os.ErrNotExist
 	}
-	return events, nil
+	return res.Events, nil
 }
 
 // RenameSession appends a custom-title entry to the session's transcript —

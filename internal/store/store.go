@@ -204,11 +204,26 @@ func WithClaudeSID(new string) func(*Session) {
 // Event is one line in a session's event log.
 // Kind: "user" (data={text}), "stream" (data=raw claude stream-json object),
 // "status" (data={state: turn_start|turn_end|interrupted|error, ...}).
+// EventStat is an optional, precomputed contribution to replay statistics
+// (computeReplayStats). Parsers that already decoded a message can attach it
+// so a replay connect does not have to JSON-decode every stream event again;
+// stored events leave it nil and the stats code falls back to decoding Data.
+// It is never serialized to the client.
+type EventStat struct {
+	Type          string `json:"type,omitempty"`
+	ToolUses      int    `json:"tool_uses,omitempty"`
+	DurationMs    int64  `json:"duration_ms,omitempty"`
+	DurationAPIMs int64  `json:"duration_api_ms,omitempty"`
+}
+
 type Event struct {
 	Seq  int64           `json:"seq"`
 	Ts   time.Time       `json:"ts"`
 	Kind string          `json:"kind"`
 	Data json.RawMessage `json:"data"`
+	// Stat is a replay-stats hint computed by the transcript parser; see
+	// EventStat. json:"-" keeps it out of SSE frames and persisted logs.
+	Stat *EventStat `json:"-"`
 }
 
 type db struct {

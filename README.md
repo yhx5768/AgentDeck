@@ -390,7 +390,7 @@ flowchart LR
 
 五个引擎的事件格式各不相同，但都经各自的适配层转成同一套 canonical 事件再渲染，所以工具卡片、轨迹视图、回放与实时的一致性在前端是共用一套逻辑。`qoder` 是 Claude Code 的 fork，事件格式与 transcript 布局都与 `claude` 同构（历史放在 `~/.qoder-cn` 下），因此两者共用适配层。
 
-- **持久化边界**：AgentDeck 自己只落盘 `user`、`status`、`rewind` 三类事件；assistant / tool / thinking 等 stream 事件不落盘，每次 SSE 连接时从各引擎自己的 transcript 现场解析后合并回放。历史只有一份权威副本（在 CLI 那边），服务重启不丢，也不会出现两份互相打架的记录。回放只发尾部窗口，更早的事件按页拉；主 Agent 会话默认再按「最近 N 轮」冷热分层（只影响展示，不删历史）。
+- **持久化边界**：AgentDeck 自己只落盘 `user`、`status`、`rewind` 三类事件；assistant / tool / thinking 等 stream 事件不落盘，每次 SSE 连接时从各引擎自己的 transcript 现场解析后合并回放。历史只有一份权威副本（在 CLI 那边），服务重启不丢，也不会出现两份互相打架的记录。回放只发尾部窗口，更早的事件按页拉；主 Agent 会话默认再按「最近 N 轮」冷热分层（只影响展示，不删历史）。claude/qoder 的 transcript 由服务端**按字节 offset 增量解析**：每轮只追加时只读新增字节，文件变小/轮转/重写时全量回退，进程重启后第一次打开走全量回退——所以日常刷新不再每次重扫几百 MB 的 transcript。
 - **续接**：claude / qoder 首轮从 `system/init` 捕获 session id，之后 `--resume`；opencode 建会话时拿到 `ses_…`，每轮在 prompt body 里带上当前 model / variant；mcode 用 `--session`；codex 用 `exec resume`。
 - **停止**：claude / qoder / mcode / codex 杀掉当前进程组（启动时 `Setpgid`，杀整棵树）；opencode 调 serve 的 `interrupt` 接口。
 - **轮次边界**：前四者以子进程结束或 `result` / `turn.completed` 为准；opencode 是共享长驻进程，靠 `/event` 的 `session.status`（busy → idle）关闭轮次，并有定时回查兜底。

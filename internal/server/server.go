@@ -241,10 +241,32 @@ type ocCatalogEntry struct {
 // replayCacheEntry is one memoized engine-transcript parse, validated by the
 // source fingerprint captured when it was built. fps holds the events'
 // dedup fingerprints so repeated replays skip re-unmarshalling every event.
+//
+// For claude/qoder transcripts the entry also stores the byte offset of the
+// last COMPLETE line and the previous stat, so an append-only transcript only
+// pays for the appended bytes (see cachedClaudeReplay). mainEvents/fps are the
+// main transcript; subEvents/fps are the subagent transcripts; all/allFPs is
+// the concatenation handed to mergeStoredAndClaude.
 type replayCacheEntry struct {
 	fp     string
 	events []*store.Event
 	fps    []string
+
+	mu sync.Mutex
+	// Incremental claude/qoder state. mainOffset is always on a line boundary.
+	mainPath   string
+	mainFI     os.FileInfo // os.SameFile detects rotation/replacement
+	mainOffset int64
+	mainSize   int64
+	mainMod    int64
+	mainEvents []*store.Event
+	mainFPs    []string
+	subFP      string
+	subEvents  []*store.Event
+	subFPs     []string
+	all        []*store.Event
+	allFPs     []string
+	allValid   bool
 }
 
 // variantsTTL bounds how stale a served catalog may be. It matches the
@@ -1911,14 +1933,99 @@ func (s *Server) externalReplayEvents(sess *store.Session) ([]*store.Event, []st
 	if kind == config.KindQoder {
 		prof = claudehist.QoderProfile
 	}
-	fp := transcriptFingerprint(prof, sess.Cwd, sess.ClaudeSessionID)
-	if fp == "" {
+	return s.cachedClaudeReplay(sess, prof)
+}
+
+// cachedClaudeReplay is the incremental claude/qoder replay cache. The
+// transcript is append-only in normal operation, so after the first parse each
+// connect only reads the bytes added since mainOffset. The cache is validated
+// by the transcript's size+mtime and the subagent directory fingerprint:
+//   - file shrank or was rewritten with the same size → full re-parse
+//   - last byte read is no longer a newline boundary → full re-parse
+//   - subagent files changed → re-convert only the subagent side
+//
+// A process restart starts with an empty cache and pays the full parse again;
+// that is the documented fallback (the cache is memory-only).
+func (s *Server) cachedClaudeReplay(sess *store.Session, prof claudehist.Profile) ([]*store.Event, []string) {
+	path := claudehist.HistoryPathIn(prof, sess.Cwd, sess.ClaudeSessionID)
+	fi, err := os.Stat(path)
+	if err != nil {
+		// Missing transcript: keep the old uncached behavior (no replay data).
 		return s.parseExternalEvents(sess), nil
 	}
-	return s.cachedReplay(sess.ID, fp, func() ([]*store.Event, []string) {
+	size := fi.Size()
+	mod := fi.ModTime().UnixNano()
+	fp := strconv.FormatInt(size, 10) + ":" + strconv.FormatInt(mod, 10)
+	subFP := claudehist.SubagentsFingerprintIn(prof, sess.Cwd, sess.ClaudeSessionID)
+
+	s.replayMu.Lock()
+	e := s.replayCache[sess.ID]
+	if e == nil || e.mainPath != path {
+		e = &replayCacheEntry{mainPath: path}
+		s.replayCache[sess.ID] = e
+	}
+	s.touchReplayOrder(sess.ID)
+	s.evictReplayLocked(sess.ID)
+	e.mu.Lock()
+	s.replayMu.Unlock()
+	defer e.mu.Unlock()
+
+	if e.fp == fp && e.subFP == subFP && e.allValid {
+		return e.all, e.allFPs
+	}
+
+	full := e.fp == "" || e.mainFI == nil || !os.SameFile(e.mainFI, fi) ||
+		size < e.mainSize || e.mainOffset > size ||
+		(size == e.mainSize && mod != e.mainMod)
+	offset := e.mainOffset
+	if full {
+		offset = 0
+	}
+	read, readErr := claudehist.ReadEventsFromIn(prof, sess.Cwd, sess.ClaudeSessionID, offset)
+	if readErr == nil && !full && read.Reset {
+		read, readErr = claudehist.ReadEventsFromIn(prof, sess.Cwd, sess.ClaudeSessionID, 0)
+		full = true
+	}
+	if readErr != nil {
+		log.Printf("claude replay %s: incremental read: %v", sess.ClaudeSessionID, readErr)
+		if e.allValid {
+			return e.all, e.allFPs
+		}
 		evs := s.parseExternalEvents(sess)
 		return evs, eventFingerprints(evs)
-	})
+	}
+	newFPs := eventFingerprints(read.Events)
+	if full {
+		e.mainEvents = read.Events
+		e.mainFPs = newFPs
+	} else {
+		e.mainEvents = append(e.mainEvents, read.Events...)
+		e.mainFPs = append(e.mainFPs, newFPs...)
+	}
+	e.mainOffset = read.Offset
+	e.mainSize = size
+	e.mainMod = mod
+	e.mainFI = fi
+	e.fp = fp
+
+	if subFP != e.subFP {
+		subEvents, err := claudehist.ConvertSubagentsIn(prof, sess.Cwd, sess.ClaudeSessionID)
+		if err != nil {
+			subEvents = nil
+		}
+		e.subEvents = subEvents
+		e.subFPs = eventFingerprints(subEvents)
+		e.subFP = subFP
+	}
+
+	e.all = make([]*store.Event, 0, len(e.mainEvents)+len(e.subEvents))
+	e.all = append(e.all, e.mainEvents...)
+	e.all = append(e.all, e.subEvents...)
+	e.allFPs = make([]string, 0, len(e.all))
+	e.allFPs = append(e.allFPs, e.mainFPs...)
+	e.allFPs = append(e.allFPs, e.subFPs...)
+	e.allValid = true
+	return e.all, e.allFPs
 }
 
 // eventFingerprints precomputes the dedup fingerprint for each event.
@@ -2013,15 +2120,22 @@ func (s *Server) cachedReplay(sessionID, fp string, build func() ([]*store.Event
 	s.replayMu.Lock()
 	s.replayCache[sessionID] = &replayCacheEntry{fp: fp, events: evs, fps: fps}
 	s.touchReplayOrder(sessionID)
+	s.evictReplayLocked(sessionID)
+	s.replayMu.Unlock()
+	return evs, fps
+}
+
+// evictReplayLocked drops least-recently-used entries beyond replayCacheMax.
+// keep is never evicted (the caller is about to use it). The caller must hold
+// replayMu.
+func (s *Server) evictReplayLocked(keep string) {
 	for len(s.replayOrder) > replayCacheMax {
 		old := s.replayOrder[0]
 		s.replayOrder = s.replayOrder[1:]
-		if old != sessionID {
+		if old != keep {
 			delete(s.replayCache, old)
 		}
 	}
-	s.replayMu.Unlock()
-	return evs, fps
 }
 
 // touchReplayOrder moves sessionID to the most-recently-used end of the LRU
@@ -2133,28 +2247,46 @@ func computeReplayStats(events []*store.Event) replayStats {
 		if e.Kind == "user" {
 			st.Turns++
 		} else if e.Kind == "stream" {
-			var d struct {
-				Type          string `json:"type"`
-				DurationMs    int64  `json:"duration_ms"`
-				DurationAPIMs int64  `json:"duration_api_ms"`
-				Message       struct {
-					Content []struct {
-						Type string `json:"type"`
-					} `json:"content"`
-				} `json:"message"`
-			}
-			if json.Unmarshal(e.Data, &d) == nil {
-				switch d.Type {
-				case "assistant":
+			// Parsed transcript events carry a precomputed contribution
+			// (store.EventStat), so this loop never re-decodes their JSON.
+			// Stored/other-engine events fall back to decoding Data.
+			typ := ""
+			toolUses := 0
+			var durMs, durAPIMs int64
+			ok := false
+			if e.Stat != nil {
+				typ, toolUses = e.Stat.Type, e.Stat.ToolUses
+				durMs, durAPIMs = e.Stat.DurationMs, e.Stat.DurationAPIMs
+				ok = true
+			} else {
+				var d struct {
+					Type          string `json:"type"`
+					DurationMs    int64  `json:"duration_ms"`
+					DurationAPIMs int64  `json:"duration_api_ms"`
+					Message       struct {
+						Content []struct {
+							Type string `json:"type"`
+						} `json:"content"`
+					} `json:"message"`
+				}
+				if json.Unmarshal(e.Data, &d) == nil {
+					ok = true
+					typ, durMs, durAPIMs = d.Type, d.DurationMs, d.DurationAPIMs
 					for _, b := range d.Message.Content {
 						if b.Type == "tool_use" {
-							st.Steps++
+							toolUses++
 						}
 					}
+				}
+			}
+			if ok {
+				switch typ {
+				case "assistant":
+					st.Steps += toolUses
 				case "result":
-					st.LLMMs += d.DurationAPIMs
-					if d.DurationMs > d.DurationAPIMs {
-						st.ToolMs += d.DurationMs - d.DurationAPIMs
+					st.LLMMs += durAPIMs
+					if durMs > durAPIMs {
+						st.ToolMs += durMs - durAPIMs
 					}
 				}
 				if ts != 0 && prevTs != 0 {
@@ -2165,7 +2297,7 @@ func computeReplayStats(events []*store.Event) replayStats {
 					if gap > 120000 {
 						gap = 120000
 					}
-					switch d.Type {
+					switch typ {
 					case "assistant":
 						st.LLMEstMs += gap
 					case "user":
@@ -2284,56 +2416,62 @@ func mergeStoredAndClaude(stored []*store.Event, claude []*store.Event, claudeFP
 
 // eventFingerprint produces a stable identity for an event used to dedupe
 // across sources. For Claude events with a message id, include it; for tool
-// results, use tool_use_id + first content fragment; for status, just kind.
+// results, use tool_use_id + timestamp; for init, the session id.
+//
+// The decode is a typed struct rather than map[string]any: this runs over
+// every stream event on a cold replay (50k+ events for a long main agent),
+// where generic maps dominated the profile.
 func eventFingerprint(e *store.Event) string {
+	fallback := string(e.Kind) + "|" + e.Ts.Format(time.RFC3339Nano)
 	if e.Kind != "stream" {
-		return string(e.Kind) + "|" + e.Ts.Format(time.RFC3339Nano)
+		return fallback
 	}
-	var d map[string]any
+	var d struct {
+		Type    string `json:"type"`
+		Subtype string `json:"subtype"`
+		Session string `json:"session_id"`
+		Message *struct {
+			ID      string          `json:"id"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
 	if err := json.Unmarshal(e.Data, &d); err != nil {
-		return string(e.Kind) + "|" + e.Ts.Format(time.RFC3339Nano)
+		return fallback
 	}
-	switch d["type"] {
+	// content is normally an array of blocks, but some stacks write a plain
+	// string; decode it lazily so that shape does not fail the whole event.
+	var blocks []struct {
+		Type      string `json:"type"`
+		ID        string `json:"id"`
+		ToolUseID string `json:"tool_use_id"`
+	}
+	if d.Message != nil && len(d.Message.Content) > 0 {
+		_ = json.Unmarshal(d.Message.Content, &blocks)
+	}
+	switch d.Type {
 	case "assistant":
-		if msg, ok := d["message"].(map[string]any); ok {
+		if d.Message != nil {
 			// Include the block signature so split lines of one API step
 			// (thinking / tool_use blocks share a message id) survive dedup,
 			// while genuine duplicates (same id + same blocks) still collapse.
-			id, _ := msg["id"].(string)
-			var sig string
-			if content, ok := msg["content"].([]any); ok {
-				parts := make([]string, 0, len(content))
-				for _, b := range content {
-					if bm, ok := b.(map[string]any); ok {
-						t, _ := bm["type"].(string)
-						bid, _ := bm["id"].(string)
-						parts = append(parts, t+":"+bid)
-					}
-				}
-				sig = strings.Join(parts, ",")
+			parts := make([]string, 0, len(blocks))
+			for _, b := range blocks {
+				parts = append(parts, b.Type+":"+b.ID)
 			}
-			return "assistant|" + id + "|" + sig
+			return "assistant|" + d.Message.ID + "|" + strings.Join(parts, ",")
 		}
 	case "user":
-		if msg, ok := d["message"].(map[string]any); ok {
-			if content, ok := msg["content"].([]any); ok && len(content) > 0 {
-				if first, ok := content[0].(map[string]any); ok {
-					if id, ok := first["tool_use_id"].(string); ok {
-						return "tool_result|" + id + "|" + e.Ts.Format(time.RFC3339Nano)
-					}
-				}
+		if d.Message != nil && len(blocks) > 0 {
+			if id := blocks[0].ToolUseID; id != "" {
+				return "tool_result|" + id + "|" + e.Ts.Format(time.RFC3339Nano)
 			}
 		}
 	case "system":
-		if sub, ok := d["subtype"].(string); ok {
-			if sub == "init" {
-				if sid, ok := d["session_id"].(string); ok {
-					return "init|" + sid
-				}
-			}
+		if d.Subtype == "init" && d.Session != "" {
+			return "init|" + d.Session
 		}
 	}
-	return string(e.Kind) + "|" + e.Ts.Format(time.RFC3339Nano)
+	return fallback
 }
 
 // ---- claude history import ----
