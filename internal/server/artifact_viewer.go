@@ -9,10 +9,13 @@ package server
 // as plain text. Public /s/{token} links use the same page for Markdown but
 // never expose the management bar or any task metadata.
 //
-// Compatibility: content negotiation is decided per request. Raw bytes stay
-// the default for non-document requests (fetch/curl/iframe/download) and an
-// explicit ?raw=1 never wraps, so existing embedders and API consumers keep
-// working. HTML artifacts are framed with a sandbox (and the raw response
+// Compatibility: the internal artifact route negotiates per request. Raw bytes
+// stay the default for non-document requests (fetch/curl/iframe/download) and
+// an explicit ?raw=1 never wraps, so existing embedders and API consumers keep
+// working. Public /s/{token} Markdown shares are the exception: they default to
+// the viewer for every GET (app-embedded webviews and clients without
+// Sec-Fetch-* headers included); only ?raw=1, ?download=1 and HEAD return the
+// original file. HTML artifacts are framed with a sandbox (and the raw response
 // still carries the server-side CSP sandbox), so the wrapper cannot loosen the
 // artifact's isolation.
 
@@ -61,6 +64,25 @@ func artifactWantsViewer(r *http.Request) bool {
 	// Browsers that predate Sec-Fetch-* still send Accept: text/html for a
 	// address-bar navigation; API clients normally send */* and stay raw.
 	return artifactAcceptsHTML(r)
+}
+
+// artifactShareWantsViewer reports whether a public /s/{token} request should
+// get the rendered viewer. Public Markdown shares default to the viewer for
+// every GET: app-embedded webviews and clients that send neither Sec-Fetch-*
+// nor Accept: text/html must still see the rendered page, not the source.
+// Only explicit raw/download requests and HEAD probes get the original bytes.
+func artifactShareWantsViewer(r *http.Request) bool {
+	if r.Method == http.MethodHead {
+		return false
+	}
+	q := r.URL.Query()
+	if _, ok := q["raw"]; ok {
+		return false
+	}
+	if q.Get("download") != "" {
+		return false
+	}
+	return true
 }
 
 func artifactAcceptsHTML(r *http.Request) bool {

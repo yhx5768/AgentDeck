@@ -243,13 +243,48 @@ func TestPublicMarkdownShareViewerAndVisitCounting(t *testing.T) {
 		t.Fatalf("second open PV/UV = %d/%d, want 2/2", pv, uv)
 	}
 
-	// Existing programmatic contract: no browser headers -> raw bytes (and the
-	// old visit-counting behavior is preserved).
+	// Plain API / app-webview clients without browser headers now default to
+	// the viewer too. Same IP+UA as the first open (no cookie): PV grows, UV stays.
 	req = artifactReq(http.MethodGet, "http://deck.local/s/"+token, nil)
 	req.SetPathValue("token", token)
 	rec = serveShareGET(s, req)
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("headerless viewer content-type = %q", ct)
+	}
+	body = rec.Body.String()
+	if !strings.Contains(body, `data-mode="markdown"`) || strings.Contains(body, unique) {
+		t.Fatalf("headerless viewer body = %s", body)
+	}
+	if pv, uv = viewerSharePVUV(t, s, shareID); pv != 3 || uv != 2 {
+		t.Fatalf("after headerless open PV/UV = %d/%d, want 3/2", pv, uv)
+	}
+
+	// ?download=1 keeps the download semantics and the old counting behavior.
+	req = artifactReq(http.MethodGet, "http://deck.local/s/"+token+"?download=1", nil)
+	req.SetPathValue("token", token)
+	rec = serveShareGET(s, req)
+	if cd := rec.Header().Get("Content-Disposition"); !strings.HasPrefix(cd, "attachment") {
+		t.Fatalf("public download disposition = %q", cd)
+	}
 	if !strings.Contains(rec.Body.String(), unique) {
-		t.Fatalf("legacy public body = %s", rec.Body.String())
+		t.Fatalf("public download body = %s", rec.Body.String())
+	}
+	if pv, uv = viewerSharePVUV(t, s, shareID); pv != 4 || uv != 2 {
+		t.Fatalf("download changed PV/UV = %d/%d, want 4/2", pv, uv)
+	}
+
+	// HEAD is a probe: original file headers, no body, no viewer, no visit.
+	req = artifactReq(http.MethodHead, "http://deck.local/s/"+token, nil)
+	req.SetPathValue("token", token)
+	rec = serveShareGET(s, req)
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/markdown") {
+		t.Fatalf("HEAD content-type = %q", ct)
+	}
+	if strings.Contains(rec.Body.String(), "<!doctype html>") {
+		t.Fatalf("HEAD served the viewer: %s", rec.Body.String())
+	}
+	if pv, uv = viewerSharePVUV(t, s, shareID); pv != 4 || uv != 2 {
+		t.Fatalf("HEAD changed PV/UV = %d/%d, want 4/2", pv, uv)
 	}
 }
 

@@ -227,10 +227,19 @@ func TestArtifactSharePermanentExpiredAndURLKinds(t *testing.T) {
 		t.Fatalf("permanent expires_at = %q", exp)
 	}
 	token := shareTokenFromURL(t, share["url"].(string))
+	// Public Markdown defaults to the viewer even for plain clients; the
+	// explicit ?raw=1 branch still serves the source.
 	rec := httptest.NewRecorder()
 	s.handleArtifactShare(rec, publicShareRequest(token))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "# perm") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `data-mode="markdown"`) {
 		t.Fatalf("permanent public share = %d %q", rec.Code, rec.Body.String())
+	}
+	rawReq := publicShareRequest(token)
+	rawReq.URL.RawQuery = "raw=1"
+	rec = httptest.NewRecorder()
+	s.handleArtifactShare(rec, rawReq)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "# perm") {
+		t.Fatalf("permanent public raw share = %d %q", rec.Code, rec.Body.String())
 	}
 
 	// Expired share: seed the row with a past expires_at through the store.

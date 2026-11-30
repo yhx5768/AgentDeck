@@ -491,15 +491,16 @@ func (s *Server) handleArtifactShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The viewer fetches the raw bytes with ?raw=1; that internal request must
-	// not count a second visit. A direct raw/download request keeps the old
-	// behavior (downloads count, ?raw=1 does not).
+	// not count a second visit. A direct raw request keeps that behavior.
 	if _, rawOnly := r.URL.Query()["raw"]; rawOnly {
 		s.serveArtifactFile(w, r, artifact, true, nil)
 		return
 	}
-	// Markdown gets the rendered public viewer (no management bar). HTML and
-	// file shares keep serving raw bytes so existing embeds stay unchanged.
-	if artifact.Kind == "markdown" && artifactWantsViewer(r) {
+	// Markdown defaults to the rendered public viewer (no management bar) for
+	// every GET, including webviews and API clients without browser headers.
+	// Only ?download=1 and HEAD fall through to the original bytes below. HTML
+	// and file shares keep serving raw bytes so existing embeds stay unchanged.
+	if artifact.Kind == "markdown" && artifactShareWantsViewer(r) {
 		s.recordArtifactShareVisit(w, r, st, share)
 		if err := s.serveArtifactViewer(w, artifact, true, ""); err != nil {
 			log.Printf("public artifact viewer %s: %v", artifact.ID, err)
