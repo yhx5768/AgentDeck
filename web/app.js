@@ -9171,14 +9171,99 @@ function parseInfoflowEventTask(d) {
   };
 }
 
-// 订阅事件专用气泡：左侧 accent 蓝卡片。只展示事件名 / 类型 / 任务号，
-// 完整信封默认折叠，按纯文本放进 <pre>（不整段走 md()——信封里是规则和
-// JSON，markdown 渲染只会把结构搅乱）。不落成 .msg-user，避免被顶部
-// pinned prompt 钉住。
+// ---------- 如流消息折叠壳 ----------
+// 订阅事件与普通 IM 共用：整行长条、默认折叠。summary 两行——标题行
+// （chevron / 标题 / 状态 / 右侧来源）和预览行（时间 / 类型 chip / 正文预览），
+// 展开后隐藏预览、露出原有内容。用原生 <details>，键盘 Enter/Space 可操作；
+// click 里 preventDefault 后手动切换，保证各端行为一致（jsdom 也能测）。
+function infoflowPreviewLine(text, max) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  const cap = max || 160;
+  return s.length > cap ? s.slice(0, cap) + '…' : s;
+}
+
+function addInfoflowFold(cls, opts, box) {
+  box = box || $('#messages');
+  const div = document.createElement('div');
+  div.className = `msg if-fold-msg ${cls}`;
+  const details = document.createElement('details');
+  details.className = 'if-fold';
+  const head = document.createElement('summary');
+  head.className = 'if-fold-head';
+
+  const top = document.createElement('span');
+  top.className = 'if-fold-top';
+  const chev = document.createElement('span');
+  chev.className = 'if-fold-chev';
+  chev.textContent = '›';
+  chev.setAttribute('aria-hidden', 'true');
+  const title = document.createElement('span');
+  title.className = 'if-fold-title';
+  title.textContent = opts.title || '';
+  const state = document.createElement('span');
+  state.className = 'if-fold-state';
+  const source = document.createElement('span');
+  source.className = 'if-fold-source';
+  source.textContent = opts.source || 'InfoFlow';
+  top.append(chev, title, state, source);
+
+  const preview = document.createElement('span');
+  preview.className = 'if-fold-preview';
+  if (opts.ts) {
+    const time = document.createElement('span');
+    time.className = 'if-fold-time';
+    time.textContent = formatMsgTime(opts.ts);
+    preview.appendChild(time);
+  }
+  const chip = document.createElement('span');
+  chip.className = 'if-chip';
+  chip.textContent = opts.chip || '';
+  const previewText = document.createElement('span');
+  previewText.className = 'if-fold-text';
+  previewText.textContent = opts.preview || '';
+  preview.append(chip, previewText);
+  head.append(top, preview);
+
+  const body = document.createElement('div');
+  body.className = 'if-fold-body';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  body.appendChild(bubble);
+  details.append(head, body);
+  div.appendChild(details);
+
+  const sync = () => {
+    const open = details.open;
+    state.textContent = open ? '已展开' : '已折叠';
+    preview.hidden = open;
+    div.classList.toggle('if-fold-open', open);
+  };
+  head.addEventListener('click', (e) => {
+    e.preventDefault(); // 关掉原生 toggle，统一走这里（键盘 Enter/Space 也走 click）
+    details.open = !details.open;
+    sync();
+  });
+  details.addEventListener('toggle', sync);
+  sync();
+  box.appendChild(div);
+  return { msg: div, details, head, bubble, titleEl: title, stateEl: state, previewEl: preview, sourceEl: source };
+}
+
+// 订阅事件折叠卡片：summary 只放事件名/任务号；展开后是来源说明、事件类型、
+// task_id、订阅 id，以及默认折叠的「查看事件原文」。不落成 .msg-user，
+// 避免被顶部 pinned prompt 钉住。
 function renderInfoflowEventTask(d, box, ts) {
   const info = parseInfoflowEventTask(d);
   if (!info) return false;
-  const bubble = addMsg('msg-infoflow', `⇢ 如流订阅事件 · ${escapeHtml(info.eventName)}`, box, ts);
+  const shortId = info.taskId ? info.taskId.slice(0, 8) : '';
+  const fold = addInfoflowFold('msg-infoflow', {
+    title: `如流订阅事件 · ${info.eventName}`,
+    chip: '订阅事件',
+    source: 'InfoFlow',
+    ts,
+    preview: info.eventName + (shortId ? ` · 任务 ${shortId}` : ''),
+  }, box);
+  const bubble = fold.bubble;
   const lead = document.createElement('div');
   lead.className = 'if-lead';
   lead.textContent = '来自如流 IM，回复会发回如流';
@@ -9187,8 +9272,7 @@ function renderInfoflowEventTask(d, box, ts) {
   const typeCode = document.createElement('code');
   typeCode.textContent = info.subscriptionType || '未知类型';
   const taskCode = document.createElement('code');
-  const shortId = info.taskId ? info.taskId.slice(0, 8) : '未知';
-  taskCode.textContent = shortId + (info.taskId && info.taskId.length > 8 ? '…' : '');
+  taskCode.textContent = shortId ? shortId + (info.taskId.length > 8 ? '…' : '') : '未知';
   if (info.taskId) taskCode.title = info.taskId;
   meta.append('事件类型 ', typeCode, ' · 任务 ', taskCode);
   if (info.subscriptionId) {
@@ -9289,25 +9373,25 @@ function parseInfoflowMessage(d) {
   return info;
 }
 
-// 普通 IM 气泡：视觉上是左侧 accent 卡片（与事件气泡同族），但保留
-// .msg-user，顶部 pinned prompt 仍会钉住最后一条普通 IM。正文只放清洗后的
-// 用户消息（走 md()，链接可点）；role-tag 显示私聊/群聊与发送者，role /
-// senderType / threadId 收进 title 提示。
+// 普通 IM 折叠卡片：外壳整行（accent 色系），默认折叠；展开后是现有的
+// 左侧 accent 正文（不再套第二层边框）。保留 .msg-user，顶部 pinned prompt
+// 仍会钉住最后一条普通 IM；pinned 取 .bubble 里的清洗后正文，不会碰到信封。
 function renderInfoflowMessage(d, box, ts) {
   const info = parseInfoflowMessage(d);
   if (!info) return false;
-  const roleTag = `⇢ ${escapeHtml(info.label)}`;
-  const bubble = addMsg('msg-user msg-infoflow-im', roleTag, box, ts);
-  const msg = bubble.parentElement;
-  const tagEl = msg && msg.querySelector('.role-tag');
-  if (tagEl) {
-    const tips = [];
-    if (info.senderType) tips.push('senderType: ' + info.senderType);
-    if (info.role) tips.push('role: ' + info.role);
-    if (info.threadId) tips.push('threadId: ' + info.threadId);
-    if (tips.length) tagEl.title = tips.join('\n');
-  }
-  bubble.innerHTML = md(info.body || '（空消息）');
+  const fold = addInfoflowFold('msg-user msg-infoflow-im', {
+    title: info.label,
+    chip: info.isGroup ? '群聊' : (info.userId ? '私聊' : '消息'),
+    source: info.isGroup ? '群 ' + info.groupId : 'InfoFlow',
+    ts,
+    preview: infoflowPreviewLine(info.body || '（空消息）'),
+  }, box);
+  const tips = [];
+  if (info.senderType) tips.push('senderType: ' + info.senderType);
+  if (info.role) tips.push('role: ' + info.role);
+  if (info.threadId) tips.push('threadId: ' + info.threadId);
+  if (tips.length) fold.head.title = tips.join('\n');
+  fold.bubble.innerHTML = md(info.body || '（空消息）');
   return true;
 }
 

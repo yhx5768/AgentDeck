@@ -1417,6 +1417,131 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
 .msg-infoflow-im .msg-time {
   margin: var(--sp-1) 0 0 var(--sp-1);
 }
+
+/* ---------- 如流消息折叠壳（订阅事件 + 普通 IM） ----------
+   整行长条，默认折叠；summary 两行：标题行（chevron/标题/状态/来源） +
+   预览行（时间/chip/正文预览）。展开后预览隐藏，露出原有卡片内容。
+   配色沿用如流 accent 色系，明暗主题都走主题变量。 */
+.if-fold-msg { display: block; }
+.if-fold {
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border-radius: var(--r-xl);
+  background: color-mix(in srgb, var(--accent) 4%, var(--bg2));
+  overflow: hidden;
+}
+.if-fold-head {
+  display: block;
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  font-size: var(--fs-sm);
+  transition: background var(--t-fast) var(--ease);
+}
+.if-fold-head::-webkit-details-marker { display: none; }
+.if-fold-head:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+.if-fold-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--r-xl);
+}
+.if-fold-top {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.if-fold-chev {
+  flex: none;
+  width: 12px;
+  color: var(--accent);
+  font-size: var(--fs-lg);
+  line-height: 1;
+  text-align: center;
+  transition: transform var(--t-fast) var(--ease);
+}
+.if-fold[open] .if-fold-chev { transform: rotate(90deg); }
+.if-fold-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--fg);
+}
+.if-fold-state {
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-radius: var(--r-full);
+  padding: 2px 7px;
+  line-height: 1.2;
+}
+.if-fold-source {
+  flex: none;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+.if-fold-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: 2px;
+  padding-left: calc(12px + var(--sp-2));
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+.if-fold-preview[hidden] { display: none; }
+.if-fold-time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.if-chip {
+  flex: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  border-radius: var(--r-full);
+  padding: 0 var(--sp-2);
+  line-height: 1.6;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.if-fold-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.if-fold-body {
+  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
+  padding: var(--sp-3) var(--sp-4);
+}
+/* 展开内容不再套第二层卡片边框：折叠壳本身就是卡片。 */
+.if-fold-msg .bubble {
+  display: block;
+  max-width: none;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  white-space: normal;
+  font-size: var(--fs-md);
+  line-height: var(--lh-normal);
+}
+.if-fold-msg .bubble > :first-child { margin-top: 0; }
+.if-fold-msg .bubble > :last-child { margin-bottom: 0; }
+@media (max-width: 640px) {
+  .if-fold-source { display: none; }
+}
 .role-tag {
   display: flex;
   align-items: center;

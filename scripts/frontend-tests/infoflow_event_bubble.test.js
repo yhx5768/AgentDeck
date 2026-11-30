@@ -8,18 +8,19 @@
 // 这里钉住：
 //   ① 检测：EVENT_TASK 信封（含无 source 的旧事件）识别为事件任务；
 //      普通如流 IM 消息（source=infoflow 但没有信封标记）与 A2A 消息不误判；
-//   ② 渲染：.msg-infoflow 左侧气泡，不是 .msg-user，不触发 pinned prompt；
-//      正文首行是「来自如流 IM，回复会发回如流」，事件名映射正确，任务号
-//      截短展示；完整原文默认折叠、按纯文本进 <pre>（不走 md()）；
+//   ② 渲染：订阅事件套整行折叠壳（.if-fold，默认 closed），不是 .msg-user、
+//      不触发 pinned prompt；折叠态显示标题/状态/来源/预览，展开后是原有
+//      事件卡片；完整原文再套一层默认折叠的 <pre>（不走 md()）；
 //   ③ 事件名映射：已知类型出中文名，未知类型回退最后两段；
 //   ④ 轨迹投影：source=infoflow 的事件任务归成紧凑 peer 记录
 //      （name=InfoFlow / summary=如流事件·会议结束），不把两万字原文当
 //      user turn 首行；
 //   ⑤ 普通如流 IM（私聊/群聊）：剥掉 [Access Guard]/[InfoFlow 桥接]/
 //      [InfoFlow Context]/[Bridge Security Policy] 前缀，正文只留用户消息；
-//      渲染成 .msg-user.msg-infoflow-im（左侧 accent，pinned prompt 仍生效）；
+//      渲染成 .msg-user.msg-infoflow-im + 整行折叠壳（默认 closed，pinned 仍生效）；
 //   ⑥ 轨迹：普通 IM 也投影成紧凑记录，正文只用清洗后的消息；
-//   ⑦ CSS 契约：.msg-infoflow / .msg-infoflow-im 样式存在且用主题变量。
+//   ⑦ 折叠壳交互：默认 closed、点击 summary 展开/收起、状态文案与预览行联动；
+//   ⑧ CSS 契约：.if-fold / .msg-infoflow / .msg-infoflow-im 用主题变量。
 //
 // 局限：jsdom 不做布局，折叠高度 / 滚动观感仍需人工过一眼。
 
@@ -206,6 +207,8 @@ function $(sel) { return document.querySelector(sel); }
 ${grabConst('INFOFLOW_EVENT_NAMES')}
 ${grabFn('infoflowEventName')}
 ${grabFn('parseInfoflowEventTask')}
+${grabFn('infoflowPreviewLine')}
+${grabFn('addInfoflowFold')}
 ${grabFn('renderInfoflowEventTask')}
 ${grabFn('infoflowContextField')}
 ${grabFn('infoflowBlockBody')}
@@ -265,23 +268,38 @@ const eventMsg = box1.querySelector('.msg-infoflow');
 check('渲染成 .msg-infoflow', !!eventMsg);
 check('不落成 .msg-user', box1.querySelector('.msg-user') === null);
 check('不触发 pinned prompt（refreshPinnedPrompt 零调用）', w.__pinnedCalls() === 0, 'calls=' + w.__pinnedCalls());
-check('role-tag 显示如流订阅事件 + 事件名',
-  eventMsg && /⇢ 如流订阅事件 · 会议结束/.test(eventMsg.querySelector('.role-tag').textContent),
-  eventMsg && eventMsg.querySelector('.role-tag').textContent);
-check('role-tag 带时间', eventMsg && eventMsg.querySelector('.role-tag .msg-time').textContent === '2026-11-30 12:00:00');
+const eventFold = eventMsg && eventMsg.querySelector('details.if-fold');
+check('外层是折叠壳 details.if-fold', !!eventFold);
+check('折叠壳默认 closed', eventFold && eventFold.open === false && !eventFold.hasAttribute('open'));
+const eventHead = eventFold && eventFold.querySelector('summary.if-fold-head');
+check('summary 用原生 <summary>（键盘可操作）', eventHead && eventHead.tagName === 'SUMMARY');
+check('标题：如流订阅事件 · 会议结束',
+  eventHead && eventHead.querySelector('.if-fold-title').textContent === '如流订阅事件 · 会议结束',
+  eventHead && eventHead.querySelector('.if-fold-title').textContent);
+check('折叠态状态文案「已折叠」', eventHead && eventHead.querySelector('.if-fold-state').textContent === '已折叠');
+check('右侧来源 InfoFlow', eventHead && eventHead.querySelector('.if-fold-source').textContent === 'InfoFlow');
+check('预览行 chip=订阅事件', eventHead && eventHead.querySelector('.if-chip').textContent === '订阅事件');
+check('预览行带时间', eventHead && eventHead.querySelector('.if-fold-time').textContent === '2026-11-30 12:00:00');
+check('预览行正文含事件名与 task_id 短码',
+  eventHead && /会议结束/.test(eventHead.querySelector('.if-fold-text').textContent) &&
+    /415fc683/.test(eventHead.querySelector('.if-fold-text').textContent),
+  eventHead && eventHead.querySelector('.if-fold-text').textContent);
+const eventPreview = eventHead && eventHead.querySelector('.if-fold-preview');
+check('折叠时预览行可见', eventPreview && eventPreview.hidden === false);
+
 check('正文首行说明回复发回如流',
   eventMsg && eventMsg.querySelector('.if-lead').textContent === '来自如流 IM，回复会发回如流');
 const metaText = eventMsg.querySelector('.if-meta').textContent;
 check('展示事件类型', metaText.includes('infoflow:calendar:meeting:end_v1'), metaText);
 check('展示 task_id 短码', metaText.includes('415fc683'), metaText);
 check('短码之外的 task_id 不直接铺开', !metaText.includes('415fc683739f4f1b81b9b4962d2b6453'), metaText);
-const details = eventMsg.querySelector('.if-raw');
-check('原文容器是 <details>', details && details.tagName === 'DETAILS');
-check('原文默认折叠（details 无 open）', details && details.open === false && !details.hasAttribute('open'));
+const rawDetails = eventMsg.querySelector('.if-raw');
+check('原文容器是 <details>', rawDetails && rawDetails.tagName === 'DETAILS');
+check('原文默认折叠（details 无 open）', rawDetails && rawDetails.open === false && !rawDetails.hasAttribute('open'));
 check('折叠标题含「查看事件原文」与字数',
-  details && /查看事件原文（\d[\d,]* 字）/.test(details.querySelector('summary').textContent),
-  details && details.querySelector('summary').textContent);
-const pre = details && details.querySelector('pre');
+  rawDetails && /查看事件原文（\d[\d,]* 字）/.test(rawDetails.querySelector('summary').textContent),
+  rawDetails && rawDetails.querySelector('summary').textContent);
+const pre = rawDetails && rawDetails.querySelector('pre');
 check('原文放进 <pre>', !!pre);
 check('原文按纯文本渲染（textContent 与信封完全一致）', pre && pre.textContent === ENVELOPE);
 check('原文没有走 md()（无 MD: 前缀）', pre && !pre.textContent.startsWith('MD:'));
@@ -289,9 +307,18 @@ check('气泡里没有 markdown 生成的 <p>/<h1>',
   !eventMsg.querySelector('.bubble p') && !eventMsg.querySelector('.bubble h1'));
 check('完整原文包含 SOURCE_EVENT', pre && pre.textContent.includes('[SOURCE_EVENT]'));
 
-// 展开态只是 details.open，不改变文本。
-details.open = true;
-check('展开后原文仍在同一 <pre> 中', eventMsg.querySelector('.if-raw pre').textContent === ENVELOPE);
+// 点击 summary 展开/收起：状态文案、预览行、内容可见性联动。
+eventHead.click();
+check('点击 summary 展开折叠壳', eventFold.open === true);
+check('展开态状态文案「已展开」', eventHead.querySelector('.if-fold-state').textContent === '已展开');
+check('展开时预览行隐藏', eventPreview.hidden === true);
+check('展开后事件卡片内容仍在', !!eventMsg.querySelector('.if-lead') && !!eventMsg.querySelector('.if-raw'));
+eventHead.click();
+check('再次点击折叠', eventFold.open === false);
+check('折叠态状态文案「已折叠」', eventHead.querySelector('.if-fold-state').textContent === '已折叠');
+check('折叠后预览行恢复', eventPreview.hidden === false);
+rawDetails.open = true;
+check('内层事件原文可独立展开', eventMsg.querySelector('.if-raw pre').textContent === ENVELOPE);
 
 // 恶意/异常元数据按文本渲染，不产生 DOM 注入。
 const evilBox = freshBox();
@@ -304,8 +331,9 @@ X.renderEvent({
 }, evilBox);
 const evilMsg = evilBox.querySelector('.msg-infoflow');
 check('元数据里的 HTML 不会注入', evilMsg && !evilMsg.querySelector('img') && !evilMsg.querySelector('b'));
-check('未知类型回退显示最后两段', evilMsg && /x · <b>evil/.test(evilMsg.querySelector('.role-tag').textContent),
-  evilMsg && evilMsg.querySelector('.role-tag').textContent);
+check('未知类型回退显示最后两段',
+  evilMsg && /x · <b>evil/.test(evilMsg.querySelector('.if-fold-title').textContent),
+  evilMsg && evilMsg.querySelector('.if-fold-title').textContent);
 
 // ---------- ③ 普通如流 IM：解析 ----------
 console.log('如流 IM 气泡 · 解析');
@@ -355,40 +383,74 @@ X.renderEvent({ kind: 'user', ts: '2026-11-30T12:01:00Z', data: { source: 'infof
 const dmMsg = messagesBox.querySelector('.msg-user.msg-infoflow-im');
 check('私聊渲染成 .msg-user.msg-infoflow-im', !!dmMsg);
 check('私聊不是事件气泡 .msg-infoflow', messagesBox.querySelector('.msg-infoflow') === null);
-check('私聊 role-tag 显示如流私聊 + userId',
-  dmMsg && dmMsg.querySelector('.role-tag').textContent.includes('⇢ 如流私聊 · yanghaoxiang'),
-  dmMsg && dmMsg.querySelector('.role-tag').textContent);
-check('私聊 role-tag 带时间', dmMsg && dmMsg.querySelector('.msg-time').textContent === '2026-11-30 12:00:00');
-check('私聊 role/senderType/threadId 进 title',
-  dmMsg && /role: admin/.test(dmMsg.querySelector('.role-tag').title) &&
-    /threadId: bot:24727:dm:yanghaoxiang/.test(dmMsg.querySelector('.role-tag').title),
-  dmMsg && dmMsg.querySelector('.role-tag').title);
+const dmFold = dmMsg && dmMsg.querySelector('details.if-fold');
+const dmHead = dmFold && dmFold.querySelector('summary.if-fold-head');
+check('私聊外层是折叠壳且默认 closed', dmFold && dmFold.tagName === 'DETAILS' && dmFold.open === false);
+check('私聊标题：如流私聊 · yanghaoxiang',
+  dmHead && dmHead.querySelector('.if-fold-title').textContent === '如流私聊 · yanghaoxiang',
+  dmHead && dmHead.querySelector('.if-fold-title').textContent);
+check('私聊状态「已折叠」', dmHead && dmHead.querySelector('.if-fold-state').textContent === '已折叠');
+check('私聊 chip=私聊', dmHead && dmHead.querySelector('.if-chip').textContent === '私聊');
+check('私聊右侧来源 InfoFlow', dmHead && dmHead.querySelector('.if-fold-source').textContent === 'InfoFlow');
+check('私聊预览行带时间', dmHead && dmHead.querySelector('.if-fold-time').textContent === '2026-11-30 12:00:00');
+check('私聊预览行=清洗后的用户消息',
+  dmHead && dmHead.querySelector('.if-fold-text').textContent === DM_MESSAGE,
+  dmHead && dmHead.querySelector('.if-fold-text').textContent);
+check('私聊预览行不含信封',
+  dmHead && !/\[InfoFlow Context\]|\[InfoFlow 桥接\]|messageId:/.test(dmHead.querySelector('.if-fold-text').textContent));
+const dmPreview = dmHead && dmHead.querySelector('.if-fold-preview');
+check('私聊折叠时预览行可见', dmPreview && dmPreview.hidden === false);
+check('私聊 role/senderType/threadId 进 summary title',
+  dmHead && /role: admin/.test(dmHead.title) && /threadId: bot:24727:dm:yanghaoxiang/.test(dmHead.title),
+  dmHead && dmHead.title);
 check('私聊正文等于用户消息', dmMsg && dmMsg.querySelector('.bubble').textContent === DM_MESSAGE,
   dmMsg && dmMsg.querySelector('.bubble').textContent);
 check('私聊气泡不含信封/上下文',
   dmMsg && !/\[InfoFlow Context\]|\[InfoFlow 桥接\]|messageId:|threadId:/.test(dmMsg.querySelector('.bubble').textContent));
 check('私聊触发 pinned prompt 刷新（delta=1）', w.__pinnedCalls() === pinnedBeforeDm + 1, 'calls=' + w.__pinnedCalls());
+// pinned 只取 .bubble 文本（清洗后的正文），不会取到信封。
+check('pinned 文本来自清洗后的正文',
+  dmMsg && dmMsg.querySelector('.bubble').textContent === DM_MESSAGE);
+dmHead.click();
+check('私聊点击 summary 展开', dmFold.open === true);
+check('私聊展开态状态「已展开」', dmHead.querySelector('.if-fold-state').textContent === '已展开');
+check('私聊展开时预览行隐藏', dmPreview.hidden === true);
+check('私聊展开后正文仍在', dmMsg.querySelector('.bubble').textContent === DM_MESSAGE);
 
 const grpBox = freshBox();
 X.renderEvent({ kind: 'user', ts: '2026-11-30T12:02:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } }, grpBox);
 const grpMsg = grpBox.querySelector('.msg-user.msg-infoflow-im');
+const grpFold = grpMsg && grpMsg.querySelector('details.if-fold');
+const grpHead = grpFold && grpFold.querySelector('summary.if-fold-head');
 check('群聊渲染成 .msg-user.msg-infoflow-im', !!grpMsg);
-check('群聊 role-tag 显示群/发送者',
-  grpMsg && grpMsg.querySelector('.role-tag').textContent.includes('⇢ 如流群聊 · 13261724 · xiongpan'),
-  grpMsg && grpMsg.querySelector('.role-tag').textContent);
+check('群聊折叠壳默认 closed', grpFold && grpFold.open === false);
+check('群聊标题：如流群聊 · 13261724 · xiongpan',
+  grpHead && grpHead.querySelector('.if-fold-title').textContent === '如流群聊 · 13261724 · xiongpan',
+  grpHead && grpHead.querySelector('.if-fold-title').textContent);
+check('群聊 chip=群聊', grpHead && grpHead.querySelector('.if-chip').textContent === '群聊');
+check('群聊右侧来源=群号', grpHead && grpHead.querySelector('.if-fold-source').textContent === '群 13261724');
+check('群聊预览=用户消息且不含护栏/策略',
+  grpHead && grpHead.querySelector('.if-fold-text').textContent === GROUP_MESSAGE.replace(/\s+/g, ' ').trim() &&
+    !/\[Access Guard\]|\[Bridge Security Policy\]/.test(grpHead.querySelector('.if-fold-text').textContent),
+  grpHead && grpHead.querySelector('.if-fold-text').textContent);
 check('群聊正文等于用户消息（含空行）',
   grpMsg && grpMsg.querySelector('.bubble').textContent === GROUP_MESSAGE,
   grpMsg && grpMsg.querySelector('.bubble').textContent);
 check('群聊气泡不含 Access Guard / Security Policy',
   grpMsg && !/\[Access Guard\]|\[Bridge Security Policy\]|\[InfoFlow Context\]/.test(grpMsg.querySelector('.bubble').textContent));
 check('群聊 md() 正常渲染（有 md 容器）', grpMsg && !!grpMsg.querySelector('.bubble .md-stub'));
+grpHead.click();
+check('群聊点击 summary 展开', grpFold.open === true);
+check('群聊展开后正文仍在', grpMsg.querySelector('.bubble').textContent === GROUP_MESSAGE);
 
 const oldBox = freshBox();
 X.renderEvent({ kind: 'user', ts: '2026-11-30T12:03:00Z', data: { source: 'infoflow', text: OLD_ENVELOPE } }, oldBox);
 const oldMsg = oldBox.querySelector('.msg-user.msg-infoflow-im');
-check('旧事件也走 IM 气泡，label 为如流消息',
-  oldMsg && oldMsg.querySelector('.role-tag').textContent.includes('⇢ 如流消息'),
-  oldMsg && oldMsg.querySelector('.role-tag').textContent);
+const oldHead = oldMsg && oldMsg.querySelector('summary.if-fold-head');
+check('旧事件也走 IM 折叠壳，标题为如流消息',
+  oldHead && oldHead.querySelector('.if-fold-title').textContent === '如流消息',
+  oldHead && oldHead.querySelector('.if-fold-title').textContent);
+check('旧事件 chip=消息', oldHead && oldHead.querySelector('.if-chip').textContent === '消息');
 check('旧事件正文正确', oldMsg && oldMsg.querySelector('.bubble').textContent === '旧事件正文');
 
 console.log('如流 IM 气泡 · 事件/A2A 回归');
@@ -521,6 +583,16 @@ check('.msg-infoflow-im 气泡用主题底色 + accent 描边',
   /\.msg-infoflow-im \.bubble\s*\{[^}]*background:\s*var\(--bg2\)[^}]*color-mix\(in srgb, var\(--accent\)/.test(css));
 check('.msg-infoflow-im 正文按普通 HTML 排版（white-space: normal）',
   /\.msg-infoflow-im \.bubble\s*\{[^}]*white-space:\s*normal/.test(css));
+check('折叠壳整行显示（.if-fold-msg display:block）',
+  /\.if-fold-msg\s*\{[^}]*display:\s*block/.test(css));
+check('折叠壳用 accent 主题色系',
+  /\.if-fold\s*\{[^}]*color-mix\(in srgb, var\(--accent\)/.test(css));
+check('展开时 chevron 旋转 90°',
+  /\.if-fold\[open\] \.if-fold-chev\s*\{[^}]*transform:\s*rotate\(90deg\)/.test(css));
+check('展开时预览行隐藏（[hidden] 规则）',
+  /\.if-fold-preview\[hidden\]\s*\{[^}]*display:\s*none/.test(css));
+check('折叠壳内不再套第二层边框',
+  /\.if-fold-msg \.bubble\s*\{[^}]*border:\s*0/.test(css));
 
 if (failed) {
   console.error('\n如流订阅事件气泡：' + failed + ' 项失败');
