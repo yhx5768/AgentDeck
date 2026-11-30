@@ -1419,27 +1419,25 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
 }
 
 /* ---------- 如流消息折叠壳（订阅事件 + 普通 IM） ----------
-   整行长条，默认折叠；summary 两行：标题行（chevron/标题/状态/来源） +
-   预览行（时间/chip/正文预览）。展开后预览隐藏，露出原有卡片内容。
-   配色沿用如流 accent 色系，明暗主题都走主题变量。 */
+   风格对齐 AgentDeck 的 worker 回报折叠（.pa-fold / .pa-rep）：中性底 +
+   细边框 + accent 只做标题/chevron/链接/chip 的点缀。整行长条、默认折叠；
+   summary 两行：标题行 + 预览行，展开后预览隐藏、露出原有内容。 */
 .if-fold-msg { display: block; }
 .if-fold {
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  border: 1px solid var(--border);
   border-radius: var(--r-xl);
-  background: color-mix(in srgb, var(--accent) 4%, var(--bg2));
+  background: var(--bg2);
   overflow: hidden;
 }
 .if-fold-head {
   display: block;
-  padding: var(--sp-2) var(--sp-3);
+  padding: 0;
   cursor: pointer;
   list-style: none;
   user-select: none;
   font-size: var(--fs-sm);
-  transition: background var(--t-fast) var(--ease);
 }
 .if-fold-head::-webkit-details-marker { display: none; }
-.if-fold-head:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
 .if-fold-head:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -1448,19 +1446,30 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
 .if-fold-top {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 10px;
   min-width: 0;
+  padding: 9px 12px;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
+.if-fold-head:hover .if-fold-top { background: color-mix(in srgb, var(--accent) 8%, var(--bg2)); }
 .if-fold-chev {
   flex: none;
-  width: 12px;
+  width: 13px;
+  height: 13px;
+  display: inline-grid;
   color: var(--accent);
-  font-size: var(--fs-lg);
-  line-height: 1;
-  text-align: center;
-  transition: transform var(--t-fast) var(--ease);
 }
-.if-fold[open] .if-fold-chev { transform: rotate(90deg); }
+.if-fold-chev svg {
+  width: 13px;
+  height: 13px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--t-fast);
+}
+.if-fold[open] .if-fold-chev svg { transform: rotate(90deg); }
 .if-fold-title {
   flex: 1;
   min-width: 0;
@@ -1468,16 +1477,12 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
-  color: var(--fg);
+  color: var(--accent);
 }
 .if-fold-state {
   flex: none;
-  font-size: var(--fs-xs);
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border-radius: var(--r-full);
-  padding: 2px 7px;
-  line-height: 1.2;
+  font-size: var(--fs-sm);
+  color: var(--dim);
 }
 .if-fold-source {
   flex: none;
@@ -1493,26 +1498,34 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  margin-top: 2px;
-  padding-left: calc(12px + var(--sp-2));
+  padding: 6px 12px;
   min-width: 0;
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   color: var(--dim);
 }
 .if-fold-preview[hidden] { display: none; }
 .if-fold-time {
   flex: none;
+  width: 38px;
+  color: var(--dim);
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .if-chip {
+  display: inline-flex;
+  align-items: center;
   flex: none;
-  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
   border-radius: var(--r-full);
-  padding: 0 var(--sp-2);
-  line-height: 1.6;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: var(--bg3);
+  color: var(--dim);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
 }
 .if-fold-text {
   flex: 1;
@@ -1520,19 +1533,21 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: color-mix(in srgb, var(--fg) 86%, var(--bg));
 }
 .if-fold-body {
-  border-top: 1px solid color-mix(in srgb, var(--accent) 22%, var(--border));
-  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--border);
+  padding: 4px 0;
 }
-/* 展开内容不再套第二层卡片边框：折叠壳本身就是卡片。 */
+/* 展开内容不再套第二层卡片边框：折叠壳本身就是卡片；横向 12px 与 worker
+   回报的行内缩进一致。 */
 .if-fold-msg .bubble {
   display: block;
   max-width: none;
   background: transparent;
   border: 0;
   border-radius: 0;
-  padding: 0;
+  padding: 0 12px;
   white-space: normal;
   font-size: var(--fs-md);
   line-height: var(--lh-normal);

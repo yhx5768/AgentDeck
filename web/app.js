@@ -9182,6 +9182,12 @@ function infoflowPreviewLine(text, max) {
   return s.length > cap ? s.slice(0, cap) + '…' : s;
 }
 
+// 折叠行只展示 HH:MM（与 worker 回报组 time 宽度一致）；完整时间进 title。
+function infoflowFoldTime(ts) {
+  const full = ts ? formatMsgTime(ts) : '';
+  return full.length >= 16 ? full.slice(11, 16) : full;
+}
+
 function addInfoflowFold(cls, opts, box) {
   box = box || $('#messages');
   const div = document.createElement('div');
@@ -9195,8 +9201,8 @@ function addInfoflowFold(cls, opts, box) {
   top.className = 'if-fold-top';
   const chev = document.createElement('span');
   chev.className = 'if-fold-chev';
-  chev.textContent = '›';
-  chev.setAttribute('aria-hidden', 'true');
+  // 与 worker 回报折叠（.pa-fold-h .chev）同一枚 13px chevron。
+  chev.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
   const title = document.createElement('span');
   title.className = 'if-fold-title';
   title.textContent = opts.title || '';
@@ -9212,7 +9218,8 @@ function addInfoflowFold(cls, opts, box) {
   if (opts.ts) {
     const time = document.createElement('span');
     time.className = 'if-fold-time';
-    time.textContent = formatMsgTime(opts.ts);
+    time.textContent = infoflowFoldTime(opts.ts);
+    time.title = formatMsgTime(opts.ts);
     preview.appendChild(time);
   }
   const chip = document.createElement('span');

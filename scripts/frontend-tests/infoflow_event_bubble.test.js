@@ -208,6 +208,7 @@ ${grabConst('INFOFLOW_EVENT_NAMES')}
 ${grabFn('infoflowEventName')}
 ${grabFn('parseInfoflowEventTask')}
 ${grabFn('infoflowPreviewLine')}
+${grabFn('infoflowFoldTime')}
 ${grabFn('addInfoflowFold')}
 ${grabFn('renderInfoflowEventTask')}
 ${grabFn('infoflowContextField')}
@@ -273,13 +274,18 @@ check('外层是折叠壳 details.if-fold', !!eventFold);
 check('折叠壳默认 closed', eventFold && eventFold.open === false && !eventFold.hasAttribute('open'));
 const eventHead = eventFold && eventFold.querySelector('summary.if-fold-head');
 check('summary 用原生 <summary>（键盘可操作）', eventHead && eventHead.tagName === 'SUMMARY');
+check('chevron 用与 worker 回报一致的 13px SVG',
+  eventHead && !!eventHead.querySelector('.if-fold-chev svg'));
 check('标题：如流订阅事件 · 会议结束',
   eventHead && eventHead.querySelector('.if-fold-title').textContent === '如流订阅事件 · 会议结束',
   eventHead && eventHead.querySelector('.if-fold-title').textContent);
 check('折叠态状态文案「已折叠」', eventHead && eventHead.querySelector('.if-fold-state').textContent === '已折叠');
 check('右侧来源 InfoFlow', eventHead && eventHead.querySelector('.if-fold-source').textContent === 'InfoFlow');
 check('预览行 chip=订阅事件', eventHead && eventHead.querySelector('.if-chip').textContent === '订阅事件');
-check('预览行带时间', eventHead && eventHead.querySelector('.if-fold-time').textContent === '2026-11-30 12:00:00');
+check('预览行时间压缩为 HH:MM（38px 宽）',
+  eventHead && eventHead.querySelector('.if-fold-time').textContent === '12:00');
+check('时间完整值进 title',
+  eventHead && eventHead.querySelector('.if-fold-time').title === '2026-11-30 12:00:00');
 check('预览行正文含事件名与 task_id 短码',
   eventHead && /会议结束/.test(eventHead.querySelector('.if-fold-text').textContent) &&
     /415fc683/.test(eventHead.querySelector('.if-fold-text').textContent),
@@ -392,7 +398,7 @@ check('私聊标题：如流私聊 · yanghaoxiang',
 check('私聊状态「已折叠」', dmHead && dmHead.querySelector('.if-fold-state').textContent === '已折叠');
 check('私聊 chip=私聊', dmHead && dmHead.querySelector('.if-chip').textContent === '私聊');
 check('私聊右侧来源 InfoFlow', dmHead && dmHead.querySelector('.if-fold-source').textContent === 'InfoFlow');
-check('私聊预览行带时间', dmHead && dmHead.querySelector('.if-fold-time').textContent === '2026-11-30 12:00:00');
+check('私聊预览行时间压缩为 HH:MM', dmHead && dmHead.querySelector('.if-fold-time').textContent === '12:00');
 check('私聊预览行=清洗后的用户消息',
   dmHead && dmHead.querySelector('.if-fold-text').textContent === DM_MESSAGE,
   dmHead && dmHead.querySelector('.if-fold-text').textContent);
@@ -585,10 +591,31 @@ check('.msg-infoflow-im 正文按普通 HTML 排版（white-space: normal）',
   /\.msg-infoflow-im \.bubble\s*\{[^}]*white-space:\s*normal/.test(css));
 check('折叠壳整行显示（.if-fold-msg display:block）',
   /\.if-fold-msg\s*\{[^}]*display:\s*block/.test(css));
-check('折叠壳用 accent 主题色系',
-  /\.if-fold\s*\{[^}]*color-mix\(in srgb, var\(--accent\)/.test(css));
-check('展开时 chevron 旋转 90°',
-  /\.if-fold\[open\] \.if-fold-chev\s*\{[^}]*transform:\s*rotate\(90deg\)/.test(css));
+check('折叠壳中性底 + --border 描边（对齐 worker 回报）',
+  /\.if-fold\s*\{[^}]*border:\s*1px solid var\(--border\)[^}]*background:\s*var\(--bg2\)/.test(css));
+check('折叠壳自身不再用 accent 色',
+  !/\.if-fold\s*\{[^}]*color-mix\(in srgb, var\(--accent\)/.test(css));
+check('标题 accent、状态灰色纯文字（无 pill）',
+  /\.if-fold-title\s*\{[^}]*color:\s*var\(--accent\)/.test(css) &&
+    /\.if-fold-state\s*\{[^}]*color:\s*var\(--dim\)/.test(css) &&
+    !/\.if-fold-state\s*\{[^}]*background:/.test(css));
+check('标题行 padding 9px 12px / 预览行 6px 12px',
+  /\.if-fold-top\s*\{[^}]*padding:\s*9px 12px/.test(css) &&
+    /\.if-fold-preview\s*\{[^}]*padding:\s*6px 12px/.test(css));
+check('header 保留 4% accent 淡底，hover 8%',
+  /\.if-fold-top\s*\{[^}]*color-mix\(in srgb, var\(--accent\) 4%/.test(css) &&
+    /\.if-fold-head:hover \.if-fold-top\s*\{[^}]*color-mix\(in srgb, var\(--accent\) 8%/.test(css));
+check('chevron 旋转 90°（svg）',
+  /\.if-fold\[open\] \.if-fold-chev svg\s*\{[^}]*transform:\s*rotate\(90deg\)/.test(css));
+check('预览行 time 38px、tabnum、dim',
+  /\.if-fold-time\s*\{[^}]*width:\s*38px[^}]*font-size:\s*var\(--fs-xs\)[^}]*tabular-nums/.test(css));
+check('chip 中性（bg3 + dim + 细边框）',
+  /\.if-chip\s*\{[^}]*background:\s*var\(--bg3\)[^}]*color:\s*var\(--dim\)/.test(css) &&
+    /\.if-chip\s*\{[^}]*border:\s*1px solid var\(--border\)/.test(css));
+check('正文预览颜色对齐 pa-rep 的 tx',
+  /\.if-fold-text\s*\{[^}]*color:\s*color-mix\(in srgb, var\(--fg\) 86%, var\(--bg\)\)/.test(css));
+check('展开内容上边框用 --border',
+  /\.if-fold-body\s*\{[^}]*border-top:\s*1px solid var\(--border\)/.test(css));
 check('展开时预览行隐藏（[hidden] 规则）',
   /\.if-fold-preview\[hidden\]\s*\{[^}]*display:\s*none/.test(css));
 check('折叠壳内不再套第二层边框',
