@@ -576,6 +576,34 @@ function trajProject(ev) {
       trajAddRecord(turn, { kind: 'peer', ts, summary: `来自 ${name}`, body, name });
       return;
     }
+    // 如流订阅事件（EVENT_TASK 信封）：投影成紧凑的 A2A 入站记录，轮次标题
+    // 只写事件名，不把两万字信封当 user turn 首行。原始信封留在记录的
+    // body 里，详情面板按纯文本展示（见 trajDetailSummary 的 infoflowEvent
+    // 分支），搜索仍能命中正文。
+    const ifTask = typeof parseInfoflowEventTask === 'function' ? parseInfoflowEventTask(d) : null;
+    if (ifTask) {
+      const title = `如流事件 · ${ifTask.eventName}`;
+      // 轮次标题与摘要都用紧凑事件名；来源由 turn.peer 显示（⇢ InfoFlow）。
+      const turn = trajNewTurn(title, ts, { peer: { name: 'InfoFlow', body: title } });
+      trajAddRecord(turn, {
+        kind: 'peer', ts, summary: title, body: ifTask.text, name: 'InfoFlow',
+        infoflowEvent: true, eventName: ifTask.eventName,
+        taskId: ifTask.taskId, subscriptionType: ifTask.subscriptionType,
+      });
+      return;
+    }
+    // 如流普通私聊/群聊：同样投影成紧凑的 A2A 入站记录，正文只用剥掉
+    // 桥接信封后的用户消息；信封原文不再进入轨迹标题/摘要。
+    const ifMsg = typeof parseInfoflowMessage === 'function' ? parseInfoflowMessage(d) : null;
+    if (ifMsg) {
+      const turn = trajNewTurn(ifMsg.label, ts, { peer: { name: 'InfoFlow', body: ifMsg.body } });
+      trajAddRecord(turn, {
+        kind: 'peer', ts, summary: ifMsg.label, body: ifMsg.body, name: 'InfoFlow',
+        infoflowIm: true, userId: ifMsg.userId, groupId: ifMsg.groupId,
+        role: ifMsg.role, senderType: ifMsg.senderType, isGroup: ifMsg.isGroup,
+      });
+      return;
+    }
     const text = d.text || '';
     const turn = trajNewTurn(text, ts);
     trajAddRecord(turn, { kind: 'user', ts, summary: trajFirstLine(text), text });
@@ -983,11 +1011,38 @@ function trajDetailSummary(r) {
     label.className = 'traj-sec-label';
     label.textContent = '来自 ' + (r.name || 'peer'); // textContent 自动转义
     sec.appendChild(label);
-    const mdEl = document.createElement('div');
-    mdEl.className = 'traj-md';
-    mdEl.innerHTML = md(r.body || '', { artifacts: false }); // body 走 marked + DOMPurify 已在 md() 里处理
-    sec.appendChild(mdEl);
+    if (r.infoflowEvent) {
+      // 如流订阅事件：信封是纯文本规则 + JSON，走 md() 只会搅乱结构；
+      // 这里先列事件元信息，再按纯文本展示完整原文。
+      const facts = [];
+      if (r.eventName) facts.push(`事件：${r.eventName}`);
+      if (r.subscriptionType) facts.push(`类型：${r.subscriptionType}`);
+      if (r.taskId) facts.push(`任务：${r.taskId}`);
+      if (facts.length) {
+        const metaEl = document.createElement('div');
+        metaEl.className = 'traj-peer-meta';
+        metaEl.textContent = facts.join('\n');
+        sec.appendChild(metaEl);
+      }
+    } else {
+      if (r.infoflowIm) {
+        // 如流普通 IM：列出来源/发送者，正文只展示清洗后的用户消息。
+        const facts = [r.isGroup ? `会话：群聊 ${r.groupId}` : '会话：私聊'];
+        if (r.userId) facts.push(`发送者：${r.userId}`);
+        if (r.role) facts.push(`role：${r.role}`);
+        if (r.senderType) facts.push(`senderType：${r.senderType}`);
+        const metaEl = document.createElement('div');
+        metaEl.className = 'traj-peer-meta';
+        metaEl.textContent = facts.join('\n');
+        sec.appendChild(metaEl);
+      }
+      const mdEl = document.createElement('div');
+      mdEl.className = 'traj-md';
+      mdEl.innerHTML = md(r.body || '', { artifacts: false }); // body 走 marked + DOMPurify 已在 md() 里处理
+      sec.appendChild(mdEl);
+    }
     det.appendChild(sec);
+    if (r.infoflowEvent) trajAddSec(det, '事件原文', r.body, 'traj-plain');
   } else if (r.kind === 'system' && r.detail) {
     for (const [k, v] of Object.entries(r.detail)) if (v) trajAddSec(det, k, String(v));
   } else if (r.kind === 'result') {

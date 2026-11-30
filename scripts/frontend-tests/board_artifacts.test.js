@@ -70,6 +70,7 @@ ${grabFn('boardArtifactGroups')}
 ${grabFn('boardArtifactTimeRange')}
 ${grabFn('boardArtifactRoundCard')}
 ${grabFn('boardArtifactViewURL')}
+${grabFn('boardArtifactRawURL')}
 ${grabFn('boardArtifactAction')}
 ${grabFn('boardArtifactItem')}
 ${grabFn('boardWrapArtifactTables')}
@@ -82,6 +83,7 @@ window.__renderLinks = boardRenderLinks;
 window.__openPreview = boardOpenArtifactPreview;
 window.__closePreview = boardCloseArtifactPreview;
 window.__viewURL = boardArtifactViewURL;
+window.__rawURL = boardArtifactRawURL;
 `);
 
 const renderOverview = w.__renderOverview;
@@ -89,6 +91,7 @@ const renderLinks = w.__renderLinks;
 const openPreview = w.__openPreview;
 const closePreview = w.__closePreview;
 const viewURL = w.__viewURL;
+const rawURL = w.__rawURL;
 
 let failed = 0;
 function check(name, cond, extra) {
@@ -289,7 +292,7 @@ async function main() {
   const mask = doc.querySelector('#board-artifact-preview');
   const frame = mask.querySelector('iframe.board-artifact-frame');
   check('预览遮罩打开', !mask.classList.contains('hidden'));
-  check('iframe 存在且 src 正确', frame && frame.src === 'http://deck.local/api/agent-board/artifacts/A-1');
+  check('iframe 存在且 src 走原始字节旁路', frame && frame.src === 'http://deck.local/api/agent-board/artifacts/A-1?raw=1', frame && frame.src);
   const sandbox = frame.getAttribute('sandbox') || '';
   check('sandbox 不允许 same-origin', sandbox.includes('allow-scripts') && !sandbox.includes('allow-same-origin'));
   check('iframe referrer 策略', frame.getAttribute('referrerpolicy') === 'no-referrer');
@@ -325,8 +328,8 @@ async function main() {
 
   openPreview({ id: 'A-cross', title: '跨源报告', kind: 'html', url: crossURL });
   const crossFrame = mask.querySelector('iframe.board-artifact-frame');
-  check('跨源预览 iframe 走当前 origin',
-    crossFrame && crossFrame.src === 'http://deck.local/api/agent-board/artifacts/A-cross',
+  check('跨源预览 iframe 走当前 origin + raw 旁路',
+    crossFrame && crossFrame.src === 'http://deck.local/api/agent-board/artifacts/A-cross?raw=1',
     crossFrame && crossFrame.src);
   check('跨源「新窗口打开」走当前 origin',
     mask.querySelector('#board-artifact-preview-open').href === 'http://deck.local/api/agent-board/artifacts/A-cross');
@@ -337,9 +340,9 @@ async function main() {
     id: 'A-pre', title: '前缀产物', kind: 'html',
     url: 'https://ccview.example.com/deck/api/agent-board/artifacts/A-pre?rev=2',
   });
-  check('换 origin 保留路径前缀与 query',
+  check('换 origin 保留路径前缀与 query，并加 raw 旁路',
     mask.querySelector('iframe.board-artifact-frame').src
-      === 'http://deck.local/deck/api/agent-board/artifacts/A-pre?rev=2');
+      === 'http://deck.local/deck/api/agent-board/artifacts/A-pre?rev=2&raw=1');
   closePreview();
 
   // 非本服务产物路由的 URL 不改写（避免把外部地址打到当前 origin）。
@@ -351,6 +354,12 @@ async function main() {
   check('同源托管产物保持原样',
     viewURL({ id: 'A-s', kind: 'html', url: 'http://deck.local/api/agent-board/artifacts/A-s' })
       === 'http://deck.local/api/agent-board/artifacts/A-s');
+  check('raw 旁路追加 ?raw=1',
+    rawURL({ id: 'A-s', kind: 'html', url: 'http://deck.local/api/agent-board/artifacts/A-s' })
+      === 'http://deck.local/api/agent-board/artifacts/A-s?raw=1');
+  check('带 query 的 raw 旁路用 & 拼接',
+    rawURL({ id: 'A-q', kind: 'markdown', url: 'http://deck.local/api/agent-board/artifacts/A-q?rev=2' })
+      === 'http://deck.local/api/agent-board/artifacts/A-q?rev=2&raw=1');
 
   // 7b. Markdown 预览：复用 ws-md 正文排版，宽表由外层容器横向滚动
   w.__mdHTML = '<h1>标题</h1>'
@@ -384,8 +393,8 @@ async function main() {
     url: 'https://ccview.example.com/api/agent-board/artifacts/A-md-x',
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
-  check('跨源 Markdown 预览 fetch 走当前 origin',
-    w.__fetchURL === 'http://deck.local/api/agent-board/artifacts/A-md-x', String(w.__fetchURL));
+  check('跨源 Markdown 预览 fetch 走当前 origin + raw 旁路',
+    w.__fetchURL === 'http://deck.local/api/agent-board/artifacts/A-md-x?raw=1', String(w.__fetchURL));
   closePreview();
   w.__mdHTML = null;
 
