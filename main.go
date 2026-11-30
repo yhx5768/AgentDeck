@@ -93,6 +93,11 @@ func main() {
 	// broadcasts config_changed so the picker refreshes without a reload.
 	go srv.StartProviderDiscovery(server.OpenCodeDiscoveryInterval)
 
+	// Build/refresh the local full-text history index for main agent sessions
+	// in the background. It is a disposable cache; the transcript stays the
+	// source of truth and nothing here blocks startup or a turn.
+	srv.StartHistoryIndex()
+
 	// Respawn resident-mode sessions (peer-messaging reachable) in the
 	// background; staggered internally to avoid a boot storm.
 	go mgr.RestoreResidents()

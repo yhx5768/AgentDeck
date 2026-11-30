@@ -68,6 +68,21 @@ var Tools = []Tool{
 		}, "query"),
 	},
 	{
+		Name: "search_session_history",
+		Description: "Search AgentDeck's local full-text history index (SQLite FTS5, BM25-ranked). Faster than search_messages on long sessions because it reads a prebuilt index instead of replaying the whole transcript. " +
+			"Indexes user/assistant/peer text and tool names + short command summaries only — tool output, thinking and diffs are never indexed. " +
+			"Target one session with session_id or a board task's bound worker with task_id; omit both to search every indexed session. Returns snippet, time, role and round. Read-only.",
+		InputSchema: obj(map[string]any{
+			"query":      str("Full-text query. Chinese substrings and English prefixes both work."),
+			"session_id": str("Optional session id or address to search just that session."),
+			"task_id":    str("Optional board task id; searches the worker session bound to that card (alternative to session_id)."),
+			"role":       str("Optional comma-separated role filter: user, assistant, peer, tool."),
+			"since":      map[string]any{"type": "integer", "description": "Optional lower time bound (unix milliseconds)."},
+			"until":      map[string]any{"type": "integer", "description": "Optional upper time bound (unix milliseconds)."},
+			"limit":      map[string]any{"type": "integer", "description": "Max hits (default 20, max 100)."},
+		}, "query"),
+	},
+	{
 		Name:        "new_session",
 		Description: "Create a new AgentDeck session (typically a worker). Returns the created session. The session appears in the sidebar immediately.",
 		InputSchema: obj(map[string]any{

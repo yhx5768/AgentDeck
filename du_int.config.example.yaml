@@ -22,6 +22,9 @@ default_cwd: "~"
 main_agent:
   autocreate: false
   default_ui: "agent"
+  # 主 Agent 会话首次打开只加载最近 N 轮，更早的按「加载更多」翻页（仅展示层，
+  # 不删历史）。不写 = 100；负值 = 不限制。见 config.example.yaml 的完整说明。
+  history_rounds: 100
 
 # 对外可访问的 base URL，用于生成看板产物的分享链接（HTML 页面等）。
 # 优先级：public_base_url → browser.trusted_origins[0] → 请求 scheme/host

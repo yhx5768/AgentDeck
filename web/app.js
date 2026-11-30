@@ -2949,10 +2949,15 @@ document.addEventListener('visibilitychange', () => {
 // 看板只对 main_agent 会话显示；取消标记时如果正停在看板，切回对话。
 function syncMainAgentTabs(s) {
   const tab = document.querySelector('.chat-tab[data-tab="board"]');
-  if (!tab) return;
   const visible = !!(s && s.main_agent);
-  tab.classList.toggle('hidden', !visible);
-  if (!visible && tab.classList.contains('active')) switchChatTab('chat');
+  if (tab) {
+    tab.classList.toggle('hidden', !visible);
+    if (!visible && tab.classList.contains('active')) switchChatTab('chat');
+  }
+  // 历史检索同样是主 Agent 专属（索引只自动维护主 Agent 会话）。
+  const hsBtn = $('#btn-history-search');
+  if (hsBtn) hsBtn.classList.toggle('hidden', !visible);
+  if (!visible) $('#modal-history-search')?.classList.add('hidden');
 }
 
 // ---------- worker 会话右侧：绑定卡片面板 ----------
@@ -7020,6 +7025,197 @@ function updateLoadMoreBtn() {
   wrap.classList.remove('hidden');
 }
 
+// ---------- 主 Agent 历史全文检索（本地 FTS5 索引） ----------
+// 这是展示层的只读入口：索引由服务端在后台维护，检索结果带
+// role / round / 时间 / snippet。点一条结果会把对话翻到该事件附近——
+// 需要先把更早的历史从 /history 按页取回来（与「加载更多」同一条路径）。
+
+function historyFormQuery(sid, q, role, sinceMs, untilMs, limit) {
+  const params = new URLSearchParams();
+  params.set('q', q || '');
+  params.set('session', sid || '');
+  params.set('limit', String(limit || 20));
+  if (role && role !== 'all') params.set('role', role);
+  if (sinceMs) params.set('since', String(sinceMs));
+  if (untilMs) params.set('until', String(untilMs));
+  return params.toString();
+}
+
+// 日期输入按本地时区解释：起点当天 00:00:00，终点当天 23:59:59.999。
+function hsDateMs(value, endOfDay) {
+  if (!value) return 0;
+  const s = value + (endOfDay ? 'T23:59:59.999' : 'T00:00:00');
+  const ms = new Date(s).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+function fmtIndexBytes(n) {
+  n = Number(n) || 0;
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / (1024 * 1024)).toFixed(1) + ' MB';
+}
+
+function openHistorySearch() {
+  const s = state.current;
+  if (!s || !s.main_agent) return;
+  $('#hs-query').value = '';
+  $('#hs-role').value = 'all';
+  $('#hs-since').value = '';
+  $('#hs-until').value = '';
+  $('#hs-results').innerHTML = '';
+  $('#hs-status').textContent = '';
+  $('#modal-history-search').classList.remove('hidden');
+  setTimeout(() => $('#hs-query').focus(), 0);
+}
+
+async function runHistorySearch() {
+  const s = state.current;
+  if (!s || !s.main_agent) return;
+  const q = ($('#hs-query').value || '').trim();
+  if (!q) return;
+  const btn = $('#hs-search');
+  btn.disabled = true;
+  $('#hs-status').textContent = '检索中…（首次会在后台建索引）';
+  $('#hs-results').innerHTML = '';
+  try {
+    const query = historyFormQuery(
+      s.id, q, $('#hs-role').value,
+      hsDateMs($('#hs-since').value, false),
+      hsDateMs($('#hs-until').value, true),
+      30
+    );
+    const res = await api(`/api/history-search?${query}`);
+    renderHistoryHits(res);
+  } catch (e) {
+    $('#hs-status').textContent = '检索失败：' + (e && e.message ? e.message : e);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderHistoryHits(res) {
+  const box = $('#hs-results');
+  box.innerHTML = '';
+  const hits = (res && res.hits) || [];
+  const idx = (res && res.index) || {};
+  const parts = [];
+  parts.push(`命中 ${hits.length} 条${res && res.truncated ? '（已截断，缩小范围可看全）' : ''}`);
+  if (typeof idx.docs === 'number') parts.push(`索引 ${idx.docs} 条 / ${fmtIndexBytes(idx.size_bytes)}`);
+  parts.push(`查询 ${(res && res.elapsed_ms) || 0}ms`);
+  if (res && res.indexing) parts.push('索引更新中…');
+  $('#hs-status').textContent = parts.join(' · ');
+  if (!hits.length) {
+    box.innerHTML = '<div class="hs-empty">没有匹配的历史。换个关键词，或放宽角色/时间筛选。</div>';
+    return;
+  }
+  const roleLabels = { user: '用户', assistant: '助手', tool: '工具', peer: 'Peer' };
+  for (const h of hits) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'hs-hit';
+    const role = roleLabels[h.role] || h.role || '?';
+    const tool = h.tool ? ' · ' + escapeHtml(h.tool) : '';
+    const where = h.session_id === state.current.id ? '' : `<span class="hs-session">${escapeHtml(h.session_name || h.session_id)}</span>`;
+    row.innerHTML = `<div class="hs-hit-meta">` +
+      `<span class="hs-role hs-role-${escapeHtml(h.role || '')}">${escapeHtml(role)}${tool}</span>` +
+      `<span class="hs-round">第 ${Number(h.round) || 0} 轮</span>` +
+      `<span class="hs-time">${escapeHtml(h.time || '')}</span>${where}</div>` +
+      `<div class="hs-snippet">${h.snippet || ''}</div>`;
+    row.onclick = () => historyJumpToHit(h);
+    box.appendChild(row);
+  }
+}
+
+// 等回放结束（切到别的会话时 openSession 会重新连 SSE）。
+async function historyWaitReplay(sid, timeoutMs) {
+  const deadline = Date.now() + (timeoutMs || 15000);
+  while (Date.now() < deadline) {
+    if (!state.current || state.current.id !== sid) return false;
+    if (!state.replaying) return true;
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  return false;
+}
+
+// 把历史加载到 targetIndex 已经被渲染出来为止。翻页走与「加载更多」相同的
+// /history?before= 接口，只在检索跳转时按需调用，不影响默认冷热分层。
+async function historyLoadUntil(targetIndex) {
+  if (!state.current || typeof targetIndex !== 'number') return false;
+  const sid = state.current.id;
+  let guard = 0;
+  // Each fetch pulls 500 events (the server's per-page cap) while rendering
+  // still walks one 50-event page at a time. The guard is deliberately
+  // generous: a main-agent hit can be thousands of events behind the hot
+  // window, and a jump to it must survive the full walk.
+  while (guard++ < 600) {
+    if (!state.current || state.current.id !== sid) return false;
+    const renderedStart = state.histBase + state.histRenderedFrom;
+    if (renderedStart <= targetIndex) return true;
+    if (state.histRenderedFrom > 0) {
+      renderPrevHistoryPage();
+      continue;
+    }
+    if (state.histBase <= 0) return false;
+    const res = await api(`/api/sessions/${sid}/history?before=${state.histBase}&limit=500`);
+    const evs = (res && res.events) || [];
+    if (!evs.length) { state.histBase = 0; return false; }
+    state.historyBuf = evs.concat(state.historyBuf);
+    state.histBase = typeof res.from === 'number' ? res.from : Math.max(0, state.histBase - evs.length);
+    state.histRenderedFrom = evs.length;
+    trajReset();
+    trajSync();
+    taskFoldAll();
+    syncTaskPanel();
+    renderPrevHistoryPage();
+  }
+  return false;
+}
+
+// 命中事件可能对应工具卡而不是独立消息；按事件时间找最近的已渲染消息。
+function historyFlashNearest(ts) {
+  const box = $('#messages');
+  const msgs = [...box.querySelectorAll('.msg')];
+  if (!msgs.length) return;
+  let best = null;
+  let bestDelta = Infinity;
+  const target = Number(ts) || 0;
+  for (const m of msgs) {
+    const v = Number(m.dataset.ts || 0);
+    if (!v) continue;
+    const d = Math.abs(v - target);
+    if (d < bestDelta) { best = m; bestDelta = d; }
+  }
+  if (!best) best = msgs[msgs.length - 1];
+  best.classList.add('msg-hit-flash');
+  best.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(() => best.classList.remove('msg-hit-flash'), 2200);
+}
+
+async function historyJumpToHit(h) {
+  $('#modal-history-search').classList.add('hidden');
+  let sid = state.current && state.current.id;
+  if (!state.current || state.current.id !== h.session_id) {
+    try {
+      await openSession(h.session_id);
+      sid = h.session_id;
+    } catch (e) {
+      setErrorBanner('打开会话失败：' + (e && e.message ? e.message : e), { warning: true });
+      return;
+    }
+  }
+  // openSession 会把 replaying 置 true；等回放落地再翻页。
+  if (!(await historyWaitReplay(sid, 15000))) {
+    setErrorBanner('历史回放超时，未能定位检索结果', { warning: true });
+    return;
+  }
+  if (!(await historyLoadUntil(Number(h.event_index)))) {
+    setErrorBanner('加载到该条历史失败（可能已被回滚或删除）', { warning: true });
+    return;
+  }
+  historyFlashNearest(h.ts);
+}
+
 // 运行态徽标带一个「已等待 mm:ss」。模型在大上下文上要很久才吐第一个 token
 // （实测某会话 prompt ≈65 万 token，首 token 60–300 秒），这段静默期里只有一个
 // 静止的「● 运行中」，跟卡死看不出区别——计时器让「在等模型」变得可读。
@@ -7289,6 +7485,13 @@ function addMsg(cls, roleTag, box, ts) {
   box = box || $('#messages');
   const div = document.createElement('div');
   div.className = `msg ${cls}`;
+  // Keep the event timestamp on the node: the history search "jump to hit"
+  // path locates the nearest rendered message by time (one event index can
+  // span several bubbles, and tool cards attach to a message).
+  if (ts) {
+    const ms = new Date(ts).getTime();
+    if (!Number.isNaN(ms)) div.dataset.ts = String(ms);
+  }
   const timeStr = ts ? formatMsgTime(ts) : '';
   const timeHTML = timeStr ? `<span class="msg-time">${timeStr}</span>` : '';
   div.innerHTML = `<div class="role-tag">${roleTag}${timeHTML}</div><div class="bubble"></div>`;
@@ -10763,6 +10966,13 @@ function appendOptimisticUser(text, images, files) {
 $('#btn-stop').onclick = async () => {
   if (state.current) await api(`/api/sessions/${state.current.id}/stop`, { method: 'POST' });
 };
+
+// 历史全文检索（主 Agent 专属，按钮由 syncMainAgentTabs 显隐）。
+$('#btn-history-search').onclick = openHistorySearch;
+$('#hs-search').onclick = runHistorySearch;
+$('#hs-query').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); runHistorySearch(); }
+});
 
 async function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) {

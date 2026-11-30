@@ -29,6 +29,7 @@ import (
 	"cc-webui/internal/claudehist"
 	"cc-webui/internal/codexhist"
 	"cc-webui/internal/config"
+	"cc-webui/internal/histindex"
 	"cc-webui/internal/mcodehist"
 	"cc-webui/internal/opencodehist"
 	"cc-webui/internal/runner"
@@ -158,6 +159,19 @@ type Server struct {
 	replayMu    sync.Mutex
 	replayCache map[string]*replayCacheEntry
 	replayOrder []string
+
+	// histIdx is the local full-text history index (<data_dir>/history-index.db).
+	// Lazy: a Server literal built by tests never touches it unless a search
+	// endpoint or the background loop runs. building dedupes per-session
+	// rebuilds so a search and the ticker cannot index the same session twice.
+	histIdx struct {
+		once     sync.Once
+		store    *histindex.Store
+		err      error
+		start    sync.Once
+		buildMu  sync.Mutex
+		building map[string]chan struct{}
+	}
 
 	// notifyRate rate-limits the runtime's worker notifications to the main
 	// agent (see incidents.go).
@@ -321,6 +335,8 @@ func (s *Server) routes() {
 	s.mux.Handle("DELETE /api/sessions/{id}/goal", s.auth(s.handleClearGoal))
 	s.mux.Handle("GET /api/sessions/{id}/events", s.auth(s.handleEvents))
 	s.mux.Handle("GET /api/sessions/{id}/history", s.auth(s.handleSessionHistory))
+	s.mux.Handle("GET /api/history-search", s.auth(s.handleHistorySearch))
+	s.mux.Handle("GET /api/history-index/status", s.auth(s.handleHistoryIndexStatus))
 	s.mux.Handle("GET /api/browser/status", s.auth(s.handleBrowserStatus))
 	s.mux.Handle("POST /api/browser/enable", s.auth(s.handleBrowserEnable))
 	s.mux.Handle("POST /api/browser/disable", s.auth(s.handleBrowserDisable))
@@ -1376,6 +1392,9 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Drop its history-index rows too; otherwise a cross-session search keeps
+	// returning hits for a session that no longer exists (with an empty name).
+	s.dropHistoryIndex(id)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -1696,6 +1715,17 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := replayWindowStart(merged, replayWindow)
+	hotRounds := 0
+	// Main agent sessions can accumulate hundreds of rounds. The frontend only
+	// needs the recent working set on first open; older turns page in through
+	// .../history. This is display-layer tiering only — the transcript and the
+	// event log stay complete.
+	if sess.MainAgent {
+		if n := s.cfg().MainAgentHistoryRounds(); n > 0 {
+			hotRounds = n
+			start = replayWindowStartRounds(merged, n)
+		}
+	}
 
 	ch, unsubscribe := s.mgr.Subscribe(id)
 	defer unsubscribe()
@@ -1736,6 +1766,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		"start": start,
 		"total": len(merged),
 		"stats": computeReplayStats(merged[:start]),
+		// hot_rounds tells the client this replay used the main-agent round
+		// window (0 = the ordinary tail-event window).
+		"hot_rounds": hotRounds,
 	})
 	if !send(&store.Event{Kind: "replay_end", Ts: time.Now(), Data: endMeta}) {
 		return
@@ -1785,6 +1818,27 @@ func replayWindowStart(events []*store.Event, n int) int {
 		}
 	}
 	return start
+}
+
+// replayWindowStartRounds returns the index of the first event in the last
+// `rounds` user rounds (a round starts at a user prompt event). With fewer
+// rounds than requested it returns 0 — the whole replay, which is bounded by
+// the session's actual size. It is the main-agent hot/cold split: the SSE
+// replay ships only this window, older events page in via .../history.
+func replayWindowStartRounds(events []*store.Event, rounds int) int {
+	if rounds <= 0 || len(events) == 0 {
+		return 0
+	}
+	seen := 0
+	for i := len(events) - 1; i >= 0; i-- {
+		if isUserTextEvent(events[i]) {
+			seen++
+			if seen >= rounds {
+				return i
+			}
+		}
+	}
+	return 0
 }
 
 // isUserTextEvent reports whether e is a stored user prompt carrying text —

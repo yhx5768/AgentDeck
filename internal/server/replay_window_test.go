@@ -91,6 +91,48 @@ func repeat(s string, n int) []string {
 	return out
 }
 
+func TestReplayWindowStartRounds(t *testing.T) {
+	mk := func(kinds ...string) []*store.Event {
+		evs := make([]*store.Event, len(kinds))
+		for i, k := range kinds {
+			var data string
+			if k == "user" {
+				data = `{"text":"hi"}`
+			} else {
+				data = `{"type":"assistant"}`
+			}
+			evs[i] = &store.Event{Kind: k, Data: json.RawMessage(data)}
+		}
+		return evs
+	}
+	// user at 0/5/10/15, streams between: the last 2 rounds start at 10.
+	// Fewer rounds than requested → whole replay (0).
+	cases := []struct {
+		name   string
+		kinds  []string
+		rounds int
+		want   int
+	}{
+		{"no rounds", repeat("stream", 5), 2, 0},
+		{"fewer than requested", append(append([]string{"user"}, repeat("stream", 4)...), "user"), 3, 0},
+		{"last n rounds", []string{
+			"user", "stream", "stream", "stream", "stream",
+			"user", "stream", "stream", "stream", "stream",
+			"user", "stream", "stream", "stream", "stream",
+			"user", "stream",
+		}, 2, 10},
+		{"single round", []string{"user", "stream", "user", "stream"}, 1, 2},
+		{"disabled", []string{"user", "stream", "user", "stream"}, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := replayWindowStartRounds(mk(tc.kinds...), tc.rounds); got != tc.want {
+				t.Fatalf("replayWindowStartRounds = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestHandleSessionHistoryPages(t *testing.T) {
 	s, id := replayTestServer(t, 120)
 

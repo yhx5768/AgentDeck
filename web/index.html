@@ -118,6 +118,7 @@
           <span id="status-badge" class="status-badge"></span>
           <input id="session-cwd" class="cwd cwd-input" title="工作区目录（可编辑，项目迁移后改这里）" spellcheck="false" autocomplete="off">
           <div class="header-actions">
+            <button id="btn-history-search" class="icon-btn hidden" title="检索历史（本地全文索引，支持角色/时间过滤）"><i data-lucide="search"></i></button>
             <button id="btn-browser" class="icon-btn" title="浏览器面板（实时画面 + 人工接管）"><i data-lucide="globe"></i></button>
             <button id="btn-workspace" class="icon-btn" title="工作区文件面板（文件树 + 预览）"><i data-lucide="panel-right"></i></button>
             <button id="btn-resident" class="icon-btn resident-icon-btn" title="常驻：保持进程在线，可被其他会话发消息"><i data-lucide="bot"></i></button>
@@ -695,6 +696,33 @@
       <button class="ghost-btn" id="role-prompt-clear" type="button">清空</button>
       <button class="ghost-btn" data-close type="button">取消</button>
       <button class="primary-btn" id="role-prompt-save" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 历史全文检索：主 Agent 会话的本地索引（SQLite FTS5，BM25）。
+     只展示 layer：不删任何 transcript / 事件日志。 -->
+<div id="modal-history-search" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="hs-title">
+  <div class="modal-card history-search-card">
+    <h3 id="hs-title">检索历史</h3>
+    <p class="hs-desc">在本地全文索引里搜主 Agent 会话（用户/助手文本 + 工具名与命令摘要）。只读，不会改动 transcript。</p>
+    <div class="hs-filters">
+      <input id="hs-query" type="search" placeholder="输入关键词，回车检索…" spellcheck="false" autocomplete="off">
+      <select id="hs-role" title="按角色筛选">
+        <option value="all">全部角色</option>
+        <option value="user">用户</option>
+        <option value="assistant">助手</option>
+        <option value="tool">工具</option>
+        <option value="peer">Peer / A2A</option>
+      </select>
+      <label class="hs-date">从 <input id="hs-since" type="date"></label>
+      <label class="hs-date">到 <input id="hs-until" type="date"></label>
+      <button class="primary-btn" id="hs-search" type="button">检索</button>
+    </div>
+    <div id="hs-status" class="hs-status"></div>
+    <div id="hs-results" class="hs-results"></div>
+    <div class="modal-actions">
+      <button class="ghost-btn" data-close type="button">关闭</button>
     </div>
   </div>
 </div>

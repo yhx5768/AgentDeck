@@ -415,6 +415,11 @@ func (s *Store) eventPath(sessionID string) string {
 	return filepath.Join(s.dir, "events", sessionID+".jsonl")
 }
 
+// EventPath returns the on-disk JSONL path of one session's event log. It is
+// used by the history index to fingerprint stored events (size+mtime) so an
+// unchanged session is never re-read.
+func (s *Store) EventPath(sessionID string) string { return s.eventPath(sessionID) }
+
 // AppendEvent appends an event to the session log, assigning Seq. Thread-safe.
 func (s *Store) AppendEvent(sessionID, kind string, data any) (*Event, error) {
 	raw, err := json.Marshal(data)
