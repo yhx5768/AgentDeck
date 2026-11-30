@@ -2697,6 +2697,7 @@ async function openSession(id) {
   // 清 DOM 前先摘 observer，防悬空引用 + 旧会话文本闪现
   hidePinnedPrompt();
   $('#messages').innerHTML = '';
+  resetInfoflowGrouping($('#messages'));
   // 恢复本会话的待发送 chip（若有）——chip 挂在输入框卡片上，不随消息流重建。
   renderPendingBubble();
   syncTaskPanel(); // 清空上一会话的任务面板（回放 flush 后用新会话的事件重建）
@@ -6708,6 +6709,7 @@ function resetChatForReplay() {
   const box = $('#messages');
   const optimistic = [...box.querySelectorAll('.msg-optimistic')];
   box.innerHTML = '';
+  resetInfoflowGrouping(box);
   for (const n of optimistic) box.appendChild(n);
   state.seenSeq = new Set();
   state.toolBlocks = {};
@@ -6944,6 +6946,8 @@ function renderPrevHistoryPage() {
   const prevHeight = box.scrollHeight;
   const wrap = $('#load-more-wrap');
   box.insertBefore(frag, wrap ? wrap.nextSibling : box.firstChild);
+  // 前插页的最后一组与已有第一组相邻时并成一组，保留已有组的展开状态。
+  if (typeof mergeAdjacentInfoflowGroups === 'function') mergeAdjacentInfoflowGroups(box);
   if (typeof agentFoldNow === 'function') agentFoldNow(); // 先折叠再量高度，视口锚点才不会被折叠挪走
   box.scrollTop += box.scrollHeight - prevHeight;
   updateLoadMoreBtn();
@@ -7320,7 +7324,9 @@ function addRewindBtn(msgDiv) {
 // be enqueued until this turn's cleanup (incl. this broadcast) finishes.
 function attachCheckpointToLastUser(checkpoint) {
   if (!checkpoint) return;
-  const msgs = $('#messages').querySelectorAll('.msg-user');
+  // 如流 IM 气泡也带 .msg-user（为了 pinned prompt），但它不是本机发起、
+  // 没有 checkpoint 的回合，回滚按钮只能挂到真正的用户输入上。
+  const msgs = $('#messages').querySelectorAll('.msg-user:not(.msg-infoflow-im)');
   if (!msgs.length) return;
   const last = msgs[msgs.length - 1];
   if (last.dataset.checkpoint) return; // already rewound-able
@@ -9112,11 +9118,407 @@ function closeUserImageLightbox() {
   if (back && typeof back.focus === 'function' && document.contains(back)) back.focus();
 }
 
+// ---------- 如流（InfoFlow）订阅事件 ----------
+// 如流桥接网关把订阅事件当作一轮 user 消息投进来：source=infoflow，正文是
+// [EVENT_TASK] + [EVENT_METADATA] + [EXECUTION_GUIDE] + [SOURCE_EVENT] 的完整
+// 信封（常 1 万～2 万字）。它和「如流直通 IM」共用 source=infoflow，靠信封里
+// 的 [EVENT_TASK]/[EVENT_METADATA] 区分：普通 IM 消息没有这两个标记，仍走
+// 右侧用户气泡。旧事件可能没带 source，回退看文本前缀（[InfoFlow 桥接] 或
+// 直接以 [EVENT_TASK] 开头）。
+const INFOFLOW_EVENT_NAMES = {
+  'infoflow:calendar:meeting:end_v1': '会议结束',
+  'infoflow:calendar:meeting:start_v1': '会议开始',
+  'infoflow:calendar:meeting:reminder_v1': '会议提醒',
+  'infoflow:calendar:event:start_v1': '日程开始',
+  'infoflow:calendar:event:end_v1': '日程结束',
+  'infoflow:calendar:event:reminder_v1': '日程提醒',
+};
+
+// subscription_type → 中文事件名。已知类型查表；未知类型退回最后两段
+// （去掉 _vN 版本后缀），例如 foo:bar:baz_v1 → 「bar · baz」。
+function infoflowEventName(type) {
+  const t = String(type || '').trim();
+  if (!t) return '未知事件';
+  if (INFOFLOW_EVENT_NAMES[t]) return INFOFLOW_EVENT_NAMES[t];
+  const parts = t.split(':').filter(Boolean);
+  if (!parts.length) return '未知事件';
+  return parts.slice(-2).map((s) => s.replace(/_v\d+$/i, '')).join(' · ');
+}
+
+// 识别并解析如流订阅事件（EVENT_TASK 信封）。普通如流 IM 消息返回 null。
+function parseInfoflowEventTask(d) {
+  if (!d || typeof d !== 'object') return null;
+  // A2A 消息的正文本身也可能引用这些标记（比如用户在任务里贴了样例），
+  // source=a2a 一律不认。
+  if (d.source === 'a2a') return null;
+  const text = typeof d.text === 'string' ? d.text : (typeof d.body === 'string' ? d.body : '');
+  if (!text.includes('[EVENT_TASK]') || !text.includes('[EVENT_METADATA]')) return null;
+  const head = text.trimStart();
+  const fromInfoflow = d.source === 'infoflow' ||
+    text.includes('[InfoFlow 桥接]') ||
+    head.startsWith('[EVENT_TASK]');
+  if (!fromInfoflow) return null;
+  const block = (text.match(/\[EVENT_METADATA\]([\s\S]*?)\[\/EVENT_METADATA\]/) || [])[1] || '';
+  const field = (name) => {
+    const m = block.match(new RegExp('^\\s*' + name + '\\s*:\\s*(.+?)\\s*$', 'm'));
+    return m ? m[1].trim() : '';
+  };
+  const taskId = field('task_id');
+  const subscriptionId = field('subscription_id');
+  const subscriptionType = field('subscription_type');
+  return {
+    text,
+    taskId,
+    subscriptionId,
+    subscriptionType,
+    eventName: infoflowEventName(subscriptionType),
+  };
+}
+
+// ---------- 如流消息折叠壳 ----------
+// 订阅事件与普通 IM 共用：整行长条、默认折叠。summary 两行——标题行
+// （chevron / 标题 / 状态 / 右侧来源）和预览行（时间 / 类型 chip / 正文预览），
+// 展开后隐藏预览、露出原有内容。用原生 <details>，键盘 Enter/Space 可操作；
+// click 里 preventDefault 后手动切换，保证各端行为一致（jsdom 也能测）。
+function infoflowPreviewLine(text, max) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  const cap = max || 160;
+  return s.length > cap ? s.slice(0, cap) + '…' : s;
+}
+
+// 折叠行只展示 HH:MM（与 worker 回报组 time 宽度一致）；完整时间进 title。
+function infoflowFoldTime(ts) {
+  const full = ts ? formatMsgTime(ts) : '';
+  return full.length >= 16 ? full.slice(11, 16) : full;
+}
+
+function addInfoflowRow(group, kind, cls, opts) {
+  const details = document.createElement('details');
+  details.className = `if-fold if-rep ${cls}`;
+  const head = document.createElement('summary');
+  head.className = 'if-fold-head';
+
+  const top = document.createElement('span');
+  top.className = 'if-fold-top';
+  const chev = document.createElement('span');
+  chev.className = 'if-fold-chev';
+  // 与 worker 回报折叠（.pa-fold-h .chev）同一枚 13px chevron。
+  chev.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+  const title = document.createElement('span');
+  title.className = 'if-fold-title';
+  title.textContent = opts.title || '';
+  const state = document.createElement('span');
+  state.className = 'if-fold-state';
+  const source = document.createElement('span');
+  source.className = 'if-fold-source';
+  source.textContent = opts.source || 'InfoFlow';
+  top.append(chev, title, state, source);
+
+  const preview = document.createElement('span');
+  preview.className = 'if-fold-preview';
+  if (opts.ts) {
+    const time = document.createElement('span');
+    time.className = 'if-fold-time';
+    time.textContent = infoflowFoldTime(opts.ts);
+    time.title = formatMsgTime(opts.ts);
+    preview.appendChild(time);
+  }
+  const chip = document.createElement('span');
+  chip.className = 'if-chip';
+  chip.textContent = opts.chip || '';
+  const previewText = document.createElement('span');
+  previewText.className = 'if-fold-text';
+  previewText.textContent = opts.preview || '';
+  preview.append(chip, previewText);
+  head.append(top, preview);
+
+  const body = document.createElement('div');
+  body.className = 'if-fold-body';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  body.appendChild(bubble);
+  details.append(head, body);
+
+  const sync = () => {
+    const open = details.open;
+    state.textContent = open ? '已展开' : '已折叠';
+    preview.hidden = open;
+  };
+  head.addEventListener('click', (e) => {
+    e.preventDefault(); // 关掉原生 toggle，统一走这里（键盘 Enter/Space 也走 click）
+    details.open = !details.open;
+    sync();
+  });
+  details.addEventListener('toggle', sync);
+  sync();
+  group.body.appendChild(details);
+  group.counts[kind] = (group.counts[kind] || 0) + 1;
+  updateInfoflowGroupHead(group);
+  return { el: details, details, head, bubble, titleEl: title, stateEl: state, previewEl: preview, sourceEl: source };
+}
+
+// ---------- 如流消息组（两级折叠的外层） ----------
+// 连续渲染的 source=infoflow 消息进同一个组；非如流消息（user/assistant/
+// A2A/工具等）打断分组。外层默认展开、内层行默认折叠；用户手动折叠外层后，
+// 后续新消息只更新计数，不再强制展开。
+const INFOFLOW_GROUP_TYPES = [['dm', '私聊'], ['group', '群聊'], ['event', '订阅'], ['other', '消息']];
+let infoflowGroupByBox = new WeakMap();
+
+function activeInfoflowGroup(box) {
+  const g = infoflowGroupByBox.get(box);
+  if (g && g.el.parentNode === box) return g;
+  if (g) infoflowGroupByBox.delete(box);
+  return null;
+}
+
+function resetInfoflowGrouping(box) {
+  if (box) infoflowGroupByBox.delete(box);
+  else infoflowGroupByBox = new WeakMap();
+}
+
+function updateInfoflowGroupHead(g) {
+  let total = 0;
+  for (const [k] of INFOFLOW_GROUP_TYPES) total += g.counts[k] || 0;
+  g.titleEl.textContent = `${total} 条如流消息`;
+  g.chipsEl.textContent = '';
+  for (const [k, label] of INFOFLOW_GROUP_TYPES) {
+    const n = g.counts[k] || 0;
+    if (!n) continue;
+    const chip = document.createElement('span');
+    chip.className = 'if-chip';
+    chip.textContent = `${label} ${n}`;
+    g.chipsEl.appendChild(chip);
+  }
+}
+
+function ensureInfoflowGroup(box) {
+  const cur = activeInfoflowGroup(box);
+  if (cur) return cur;
+  const div = document.createElement('div');
+  div.className = 'msg if-group';
+  const details = document.createElement('details');
+  details.className = 'if-group-details';
+  details.open = true; // 外层默认展开
+  const head = document.createElement('summary');
+  head.className = 'if-group-head';
+  const top = document.createElement('span');
+  top.className = 'if-group-top';
+  const chev = document.createElement('span');
+  chev.className = 'if-fold-chev if-group-chev';
+  chev.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+  const title = document.createElement('b');
+  title.className = 'if-group-title';
+  const state = document.createElement('span');
+  state.className = 'if-group-state';
+  const chips = document.createElement('span');
+  chips.className = 'if-group-chips';
+  top.append(chev, title, state, chips);
+  head.appendChild(top);
+  const body = document.createElement('div');
+  body.className = 'if-group-body';
+  details.append(head, body);
+  div.appendChild(details);
+  box.appendChild(div);
+  const g = { box, el: div, details, head, body, titleEl: title, stateEl: state, chipsEl: chips, counts: {} };
+  const sync = () => {
+    const open = details.open;
+    state.textContent = open ? '已展开' : '已折叠';
+  };
+  head.addEventListener('click', (e) => {
+    e.preventDefault();
+    details.open = !details.open;
+    sync();
+  });
+  details.addEventListener('toggle', sync);
+  sync();
+  div.__ifGroup = g;
+  infoflowGroupByBox.set(box, g);
+  updateInfoflowGroupHead(g);
+  return g;
+}
+
+// 加载更早历史时，前插页与现有消息可能各形成一个组；边界相邻时把更早的
+// 组并进较新的组（保留较新组上用户选择的展开状态），行顺序不变。
+function mergeAdjacentInfoflowGroups(box) {
+  let prev = null;
+  for (const el of [...box.children]) {
+    if (!el.classList || !el.classList.contains('if-group') || !el.__ifGroup) {
+      prev = null;
+      continue;
+    }
+    if (prev) {
+      const older = prev.__ifGroup;
+      const newer = el.__ifGroup;
+      const rows = [...older.body.children];
+      const first = newer.body.firstChild;
+      for (const row of rows) newer.body.insertBefore(row, first);
+      for (const k of Object.keys(older.counts)) {
+        newer.counts[k] = (newer.counts[k] || 0) + older.counts[k];
+      }
+      older.el.remove();
+      if (infoflowGroupByBox.get(newer.box) === older) infoflowGroupByBox.set(newer.box, newer);
+      updateInfoflowGroupHead(newer);
+    }
+    prev = el;
+  }
+}
+
+// 订阅事件行：summary 只放事件名/任务号；展开后是来源说明、事件类型、
+// task_id、订阅 id，以及默认折叠的「查看事件原文」。不落成 .msg-user，
+// 避免被顶部 pinned prompt 钉住。
+function renderInfoflowEventTask(d, box, ts) {
+  const info = parseInfoflowEventTask(d);
+  if (!info) return false;
+  const group = ensureInfoflowGroup(box || $('#messages'));
+  const shortId = info.taskId ? info.taskId.slice(0, 8) : '';
+  const row = addInfoflowRow(group, 'event', 'msg-infoflow', {
+    title: `如流订阅事件 · ${info.eventName}`,
+    chip: '订阅事件',
+    source: 'InfoFlow',
+    ts,
+    preview: info.eventName + (shortId ? ` · 任务 ${shortId}` : ''),
+  });
+  const bubble = row.bubble;
+  const lead = document.createElement('div');
+  lead.className = 'if-lead';
+  lead.textContent = '来自如流 IM，回复会发回如流';
+  const meta = document.createElement('div');
+  meta.className = 'if-meta';
+  const typeCode = document.createElement('code');
+  typeCode.textContent = info.subscriptionType || '未知类型';
+  const taskCode = document.createElement('code');
+  taskCode.textContent = shortId ? shortId + (info.taskId.length > 8 ? '…' : '') : '未知';
+  if (info.taskId) taskCode.title = info.taskId;
+  meta.append('事件类型 ', typeCode, ' · 任务 ', taskCode);
+  if (info.subscriptionId) {
+    const sub = document.createElement('span');
+    sub.className = 'if-sub';
+    sub.textContent = ` · 订阅 ${info.subscriptionId}`;
+    meta.appendChild(sub);
+  }
+  const details = document.createElement('details');
+  details.className = 'if-raw';
+  const summary = document.createElement('summary');
+  summary.textContent = `查看事件原文（${info.text.length.toLocaleString()} 字）`;
+  const pre = document.createElement('pre');
+  pre.textContent = info.text; // 纯文本，不解析 markdown
+  details.append(summary, pre);
+  bubble.append(lead, meta, details);
+  return true;
+}
+
+// ---------- 如流（InfoFlow）普通 IM 消息 ----------
+// 网关给普通私聊/群聊消息套了多层纯文本信封：[Access Guard]（群成员护栏）、
+// [InfoFlow 桥接] 头、[InfoFlow Context]（userId/groupId/threadId/role 等）、
+// [Bridge Security Policy]（群安全策略），每块以空行分隔，最后才是用户正文。
+// 这里把这些前缀块剥掉，保留正文里的空行；没有 Context 的旧事件也能识别。
+function infoflowContextField(block, name) {
+  const m = block.match(new RegExp('^[ \\t]*' + name + '[ \\t]*:[ \\t]*(.*)$', 'm'));
+  return m ? m[1].trim() : '';
+}
+
+// 取某个 [X] 块的内容（到第一个空行为止）。
+function infoflowBlockBody(text, marker) {
+  const src = String(text || '');
+  const idx = src.indexOf(marker);
+  if (idx < 0) return '';
+  let rest = src.slice(idx + marker.length);
+  const nl = rest.indexOf('\n');
+  if (nl >= 0) rest = rest.slice(nl + 1);
+  else return '';
+  const blank = rest.match(/\r?\n[ \t]*\r?\n/);
+  return blank ? rest.slice(0, blank.index) : rest;
+}
+
+// 剥掉信封前缀块。每块 = 标记行 + 直到第一个空行；块与块、块与正文之间都
+// 以空行分隔，因此只按前缀顺序削，正文内部空行原样保留。
+function stripInfoflowEnvelope(text) {
+  let rest = String(text || '').replace(/^\uFEFF/, '').trimStart();
+  const markers = ['[Access Guard]', '[InfoFlow 桥接]', '[InfoFlow Context]', '[Bridge Security Policy]'];
+  // 上限只是防御异常输入；真实信封最多 4 块。
+  for (let i = 0; i < 8; i++) {
+    const marker = markers.find((m) => rest.startsWith(m));
+    if (!marker) break;
+    rest = rest.slice(marker.length);
+    const blank = rest.match(/\r?\n[ \t]*\r?\n/);
+    if (!blank) { rest = ''; break; }
+    rest = rest.slice(blank.index + blank[0].length).trimStart();
+  }
+  return rest.trim();
+}
+
+function infoflowMessageLabel(info) {
+  if (!info) return '如流消息';
+  if (info.isGroup) {
+    return '如流群聊 · ' + info.groupId + (info.userId ? ' · ' + info.userId : '');
+  }
+  if (info.userId) return '如流私聊 · ' + info.userId;
+  return '如流消息';
+}
+
+// 识别并解析普通如流 IM 消息（非 EVENT_TASK 信封）。返回 null 表示不是。
+function parseInfoflowMessage(d) {
+  if (!d || typeof d !== 'object') return null;
+  if (d.source !== 'infoflow') return null;
+  const text = typeof d.text === 'string' ? d.text : (typeof d.body === 'string' ? d.body : '');
+  if (!text.trim()) return null;
+  // 订阅事件走事件气泡（parseInfoflowEventTask 已排除 A2A）。
+  if (parseInfoflowEventTask(d)) return null;
+
+  const ctx = infoflowBlockBody(text, '[InfoFlow Context]');
+  const threadId = infoflowContextField(ctx, 'threadId');
+  // Access Guard / threadId 作为旧事件（无 Context）的兜底来源。
+  const guard = infoflowBlockBody(text, '[Access Guard]');
+  const guardSender = infoflowContextField(guard, 'sender_user_id');
+  const threadGroup = (threadId.match(/:group:([^:]+)/) || [])[1] || '';
+  const threadUser = (threadId.match(/:user:([^:]+)/) || threadId.match(/:dm:([^:]+)/) || [])[1] || '';
+  const userId = infoflowContextField(ctx, 'userId') || guardSender || threadUser;
+  const groupId = infoflowContextField(ctx, 'groupId') || threadGroup || infoflowContextField(guard, 'groupId');
+  const info = {
+    text,
+    body: stripInfoflowEnvelope(text),
+    userId,
+    groupId,
+    threadId,
+    role: infoflowContextField(ctx, 'role'),
+    senderType: infoflowContextField(ctx, 'senderType'),
+    isGroup: !!groupId,
+  };
+  info.label = infoflowMessageLabel(info);
+  return info;
+}
+
+// 普通 IM 行：外层组整行（accent 色系），内层行默认折叠；展开后是现有
+// 左侧 accent 正文（不再套第二层边框）。行上保留 .msg-user，顶部 pinned
+// prompt 仍会钉住最后一条普通 IM；pinned 取 .bubble 里的清洗后正文。
+function renderInfoflowMessage(d, box, ts) {
+  const info = parseInfoflowMessage(d);
+  if (!info) return false;
+  const group = ensureInfoflowGroup(box || $('#messages'));
+  const kind = info.isGroup ? 'group' : (info.userId ? 'dm' : 'other');
+  const chipText = kind === 'group' ? '群聊' : (kind === 'dm' ? '私聊' : '消息');
+  const row = addInfoflowRow(group, kind, 'msg-user msg-infoflow-im', {
+    title: info.label,
+    chip: chipText,
+    source: info.isGroup ? '群 ' + info.groupId : 'InfoFlow',
+    ts,
+    preview: infoflowPreviewLine(info.body || '（空消息）'),
+  });
+  const tips = [];
+  if (info.senderType) tips.push('senderType: ' + info.senderType);
+  if (info.role) tips.push('role: ' + info.role);
+  if (info.threadId) tips.push('threadId: ' + info.threadId);
+  if (tips.length) row.head.title = tips.join('\n');
+  row.bubble.innerHTML = md(info.body || '（空消息）');
+  return true;
+}
+
 function renderEvent(ev, box) {
   box = box || $('#messages');
   const d = ev.data;
   if (ev.kind === 'rewind') {
     // Replay-time marker: the server already truncated history, so just render.
+    if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
     appendRewindMarker(box, d && d.checkpoint, d && d.detail);
     return;
   }
@@ -9125,11 +9527,21 @@ function renderEvent(ev, box) {
     // source/from/body。渲染成与 claude 原生 peer 消息同形的紫色气泡，
     // 轨迹视图里也归入 A2A 角色（见 trajectory.js 的 source==='a2a' 分支）。
     if (d && d.source === 'a2a') {
+      if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
       const bubble = addMsg('msg-peer', `⇢ 来自 ${escapeHtml(d.from || '另一个会话')}`, box, ev.ts);
       bubble.innerHTML = md(d.body || d.text || '');
       markPeerMsg(bubble, d.from, ev.ts, 'a2a');
       return;
     }
+    // 如流订阅事件 / 普通私聊群聊：进同一个「N 条如流消息」组（两级折叠）。
+    if (renderInfoflowEventTask(d, box, ev.ts)) return;
+    // 普通 IM 行保留 .msg-user，pinned prompt 仍能钉住清洗后的正文。
+    if (renderInfoflowMessage(d, box, ev.ts)) {
+      if (box === $('#messages')) refreshPinnedPrompt();
+      return;
+    }
+    // 非如流用户消息打断当前组。
+    if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
     // Replace any pending optimistic bubble with the authoritative one.
     const last = box.lastElementChild;
     if (last && last.classList.contains('msg-optimistic')) last.remove();
@@ -9144,6 +9556,8 @@ function renderEvent(ev, box) {
     // User event authoritative bubble rendered → refresh pinned target
     if (box === $('#messages')) refreshPinnedPrompt();
   } else if (ev.kind === 'stream') {
+    // assistant / 工具 / 子代理等任何可见消息都结束当前如流组。
+    if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
     if (d.type === 'system') {
       if (d.subtype === 'init') {
         if (Array.isArray(d.slash_commands) && state.current) {
