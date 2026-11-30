@@ -7320,7 +7320,9 @@ function addRewindBtn(msgDiv) {
 // be enqueued until this turn's cleanup (incl. this broadcast) finishes.
 function attachCheckpointToLastUser(checkpoint) {
   if (!checkpoint) return;
-  const msgs = $('#messages').querySelectorAll('.msg-user');
+  // 如流 IM 气泡也带 .msg-user（为了 pinned prompt），但它不是本机发起、
+  // 没有 checkpoint 的回合，回滚按钮只能挂到真正的用户输入上。
+  const msgs = $('#messages').querySelectorAll('.msg-user:not(.msg-infoflow-im)');
   if (!msgs.length) return;
   const last = msgs[msgs.length - 1];
   if (last.dataset.checkpoint) return; // already rewound-able
@@ -9206,6 +9208,109 @@ function renderInfoflowEventTask(d, box, ts) {
   return true;
 }
 
+// ---------- 如流（InfoFlow）普通 IM 消息 ----------
+// 网关给普通私聊/群聊消息套了多层纯文本信封：[Access Guard]（群成员护栏）、
+// [InfoFlow 桥接] 头、[InfoFlow Context]（userId/groupId/threadId/role 等）、
+// [Bridge Security Policy]（群安全策略），每块以空行分隔，最后才是用户正文。
+// 这里把这些前缀块剥掉，保留正文里的空行；没有 Context 的旧事件也能识别。
+function infoflowContextField(block, name) {
+  const m = block.match(new RegExp('^[ \\t]*' + name + '[ \\t]*:[ \\t]*(.*)$', 'm'));
+  return m ? m[1].trim() : '';
+}
+
+// 取某个 [X] 块的内容（到第一个空行为止）。
+function infoflowBlockBody(text, marker) {
+  const src = String(text || '');
+  const idx = src.indexOf(marker);
+  if (idx < 0) return '';
+  let rest = src.slice(idx + marker.length);
+  const nl = rest.indexOf('\n');
+  if (nl >= 0) rest = rest.slice(nl + 1);
+  else return '';
+  const blank = rest.match(/\r?\n[ \t]*\r?\n/);
+  return blank ? rest.slice(0, blank.index) : rest;
+}
+
+// 剥掉信封前缀块。每块 = 标记行 + 直到第一个空行；块与块、块与正文之间都
+// 以空行分隔，因此只按前缀顺序削，正文内部空行原样保留。
+function stripInfoflowEnvelope(text) {
+  let rest = String(text || '').replace(/^\uFEFF/, '').trimStart();
+  const markers = ['[Access Guard]', '[InfoFlow 桥接]', '[InfoFlow Context]', '[Bridge Security Policy]'];
+  // 上限只是防御异常输入；真实信封最多 4 块。
+  for (let i = 0; i < 8; i++) {
+    const marker = markers.find((m) => rest.startsWith(m));
+    if (!marker) break;
+    rest = rest.slice(marker.length);
+    const blank = rest.match(/\r?\n[ \t]*\r?\n/);
+    if (!blank) { rest = ''; break; }
+    rest = rest.slice(blank.index + blank[0].length).trimStart();
+  }
+  return rest.trim();
+}
+
+function infoflowMessageLabel(info) {
+  if (!info) return '如流消息';
+  if (info.isGroup) {
+    return '如流群聊 · ' + info.groupId + (info.userId ? ' · ' + info.userId : '');
+  }
+  if (info.userId) return '如流私聊 · ' + info.userId;
+  return '如流消息';
+}
+
+// 识别并解析普通如流 IM 消息（非 EVENT_TASK 信封）。返回 null 表示不是。
+function parseInfoflowMessage(d) {
+  if (!d || typeof d !== 'object') return null;
+  if (d.source !== 'infoflow') return null;
+  const text = typeof d.text === 'string' ? d.text : (typeof d.body === 'string' ? d.body : '');
+  if (!text.trim()) return null;
+  // 订阅事件走事件气泡（parseInfoflowEventTask 已排除 A2A）。
+  if (parseInfoflowEventTask(d)) return null;
+
+  const ctx = infoflowBlockBody(text, '[InfoFlow Context]');
+  const threadId = infoflowContextField(ctx, 'threadId');
+  // Access Guard / threadId 作为旧事件（无 Context）的兜底来源。
+  const guard = infoflowBlockBody(text, '[Access Guard]');
+  const guardSender = infoflowContextField(guard, 'sender_user_id');
+  const threadGroup = (threadId.match(/:group:([^:]+)/) || [])[1] || '';
+  const threadUser = (threadId.match(/:user:([^:]+)/) || threadId.match(/:dm:([^:]+)/) || [])[1] || '';
+  const userId = infoflowContextField(ctx, 'userId') || guardSender || threadUser;
+  const groupId = infoflowContextField(ctx, 'groupId') || threadGroup || infoflowContextField(guard, 'groupId');
+  const info = {
+    text,
+    body: stripInfoflowEnvelope(text),
+    userId,
+    groupId,
+    threadId,
+    role: infoflowContextField(ctx, 'role'),
+    senderType: infoflowContextField(ctx, 'senderType'),
+    isGroup: !!groupId,
+  };
+  info.label = infoflowMessageLabel(info);
+  return info;
+}
+
+// 普通 IM 气泡：视觉上是左侧 accent 卡片（与事件气泡同族），但保留
+// .msg-user，顶部 pinned prompt 仍会钉住最后一条普通 IM。正文只放清洗后的
+// 用户消息（走 md()，链接可点）；role-tag 显示私聊/群聊与发送者，role /
+// senderType / threadId 收进 title 提示。
+function renderInfoflowMessage(d, box, ts) {
+  const info = parseInfoflowMessage(d);
+  if (!info) return false;
+  const roleTag = `⇢ ${escapeHtml(info.label)}`;
+  const bubble = addMsg('msg-user msg-infoflow-im', roleTag, box, ts);
+  const msg = bubble.parentElement;
+  const tagEl = msg && msg.querySelector('.role-tag');
+  if (tagEl) {
+    const tips = [];
+    if (info.senderType) tips.push('senderType: ' + info.senderType);
+    if (info.role) tips.push('role: ' + info.role);
+    if (info.threadId) tips.push('threadId: ' + info.threadId);
+    if (tips.length) tagEl.title = tips.join('\n');
+  }
+  bubble.innerHTML = md(info.body || '（空消息）');
+  return true;
+}
+
 function renderEvent(ev, box) {
   box = box || $('#messages');
   const d = ev.data;
@@ -9227,6 +9332,12 @@ function renderEvent(ev, box) {
     // 如流订阅事件：紧凑专用气泡。必须排在普通用户气泡之前，否则两万字
     // 信封会落成 .msg-user 长气泡（还会被 pinned prompt 钉住）。
     if (renderInfoflowEventTask(d, box, ev.ts)) return;
+    // 如流普通私聊/群聊：剥掉桥接信封，只留用户正文；保留 .msg-user 让
+    // pinned prompt 继续钉住最后一条普通 IM。
+    if (renderInfoflowMessage(d, box, ev.ts)) {
+      if (box === $('#messages')) refreshPinnedPrompt();
+      return;
+    }
     // Replace any pending optimistic bubble with the authoritative one.
     const last = box.lastElementChild;
     if (last && last.classList.contains('msg-optimistic')) last.remove();

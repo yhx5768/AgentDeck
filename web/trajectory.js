@@ -592,6 +592,18 @@ function trajProject(ev) {
       });
       return;
     }
+    // 如流普通私聊/群聊：同样投影成紧凑的 A2A 入站记录，正文只用剥掉
+    // 桥接信封后的用户消息；信封原文不再进入轨迹标题/摘要。
+    const ifMsg = typeof parseInfoflowMessage === 'function' ? parseInfoflowMessage(d) : null;
+    if (ifMsg) {
+      const turn = trajNewTurn(ifMsg.label, ts, { peer: { name: 'InfoFlow', body: ifMsg.body } });
+      trajAddRecord(turn, {
+        kind: 'peer', ts, summary: ifMsg.label, body: ifMsg.body, name: 'InfoFlow',
+        infoflowIm: true, userId: ifMsg.userId, groupId: ifMsg.groupId,
+        role: ifMsg.role, senderType: ifMsg.senderType, isGroup: ifMsg.isGroup,
+      });
+      return;
+    }
     const text = d.text || '';
     const turn = trajNewTurn(text, ts);
     trajAddRecord(turn, { kind: 'user', ts, summary: trajFirstLine(text), text });
@@ -1013,6 +1025,17 @@ function trajDetailSummary(r) {
         sec.appendChild(metaEl);
       }
     } else {
+      if (r.infoflowIm) {
+        // 如流普通 IM：列出来源/发送者，正文只展示清洗后的用户消息。
+        const facts = [r.isGroup ? `会话：群聊 ${r.groupId}` : '会话：私聊'];
+        if (r.userId) facts.push(`发送者：${r.userId}`);
+        if (r.role) facts.push(`role：${r.role}`);
+        if (r.senderType) facts.push(`senderType：${r.senderType}`);
+        const metaEl = document.createElement('div');
+        metaEl.className = 'traj-peer-meta';
+        metaEl.textContent = facts.join('\n');
+        sec.appendChild(metaEl);
+      }
       const mdEl = document.createElement('div');
       mdEl.className = 'traj-md';
       mdEl.innerHTML = md(r.body || '', { artifacts: false }); // body 走 marked + DOMPurify 已在 md() 里处理
