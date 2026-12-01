@@ -98,6 +98,10 @@ async function api(path, o) {
   return {};
 }
 function isMobile() { return window.__mobile === true; }
+async function copyText(text) {
+  (window.__copied = window.__copied || []).push(String(text));
+  if (window.__copyFail) throw new Error('copy failed');
+}
 function openDrawer() { window.__drawer = true; }
 function closeDrawer() { window.__drawer = false; }
 function hideAllViews() { ['#empty-state', '#chat-view'].forEach((s) => $(s).classList.add('hidden')); agentHideNeedsView(); }
