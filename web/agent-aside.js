@@ -299,6 +299,44 @@ function paAsideParts(m) {
   return parts;
 }
 
+// 卡片头部的卡号 + 复制按钮：展示可以省略，复制的是完整 t.id。
+function paTaskIdChip(t) {
+  const fullId = String((t && t.id) || '');
+  const wrap = paEl('span', { class: 'pa-id-wrap' },
+    paEl('span', { class: 'mono pa-dim pa-ell pa-id', text: fullId }));
+  if (!fullId) return wrap;
+  const btn = paEl('button', {
+    type: 'button',
+    class: 'board-copy-btn pa-id-copy',
+    title: '复制完整卡号：' + fullId,
+    'aria-label': '复制完整卡号 ' + fullId,
+    text: '复制',
+  });
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    paCopyTaskId(btn, fullId);
+  });
+  wrap.append(btn);
+  return wrap;
+}
+
+// 复制完整卡号。走全局 copyText（含 execCommand 兜底），非 HTTPS 的局域网访问也能复制；
+// 成功/失败都在按钮上就地反馈，1.2s 复位。
+function paCopyTaskId(button, id) {
+  if (!button || !id) return;
+  const finish = (label, cls) => {
+    button.textContent = label;
+    button.classList.remove('copied', 'copy-failed');
+    if (cls) button.classList.add(cls);
+    clearTimeout(button.__paCopyTimer);
+    button.__paCopyTimer = setTimeout(() => {
+      button.textContent = '复制';
+      button.classList.remove('copied', 'copy-failed');
+    }, 1200);
+  };
+  copyText(id).then(() => finish('已复制', 'copied')).catch(() => finish('复制失败', 'copy-failed'));
+}
+
 function paAsideHeader(m) {
   const t = m.task;
   const it = m.item || m.done;
@@ -306,7 +344,7 @@ function paAsideHeader(m) {
   const w = sid ? paSessionById(sid) : null;
   const left = [];
   if (t) {
-    left.push(paEl('span', { class: 'pa-pill ' + (PA_TASK_PILL[t.status] || ''), text: t.status }), paEl('span', { class: 'mono pa-dim pa-ell', text: t.id }));
+    left.push(paEl('span', { class: 'pa-pill ' + (PA_TASK_PILL[t.status] || ''), text: t.status }), paTaskIdChip(t));
   } else if (it) {
     left.push(paEl('span', { class: 'pa-kchip-s k-' + it.kind, html: paSvg(paKindOf(it).icon, 's') + paKindOf(it).label }));
   } else {

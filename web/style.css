@@ -6018,6 +6018,10 @@ body.pa-handle-on #needs-view { padding-right: 32px; }
 /* ---------- 右栏：卡片详情 ---------- */
 .pa-ah { display: flex; align-items: center; gap: var(--sp-3); flex: none; height: 52px; padding: 0 var(--sp-3) 0 var(--sp-5); border-bottom: 1px solid var(--border); background: var(--bg2); }
 .pa-ah .mono, .pa-dt + .pa-prov .mono, .pa-kv .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+/* 右栏卡片头部的卡号 + 复制按钮：卡号可收缩省略，按钮不被挤；窄屏也不横向溢出。 */
+.pa-id-wrap { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; }
+.pa-id-wrap .pa-id { min-width: 0; }
+.pa-id-copy { flex: none; }
 .pa-h2 { font-size: var(--fs-md); font-weight: 650; }
 .pa-back { display: none; margin-left: -8px; }
 .pa-ctabs { display: flex; gap: var(--sp-6); flex: none; padding: 0 var(--sp-5); border-bottom: 1px solid var(--border); }
