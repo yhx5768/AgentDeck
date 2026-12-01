@@ -70,6 +70,7 @@ async function api(url) {
 }
 const $ = (sel) => document.querySelector(sel);
 function mkEvents(from, n) { const a = []; for (let i = 0; i < n; i++) a.push({ id: from + i, kind: 'stream' }); return a; }
+${grabFn('initialHistoryRenderStart')}
 ${grabFn('flushHistory')}
 ${grabFn('renderPrevHistoryPage')}
 ${grabFn('loadMoreHistory')}
@@ -78,7 +79,7 @@ ${grabFn('freshStats')}
 ${grabFn('applyReplayStats')}
 window.__x = {
   state, rendered, errors, requests,
-  flushHistory, renderPrevHistoryPage, loadMoreHistory, updateLoadMoreBtn,
+  initialHistoryRenderStart, flushHistory, renderPrevHistoryPage, loadMoreHistory, updateLoadMoreBtn,
   freshStats, applyReplayStats,
   setPage(before, events, from) { pages[before] = { events, from }; },
   setFail() { failNext = true; },
@@ -115,6 +116,38 @@ test('flushHistory 记录窗口起点并把整窗渲染出来', () => {
   assert.strictEqual(x.state.histRenderedFrom, 0);
   assert.strictEqual(x.rendered.length, 30);
   assert.strictEqual(btnText(), '加载更多（还有 100 条）');
+});
+
+test('大热窗口只同步渲染最新一页，其余留在缓冲里', () => {
+  x.reset();
+  x.state.historyBuf = x.mkEvents(0, 200);
+  x.flushHistory({ start: 1000, total: 1200 });
+  assert.strictEqual(x.state.histRenderedFrom, 150);
+  assert.strictEqual(x.rendered.length, 50);
+  assert.strictEqual(x.rendered[0], 150);
+  assert.strictEqual(x.rendered[49], 199);
+  assert.strictEqual(btnText(), '加载更多（还有 1150 条）');
+});
+
+test('最新一页不含最后一条用户输入时，向前扩到它（保住悬浮条）', () => {
+  x.reset();
+  const evs = x.mkEvents(0, 200).map((e) => ({ id: e.id, kind: 'stream' }));
+  evs[120] = { id: 120, kind: 'user', data: { text: '最近一条用户输入' } };
+  evs[90] = { id: 90, kind: 'user', data: { text: '更早的输入' } };
+  evs[199] = { id: 199, kind: 'user', data: { text: 'a2a', source: 'a2a' } };
+  x.state.historyBuf = evs;
+  x.flushHistory({ start: 1000, total: 1200 });
+  assert.strictEqual(x.state.histRenderedFrom, 120);
+  assert.strictEqual(x.rendered.length, 80);
+  assert.strictEqual(x.rendered[0], 120);
+});
+
+test('没有用户输入时只渲染最新一页', () => {
+  x.reset();
+  x.state.historyBuf = x.mkEvents(0, 200);
+  x.flushHistory({ start: 0, total: 200 });
+  assert.strictEqual(x.state.histRenderedFrom, 150);
+  assert.strictEqual(x.rendered.length, 50);
 });
 
 test('缓冲内还有未渲染事件时，先渲染不发请求', async () => {

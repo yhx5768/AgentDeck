@@ -6892,6 +6892,29 @@ function updateStatsUI() {
 // Render the replay window (called on replay_end). The server already trimmed
 // it to the latest page extended back to the last user prompt, so render all
 // of it; older events page in through loadMoreHistory.
+// The replay hot window can be huge (main agent: history_rounds=100 can buffer
+// thousands of events). Rendering the whole buffer synchronously freezes the
+// main thread — measured 11.8s for 6k events, which is Chrome's "page not
+// responding" territory on slower machines. Render only the newest page,
+// extended back to the last real user prompt (pinned-prompt target), and let
+// "加载更多" page the rest in from the already-buffered events.
+//
+// Mirrors the server's isUserTextEvent predicate: kind=user, non-empty text,
+// not an A2A peer message.
+function initialHistoryRenderStart(buf) {
+  if (!buf || !buf.length) return 0;
+  let start = Math.max(0, buf.length - HISTORY_PAGE);
+  for (let i = buf.length - 1; i >= 0; i--) {
+    const ev = buf[i];
+    const d = ev && ev.data;
+    if (ev && ev.kind === 'user' && d && d.text && d.source !== 'a2a') {
+      if (i < start) start = i;
+      break;
+    }
+  }
+  return start;
+}
+
 function flushHistory(endData) {
   // EventSource auto-reconnect replays history again with fresh seqs; the
   // replayed events are dropped by seenSeq dedup, and the duplicate marker
@@ -6903,12 +6926,13 @@ function flushHistory(endData) {
   // Optimistic bubbles sent while history was loading belong at the end.
   const optimistic = [...box.querySelectorAll('.msg-optimistic')];
   const buf = state.historyBuf;
-  state.histRenderedFrom = 0;
+  const renderFrom = initialHistoryRenderStart(buf);
+  state.histRenderedFrom = renderFrom;
   // 历史渲染期间旧 status 事件不得触发副作用（旧 turn_end 会把待发送消息
   // 在轮次仍在跑时误提交；见 renderEvent 的 status 分支）。
   state.renderingHistory = true;
   try {
-    for (let i = 0; i < buf.length; i++) {
+    for (let i = renderFrom; i < buf.length; i++) {
       safeRenderEvent(buf[i], box);
     }
   } finally {
@@ -7154,6 +7178,11 @@ async function historyLoadUntil(targetIndex) {
     if (renderedStart <= targetIndex) return true;
     if (state.histRenderedFrom > 0) {
       renderPrevHistoryPage();
+      // A search hit can be thousands of events behind the initial page. Yield
+      // between pages so jumping across the buffered hot window cannot block
+      // the main thread for seconds (same failure mode as rendering the whole
+      // replay window synchronously).
+      await new Promise((resolve) => setTimeout(resolve, 0));
       continue;
     }
     if (state.histBase <= 0) return false;
