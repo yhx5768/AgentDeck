@@ -577,9 +577,9 @@ func TestArtifactShareVisitPVUV(t *testing.T) {
 		t.Fatalf("proxied visitor cookie = %+v, want Secure", cookie)
 	}
 
-	// Storage contract: only the five aggregate columns exist, every visitor
-	// key is a 64-char HMAC hex string, and raw IP/UA never appear. PV/UV must
-	// equal SUM(hits)/COUNT(DISTINCT visitor_hash).
+	// Storage contract: only the six aggregate columns exist, every visitor key
+	// is a 64-char HMAC hex string, and raw IP/UA never appear. PV/UV must equal
+	// SUM(hits)/COUNT(DISTINCT visitor_hash).
 	db, err := sql.Open("sqlite", filepath.Join(s.cfg().DataDir, "agent-board.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -606,18 +606,18 @@ func TestArtifactShareVisitPVUV(t *testing.T) {
 		columns = append(columns, name)
 	}
 	colRows.Close()
-	if strings.Join(columns, ",") != "share_id,visitor_hash,hits,first_seen,last_seen" {
+	if strings.Join(columns, ",") != "share_id,visitor_hash,visitor_global_hash,hits,first_seen,last_seen" {
 		t.Fatalf("visitor table columns = %v", columns)
 	}
-	visitorRows, err := db.Query(`SELECT share_id,visitor_hash,hits FROM artifact_share_visitors`)
+	visitorRows, err := db.Query(`SELECT share_id,visitor_hash,visitor_global_hash,hits FROM artifact_share_visitors`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seen := 0
 	for visitorRows.Next() {
-		var shareID, hash string
+		var shareID, hash, globalHash string
 		var hits int
-		if err := visitorRows.Scan(&shareID, &hash, &hits); err != nil {
+		if err := visitorRows.Scan(&shareID, &hash, &globalHash, &hits); err != nil {
 			visitorRows.Close()
 			t.Fatal(err)
 		}
@@ -625,6 +625,10 @@ func TestArtifactShareVisitPVUV(t *testing.T) {
 		if len(hash) != 64 || strings.Trim(hash, "0123456789abcdef") != "" {
 			visitorRows.Close()
 			t.Fatalf("visitor hash is not a 64-char hex digest: %q", hash)
+		}
+		if len(globalHash) != 64 || strings.Trim(globalHash, "0123456789abcdef") != "" {
+			visitorRows.Close()
+			t.Fatalf("global visitor hash is not a 64-char hex digest: %q", globalHash)
 		}
 		if hits < 1 {
 			visitorRows.Close()
@@ -721,8 +725,18 @@ func TestArtifactShareRenewKeepsURLAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, hash := range []string{hashA, hashA, hashB} {
-		if err := s.boardDB.RecordShareVisit(id, hash); err != nil {
+	globalA, err := s.artifactShareGlobalVisitorHash("cookie\x00" + visitorA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	globalB, err := s.artifactShareGlobalVisitorHash("cookie\x00" + visitorB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, visit := range []struct{ hash, global string }{
+		{hashA, globalA}, {hashA, globalA}, {hashB, globalB},
+	} {
+		if err := s.boardDB.RecordShareVisit(id, visit.hash, visit.global); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -861,5 +875,142 @@ func TestArtifactShareRenewKeepsURLAndStats(t *testing.T) {
 	rec = renewShareTestRequest(s, "nope", []byte(`{"expiry_days":7}`))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("renew unknown = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// shareListPayload returns the decoded management list including the summary
+// totals block.
+func shareListPayload(t *testing.T, s *Server) ([]map[string]any, map[string]any, string) {
+	t.Helper()
+	req := artifactReq(http.MethodGet, "http://deck.local/api/agent-board/shares", nil)
+	rec := httptest.NewRecorder()
+	s.handleAgentBoardListShares(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list shares = %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Shares []map[string]any `json:"shares"`
+		Totals map[string]any   `json:"totals"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Totals == nil {
+		t.Fatalf("list shares missing totals: %s", rec.Body.String())
+	}
+	return out.Shares, out.Totals, rec.Body.String()
+}
+
+func totalsPVUV(t *testing.T, totals map[string]any) (int, int) {
+	t.Helper()
+	pv, ok := totals["pv"].(float64)
+	if !ok {
+		t.Fatalf("totals pv missing/not a number: %+v", totals)
+	}
+	uv, ok := totals["uv"].(float64)
+	if !ok {
+		t.Fatalf("totals uv missing/not a number: %+v", totals)
+	}
+	return int(pv), int(uv)
+}
+
+// TestArtifactShareListTotalsCrossShareDedup covers the summary counters: one
+// anonymous visitor opening several shares counts once in totals.uv, while the
+// per-row pv/uv keep their per-share meaning. Legacy rows (no global hash) are
+// counted per share because they cannot be deduplicated retroactively, and the
+// global key must never leak into the API response.
+func TestArtifactShareListTotalsCrossShareDedup(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+	artifact := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "跨分享统计", "kind": "html", "filename": "dedup.html",
+		"content": "<!doctype html><html><body><h1>dedup</h1></body></html>",
+	})
+	artifactID, _ := artifact["id"].(string)
+	first := createShareTestLink(t, s, artifactID, nil, http.StatusCreated)
+	second := createShareTestLink(t, s, artifactID, nil, http.StatusCreated)
+	firstID, _ := first["id"].(string)
+	secondID, _ := second["id"].(string)
+	firstToken := shareTokenFromURL(t, first["url"].(string))
+	secondToken := shareTokenFromURL(t, second["url"].(string))
+
+	open := func(token, visitor string) {
+		t.Helper()
+		req := publicShareRequest(token)
+		req.AddCookie(&http.Cookie{Name: shareVisitorCookie, Value: visitor})
+		rec := httptest.NewRecorder()
+		s.handleArtifactShare(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("open %s = %d %s", token, rec.Code, rec.Body.String())
+		}
+	}
+	sharedVisitor, err := newShareVisitorID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherVisitor, err := newShareVisitorID()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantTotals := func(pv, uv int) {
+		t.Helper()
+		_, totals, _ := shareListPayload(t, s)
+		if gotPV, gotUV := totalsPVUV(t, totals); gotPV != pv || gotUV != uv {
+			t.Fatalf("totals pv/uv = %d/%d, want %d/%d", gotPV, gotUV, pv, uv)
+		}
+	}
+
+	// Same visitor on both links: two PV, one UV overall; each row still sees
+	// its own UV 1 (row-level semantics unchanged).
+	open(firstToken, sharedVisitor)
+	open(secondToken, sharedVisitor)
+	wantTotals(2, 1)
+	if pv, uv := sharePVUV(t, listedShare(t, s, firstID)); pv != 1 || uv != 1 {
+		t.Fatalf("first row pv/uv = %d/%d, want 1/1", pv, uv)
+	}
+	if pv, uv := sharePVUV(t, listedShare(t, s, secondID)); pv != 1 || uv != 1 {
+		t.Fatalf("second row pv/uv = %d/%d, want 1/1", pv, uv)
+	}
+
+	// Reopening one link raises PV only.
+	open(firstToken, sharedVisitor)
+	wantTotals(3, 1)
+	if pv, uv := sharePVUV(t, listedShare(t, s, firstID)); pv != 2 || uv != 1 {
+		t.Fatalf("first row after repeat = %d/%d, want 2/1", pv, uv)
+	}
+
+	// A second visitor adds one global UV.
+	open(secondToken, otherVisitor)
+	wantTotals(4, 2)
+
+	// Legacy rows carry no cross-share key: they are counted per share, exactly
+	// like the pre-upgrade per-row sum, and can never be deduplicated.
+	db, err := sql.Open("sqlite", filepath.Join(s.cfg().DataDir, "agent-board.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	insertLegacy := func(shareID, visitorHash string, hits int) {
+		t.Helper()
+		if _, err := db.Exec(`INSERT INTO artifact_share_visitors(share_id,visitor_hash,
+			visitor_global_hash,hits,first_seen,last_seen) VALUES(?,?,'',?,?,?)`,
+			shareID, visitorHash, hits, "2026-01-01 00:00:00", "2026-01-01 00:00:00"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertLegacy(firstID, strings.Repeat("a", 64), 2)
+	wantTotals(6, 3)
+	if pv, uv := sharePVUV(t, listedShare(t, s, firstID)); pv != 4 || uv != 2 {
+		t.Fatalf("first row with legacy visitor = %d/%d, want 4/2", pv, uv)
+	}
+	insertLegacy(secondID, strings.Repeat("b", 64), 1)
+	wantTotals(7, 4)
+
+	// The share-independent key is aggregate-only; it must never appear in the
+	// response (only the numbers do).
+	_, _, body := shareListPayload(t, s)
+	if strings.Contains(body, "visitor_global_hash") || strings.Contains(body, "global_hash") {
+		t.Fatalf("share list leaks the global visitor hash: %s", body)
 	}
 }

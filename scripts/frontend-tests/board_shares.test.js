@@ -132,6 +132,7 @@ function copyText(text) {
 }
 const SHARES_HASH = '#/shares';
 let sharesAdminItems = [];
+let sharesAdminTotals = null;
 let sharesAdminReturn = 'empty';
 const sharesAdminFilters = { q: '', status: '', scope: '', kind: '', sort: 'created_desc' };
 ${grabFn('boardArtifactSize')}
@@ -172,7 +173,11 @@ window.__openShare = boardOpenShareDialog;
 window.__closeShare = boardCloseShareDialog;
 window.__createShare = boardCreateShare;
 window.__copyShare = boardCopyShareURL;
-window.__setShares = (items) => { sharesAdminItems = items; sharesAdminRender(); };
+window.__setShares = (items, totals) => {
+  sharesAdminItems = items;
+  sharesAdminTotals = totals || null;
+  sharesAdminRender();
+};
 window.__filters = sharesAdminFilters;
 window.__openShares = openSharesAdmin;
 window.__closeShares = closeSharesAdmin;
@@ -297,11 +302,13 @@ async function main() {
 
   // 3. 设置页入口 → 独立页面（不是弹窗），并加载跨任务列表
   let sharesData = sharesFixture();
+  // 行级 UV 相加是 6；服务端 totals 表示同一访客打开两个分享后跨分享去重为 5。
+  const serverTotals = { pv: 17, uv: 5 };
   const deleted = [];
   const renewed = [];
   w.__apiHandler = (reqPath, opts) => {
     if (reqPath === '/api/agent-board/shares' && (!opts.method || opts.method === 'GET')) {
-      return { ok: true, shares: sharesData };
+      return { ok: true, shares: sharesData, totals: serverTotals };
     }
     if (reqPath.startsWith('/api/agent-board/shares/') && opts.method === 'DELETE') {
       deleted.push(reqPath.split('/').pop());
@@ -337,9 +344,14 @@ async function main() {
     new Set(rows().map((r) => r.querySelector('.shares-task .shares-row-title').textContent)).size === 3);
   check('状态计数',
     [...doc.querySelectorAll('#shares-summary .shares-count-chip')]
-      .map((el) => el.textContent).join(',') === '全部 4,有效 2,已过期 1,已取消 1,PV 17 · UV 6');
-  check('汇总显示 PV/UV 合计',
-    doc.querySelector('#shares-summary .shares-views-chip').textContent === 'PV 17 · UV 6');
+      .map((el) => el.textContent).join(',') === '全部 4,有效 2,已过期 1,已取消 1,PV 17 · UV 5');
+  check('汇总优先用服务端跨分享去重 total',
+    doc.querySelector('#shares-summary .shares-views-chip').textContent === 'PV 17 · UV 5');
+  check('行级 PV/UV 仍是各分享自己的口径（相加 6 ≠ 去重 5）',
+    rows().reduce((n, r) => n + Number(r.querySelector('.shares-pvuv').textContent.split('UV ')[1]), 0) === 6);
+  check('汇总 title 说明历史数据无法回溯去重',
+    doc.querySelector('#shares-summary .shares-views-chip').title.includes('历史数据')
+    && doc.querySelector('#shares-summary .shares-views-chip').title.includes('跨分享'));
   check('可见条数', doc.querySelector('#shares-count').textContent === '共 4 条');
 
   // 4. 行字段：产物/任务/链接/时间/状态
@@ -477,7 +489,7 @@ async function main() {
   check('撤销后不再显示取消按钮', !revokedRow.querySelector('.board-share-revoke'));
   check('撤销后计数更新',
     [...doc.querySelectorAll('#shares-summary .shares-count-chip')]
-      .map((el) => el.textContent).join(',') === '全部 4,有效 1,已过期 1,已取消 2,PV 17 · UV 6');
+      .map((el) => el.textContent).join(',') === '全部 4,有效 1,已过期 1,已取消 2,PV 17 · UV 5');
 
   // 11.5 续期：过期行保留原 URL，续期后原地恢复有效且 URL/PV/UV 不变
   const expiredRow = doc.querySelector('#shares-list .shares-row[data-share-id="S-2"]');
@@ -513,13 +525,16 @@ async function main() {
     renewedRow.querySelector('.shares-pvuv').textContent === 'PV 4 · UV 2');
   check('续期后计数更新',
     [...doc.querySelectorAll('#shares-summary .shares-count-chip')]
-      .map((el) => el.textContent).join(',') === '全部 4,有效 2,已过期 0,已取消 2,PV 17 · UV 6');
+      .map((el) => el.textContent).join(',') === '全部 4,有效 2,已过期 0,已取消 2,PV 17 · UV 5');
 
   // 12. 空态
   w.__setShares([]);
   check('无分享时显示引导空态',
     doc.querySelector('#shares-list').textContent.includes('还没有分享链接'));
+  // 服务端 totals 缺失（旧服务端/降级）时回退为行级累加：17/6。
   w.__setShares(sharesFixture());
+  check('totals 缺失时回退为各行累加',
+    doc.querySelector('#shares-summary .shares-views-chip').textContent === 'PV 17 · UV 6');
   const search2 = doc.querySelector('#shares-search');
   search2.value = '不存在的产物';
   search2.dispatchEvent(new w.Event('input'));

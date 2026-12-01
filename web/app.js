@@ -4462,6 +4462,8 @@ function boardCopyShareURL(url, button) {
 
 const SHARES_HASH = '#/shares';
 let sharesAdminItems = [];
+// 服务端下发的跨分享去重合计；缺失时回退为各行相加（旧服务端/接口降级）。
+let sharesAdminTotals = null;
 let sharesAdminReturn = 'empty';
 const sharesAdminFilters = { q: '', status: '', scope: '', kind: '', sort: 'created_desc' };
 
@@ -4703,11 +4705,14 @@ function sharesAdminRenderSummary(filtered) {
       summary.append(chip);
     });
     // 访问量合计（所有分享，不受筛选影响，与其它计数的口径一致）。
+    // 优先用服务端 totals：UV 已按访客跨分享去重；旧数据没有跨分享标识，
+    // 那部分只能按分享分别计入，从部署新版本起的访问才真正跨分享去重。
     const totals = sharesAdminVisitTotals(sharesAdminItems);
     const views = document.createElement('span');
     views.className = 'shares-count-chip shares-views-chip';
     views.textContent = 'PV ' + totals.pv + ' · UV ' + totals.uv;
-    views.title = 'PV 打开次数 · UV 独立访客数';
+    views.title = 'PV 打开次数 · UV 跨分享去重后的独立访客数'
+      + '（历史数据无跨分享标识，按分享分别计入，无法回溯去重）';
     summary.append(views);
   }
   const visible = $('#shares-count');
@@ -4718,8 +4723,15 @@ function sharesAdminRenderSummary(filtered) {
   }
 }
 
-// PV/UV come from the server as integers; tolerate older rows / missing fields.
+// Server totals win: UV there dedupes one visitor across links. The per-row
+// sum is only a fallback for older servers / a failed totals query, where the
+// same visitor opening several shares would be counted several times.
 function sharesAdminVisitTotals(items) {
+  if (sharesAdminTotals && typeof sharesAdminTotals === 'object') {
+    const pv = Number(sharesAdminTotals.pv);
+    const uv = Number(sharesAdminTotals.uv);
+    if (Number.isFinite(pv) && Number.isFinite(uv)) return { pv, uv };
+  }
   return (items || []).reduce((acc, share) => {
     acc.pv += Number(share.pv) || 0;
     acc.uv += Number(share.uv) || 0;
@@ -4886,9 +4898,11 @@ async function sharesAdminRefresh() {
   try {
     const out = await api('/api/agent-board/shares');
     sharesAdminItems = Array.isArray(out && out.shares) ? out.shares : [];
+    sharesAdminTotals = out && out.totals && typeof out.totals === 'object' ? out.totals : null;
     sharesAdminRender();
   } catch (err) {
     sharesAdminItems = [];
+    sharesAdminTotals = null;
     if (list) {
       list.innerHTML = '';
       list.append(boardMuted('读取失败'));

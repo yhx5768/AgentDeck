@@ -105,13 +105,16 @@ CREATE TABLE IF NOT EXISTS artifact_shares (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_token ON artifact_shares(token_hash);
 CREATE INDEX IF NOT EXISTS idx_shares_artifact ON artifact_shares(artifact_id, created_at DESC);
 
--- artifact_share_visitors aggregates anonymous opens per share. Only a
--- per-share salted HMAC of the visitor identity is stored — never the raw
+-- artifact_share_visitors aggregates anonymous opens per share. visitor_hash is
+-- a per-share salted HMAC (row-level UV); visitor_global_hash is the same
+-- anonymous identity hashed without the share salt, so the management summary
+-- can dedupe one visitor across links. Only HMACs are stored — never the raw
 -- cookie value, IP or user agent. hits is that visitor's open count, so
--- PV = SUM(hits) and UV = COUNT(DISTINCT visitor_hash).
+-- PV = SUM(hits) and row UV = COUNT(DISTINCT visitor_hash).
 CREATE TABLE IF NOT EXISTS artifact_share_visitors (
   share_id TEXT NOT NULL REFERENCES artifact_shares(id) ON DELETE CASCADE,
   visitor_hash TEXT NOT NULL,
+  visitor_global_hash TEXT NOT NULL DEFAULT '',
   hits INTEGER NOT NULL DEFAULT 0,
   first_seen TEXT NOT NULL DEFAULT '',
   last_seen TEXT NOT NULL DEFAULT '',
@@ -174,7 +177,56 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := ensureShareVisitorGlobalColumn(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db, path: path}, nil
+}
+
+// ensureShareVisitorGlobalColumn adds artifact_share_visitors.visitor_global_hash
+// to boards that predate cross-share UV dedup. Legacy rows keep the empty
+// default: their visitors cannot be deduplicated across shares retroactively,
+// so ShareVisitTotals counts them per share (see its doc comment).
+func ensureShareVisitorGlobalColumn(db *sql.DB) error {
+	rows, err := db.Query(`PRAGMA table_info(artifact_share_visitors)`)
+	if err != nil {
+		return err
+	}
+	hasGlobal := false
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notNull int
+			dflt    any
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notNull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "visitor_global_hash" {
+			hasGlobal = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if !hasGlobal {
+		if _, err := db.Exec(`ALTER TABLE artifact_share_visitors
+			ADD COLUMN visitor_global_hash TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	// Created here (not in the schema string) because older databases only get
+	// the column above; the index would fail before the ALTER runs.
+	_, err = db.Exec(`CREATE INDEX IF NOT EXISTS idx_share_visitors_global
+		ON artifact_share_visitors(visitor_global_hash)`)
+	return err
 }
 
 // ensureArtifactRoundColumn adds task_artifacts.round to boards created before
@@ -1011,23 +1063,45 @@ func (s *Store) GetShareByTokenHash(tokenHash string) (*ArtifactShare, error) {
 }
 
 // RecordShareVisit adds one successful public open for shareID. The caller has
-// already reduced the visitor to a per-share salted hash, so this store never
-// sees a raw cookie, IP or user agent. The first open for a visitor inserts the
-// row; later opens only bump hits/last_seen, which is what keeps UV stable.
-func (s *Store) RecordShareVisit(shareID, visitorHash string) error {
+// already reduced the visitor to HMACs, so this store never sees a raw cookie,
+// IP or user agent. visitorHash is salted per share (row-level UV);
+// globalHash is the same identity without the share salt (cross-share UV
+// dedup). The first open for a visitor inserts the row; later opens only bump
+// hits/last_seen and backfill globalHash on legacy rows, which is what keeps
+// UV stable.
+func (s *Store) RecordShareVisit(shareID, visitorHash, globalHash string) error {
 	shareID = strings.TrimSpace(shareID)
 	visitorHash = strings.TrimSpace(visitorHash)
+	globalHash = strings.TrimSpace(globalHash)
 	if shareID == "" || visitorHash == "" {
 		return fmt.Errorf("share id and visitor hash required")
 	}
 	at := now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, err := s.db.Exec(`INSERT INTO artifact_share_visitors(share_id,visitor_hash,hits,first_seen,last_seen)
-		VALUES(?,?,1,?,?)
-		ON CONFLICT(share_id,visitor_hash) DO UPDATE SET hits=hits+1, last_seen=excluded.last_seen`,
-		shareID, visitorHash, at, at)
+	_, err := s.db.Exec(`INSERT INTO artifact_share_visitors(share_id,visitor_hash,visitor_global_hash,hits,first_seen,last_seen)
+		VALUES(?,?,?,1,?,?)
+		ON CONFLICT(share_id,visitor_hash) DO UPDATE SET hits=hits+1, last_seen=excluded.last_seen,
+			visitor_global_hash=CASE WHEN excluded.visitor_global_hash<>'' THEN excluded.visitor_global_hash ELSE visitor_global_hash END`,
+		shareID, visitorHash, globalHash, at, at)
 	return err
+}
+
+// ShareVisitTotals aggregates every share for the management summary.
+//
+// PV is SUM(hits) over all rows. UV uses the share-independent
+// visitor_global_hash, so one visitor opening several links counts once. Rows
+// written before visitor_global_hash existed have no such key and cannot be
+// deduplicated across shares retroactively; they are counted by their
+// (share_id, visitor_hash) pair — i.e. exactly the old per-share contribution —
+// so the total never drops below a single row's UV. Cross-share dedup therefore
+// only starts from the version that introduced the column.
+func (s *Store) ShareVisitTotals() (pv, uv int64, err error) {
+	err = s.db.QueryRow(`SELECT COALESCE(SUM(hits),0),
+		COUNT(DISTINCT CASE WHEN visitor_global_hash<>'' THEN visitor_global_hash END)
+		+ COUNT(DISTINCT CASE WHEN visitor_global_hash='' THEN share_id || ':' || visitor_hash END)
+		FROM artifact_share_visitors`).Scan(&pv, &uv)
+	return pv, uv, err
 }
 
 // ListShares returns every share with the artifact/task labels the management

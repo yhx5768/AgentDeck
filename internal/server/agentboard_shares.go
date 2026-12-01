@@ -41,8 +41,10 @@ import (
 // Successful opens are counted as PV/UV. The visitor identity comes from the
 // random ccshare_vid cookie; clients that send no cookie (first visit or
 // cookies disabled) fall back to a hash of IP + user agent until the cookie
-// sticks. Only a per-share salted HMAC of that identity is persisted (see
-// artifact_share_visitors) — never the cookie value, raw IP or user agent.
+// sticks. Two HMACs of that identity are persisted (see
+// artifact_share_visitors): a per-share salted one for row-level UV, and a
+// share-independent one used only to dedupe the summary UV across links. Never
+// the cookie value, raw IP or user agent.
 
 const (
 	shareTokenMaxLen = 256
@@ -171,22 +173,37 @@ func setShareVisitorCookie(w http.ResponseWriter, r *http.Request, value string)
 	})
 }
 
-// artifactShareVisitorHash derives the stored visitor key. The share id acts
-// as the salt, so the same browser produces unrelated hashes for different
-// shares and one leaked hash cannot be correlated across links. The server
-// secret keeps the (possibly low-entropy) IP+UA fallback from being reversed
-// with a dictionary.
-func (s *Server) artifactShareVisitorHash(shareID, identity string) (string, error) {
+// artifactShareVisitorMAC computes HMAC(share key, domain || 0 || parts...).
+// Every stored visitor key goes through it; the domain keeps the per-share and
+// global keys in separate namespaces.
+func (s *Server) artifactShareVisitorMAC(domain string, parts ...string) (string, error) {
 	key, err := s.artifactShareKey()
 	if err != nil {
 		return "", err
 	}
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte("artifact-share-visitor:v1\x00"))
-	mac.Write([]byte(shareID))
-	mac.Write([]byte{0})
-	mac.Write([]byte(identity))
+	mac.Write([]byte(domain))
+	for _, part := range parts {
+		mac.Write([]byte{0})
+		mac.Write([]byte(part))
+	}
 	return hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// artifactShareVisitorHash derives the row-level visitor key. The share id acts
+// as the salt, so the same browser produces unrelated hashes for different
+// shares and one leaked hash cannot be correlated across links. The server
+// secret keeps the (possibly low-entropy) IP+UA fallback from being reversed
+// with a dictionary.
+func (s *Server) artifactShareVisitorHash(shareID, identity string) (string, error) {
+	return s.artifactShareVisitorMAC("artifact-share-visitor:v1", shareID, identity)
+}
+
+// artifactShareGlobalVisitorHash derives the share-independent visitor key used
+// only to deduplicate the management summary across links. It never leaves the
+// database aggregate (no API field, no log line).
+func (s *Server) artifactShareGlobalVisitorHash(identity string) (string, error) {
+	return s.artifactShareVisitorMAC("artifact-share-visitor-global:v1", identity)
 }
 
 // recordArtifactShareVisit counts one successful public open. It is called
@@ -222,7 +239,14 @@ func (s *Server) recordArtifactShareVisit(w http.ResponseWriter, r *http.Request
 		log.Printf("artifact share %s: visitor hash failed: %v", share.ID, err)
 		return
 	}
-	if err := st.RecordShareVisit(share.ID, hash); err != nil {
+	globalHash, err := s.artifactShareGlobalVisitorHash(identity)
+	if err != nil {
+		// Row-level stats are still valid without the cross-share key; record the
+		// open anyway and let ShareVisitTotals treat it as legacy.
+		log.Printf("artifact share %s: global visitor hash failed: %v", share.ID, err)
+		globalHash = ""
+	}
+	if err := st.RecordShareVisit(share.ID, hash, globalHash); err != nil {
 		log.Printf("artifact share %s: record visit failed: %v", share.ID, err)
 	}
 }
@@ -371,7 +395,16 @@ func (s *Server) handleAgentBoardListShares(w http.ResponseWriter, r *http.Reque
 	for _, share := range shares {
 		s.decorateShare(r, share, now)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "shares": shares})
+	resp := map[string]any{"ok": true, "shares": shares}
+	// Summary totals across every share. UV dedupes anonymous visitors across
+	// links via the share-independent hash; per-row PV/UV above are unchanged.
+	if pv, uv, err := st.ShareVisitTotals(); err != nil {
+		// The list itself is still useful; the UI falls back to summing rows.
+		log.Printf("shares: visit totals failed: %v", err)
+	} else {
+		resp["totals"] = map[string]any{"pv": pv, "uv": uv}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleAgentBoardRenewShare moves an existing share's expiry forward without
