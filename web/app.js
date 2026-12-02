@@ -11744,8 +11744,9 @@ $('#notes-clear').onclick = () => {
 // 数据来自 GET /api/stats。服务端增量聚合：仅重扫 mtime/size 变了的会话文件，
 // 其余复用逐文件缓存再合并，打开弹窗通常只重扫当前活跃会话一个文件。
 // 前端再叠加 stale-while-revalidate：有旧数据先秒渲染、后台静默刷新。
-// 热力图口径移植自 cc-haha ActivitySettings：评分 score = 当日会话数*3 +
-// ceil(tokens/50000)，按全期 max 分 5 档。
+// 热力图评分移植自 cc-haha ActivitySettings：score = 当日会话数*3 +
+// ceil(tokens/50000)。档位用 GitHub 贡献图式分位（见 heatLevelFn），
+// 不再按全期 max 相对分档——单日峰值会把其余活跃日全压成最浅的 lv1。
 const HEAT_COLS = 52; // 周列数（GitHub 贡献图口径：一年）
 const HEAT_CELL = 10; // 格子边长 px
 const HEAT_GAP = 3;
@@ -11838,6 +11839,35 @@ function renderStats(stats) {
   $('#heat-detail').textContent = `工具调用共 ${toolCalls} 次 · ${heatTail}`;
 }
 
+// 热力图档位：GitHub 贡献图式的非零日分位映射。
+// 旧实现按全年 maxScore 线性分档，一个 2.4B tokens 的峰值日就能把其余
+// 100 个活跃日里的 86 天压成 lv1（用户反馈「天天高强度用，格子几乎全浅色」）。
+// 现在只看非零日的分数分布：排序后按 midrank 百分位分档
+// （≤25% lv1、≤50% lv2、≤75% lv3、更高 lv4），并列分数共享同一档，
+// 最高分日恒 lv4；零活动日恒 lv0。活跃日太少或分数全相等时没有相对强弱
+// 可分，保底统一给中间档 lv2，避免退化回全 lv1。
+function heatLevelFn(scores) {
+  const active = scores.filter((s) => s > 0).sort((a, b) => a - b);
+  const n = active.length;
+  if (!n) return () => 0;
+  if (active[0] === active[n - 1]) return (s) => (s > 0 ? 2 : 0);
+  const max = active[n - 1];
+  // 每个分数的并列区间取中点作为百分位：pct = (首个下标 + 末后下标) / 2n
+  const pct = new Map();
+  for (let i = 0; i < n;) {
+    let j = i;
+    while (j < n && active[j] === active[i]) j++;
+    pct.set(active[i], (i + j) / (2 * n));
+    i = j;
+  }
+  return (s) => {
+    if (s <= 0) return 0;
+    if (s === max) return 4;
+    const p = pct.get(s);
+    return p <= 0.25 ? 1 : p <= 0.5 ? 2 : p <= 0.75 ? 3 : 4;
+  };
+}
+
 function renderHeatmap(stats) {
   const act = new Map((stats.daily_activity || []).map((d) => [d.date, d]));
   const tok = new Map((stats.daily_model_tokens || []).map((d) => [
@@ -11854,9 +11884,7 @@ function renderHeatmap(stats) {
     if (!a && !tok.has(dayKey(d))) return 0;
     return ((a ? a.session_count : 0) * 3) + Math.ceil((tok.get(dayKey(d)) || 0) / 50000);
   });
-  const maxScore = Math.max(0, ...scores);
-  const level = (s) => s <= 0 ? 0 : maxScore <= 0 ? 1
-    : s / maxScore >= 0.78 ? 4 : s / maxScore >= 0.5 ? 3 : s / maxScore >= 0.24 ? 2 : 1;
+  const level = heatLevelFn(scores);
   // tooltip 数据：每天会话/消息/工具/tokens/模型构成
   const tokByModel = new Map((stats.daily_model_tokens || []).map((d) => [d.date, d.tokens_by_model]));
   heatByDate = new Map(dates.map((d) => {
