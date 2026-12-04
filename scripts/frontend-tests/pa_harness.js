@@ -133,6 +133,7 @@ async function uploadAttachment(f) { return { name: f.name, size: f.size, path: 
 function renderAttachmentThumbs(box, list) { box.innerHTML = ''; list.forEach((a) => { const d = document.createElement('div'); d.className = 'attached-thumb'; d.textContent = a.name; box.appendChild(d); }); }
 function boardArtifactGroups(list) { return [{ title: '第 1 轮', items: list.map((a, i) => ({ artifact: a, index: i })) }]; }
 function boardArtifactRoundCard(g) { const d = document.createElement('section'); d.className = 'board-artifact-round'; d.textContent = g.items.map((i) => i.artifact.title).join(','); return d; }
+function boardOpenDrawer(task) { window.__drawerTask = task && task.id; }
 `;
 
 function run(w, code, name) {
@@ -142,8 +143,9 @@ function run(w, code, name) {
 }
 
 // 建一个装好全部 agent*.js 的页面。opts.api：'METHOD path' → 返回值 / 函数；opts.mode：预置 localStorage 里的模式。
+// opts.url：页面地址（深链测试用，默认 http://localhost/）。
 function makeEnv(opts = {}) {
-  const dom = new JSDOM(HTML, { runScripts: 'dangerously', url: 'http://localhost/', pretendToBeVisual: true });
+  const dom = new JSDOM(HTML, { runScripts: 'dangerously', url: opts.url || 'http://localhost/', pretendToBeVisual: true });
   const w = dom.window;
   w.__paSkipInit = true;
   w.__calls = [];

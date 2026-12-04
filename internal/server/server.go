@@ -15,6 +15,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -3373,12 +3374,27 @@ func (s *Server) backupClaudeHistory(sess *store.Session) (string, error) {
 
 // ---- static ----
 
+// loginRedirectTarget 给未登录跳转带上原始地址（去掉 token），登录成功后能回到
+// ?view=board 这类深链。只接受站内绝对路径，防开放重定向；token 不跟着回跳。
+func loginRedirectTarget(r *http.Request) string {
+	u := *r.URL
+	u.Scheme, u.Host, u.Fragment = "", "", ""
+	q := u.Query()
+	q.Del("token")
+	u.RawQuery = q.Encode()
+	next := u.RequestURI()
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") {
+		next = "/"
+	}
+	return "/login.html?next=" + url.QueryEscape(next)
+}
+
 func (s *Server) serveStatic() http.Handler {
 	fileServer := http.FileServerFS(s.static)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
 			if !s.tokenOK(r) {
-				http.Redirect(w, r, "/login.html", http.StatusFound)
+				http.Redirect(w, r, loginRedirectTarget(r), http.StatusFound)
 				return
 			}
 			// ?token= 只覆盖第一跳；把 query token 落成 cookie，后面的

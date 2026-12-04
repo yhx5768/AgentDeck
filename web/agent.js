@@ -268,6 +268,74 @@ function paActiveChatTab() {
   return t ? t.dataset.tab : 'chat';
 }
 
+// ---------- 看板独立深链 ----------
+// ?view=board[&task=<id>]（兼容 #board / #/board）一键直达主 Agent 的看板 tab；
+// 带 task 时再打开那张卡（PA 模式开右栏焦点，普通模式开看板抽屉）。
+// 只在页面加载 / 刷新时消费一次：之后用户自己切走，不会被后续轮询拽回来。
+function paBoardDeepLink() {
+  let q = null;
+  try { q = new URLSearchParams(location.search); } catch (_) { /* 老浏览器 / 测试环境：只认 hash */ }
+  const view = q ? (q.get('view') || '') : '';
+  const hash = location.hash || '';
+  if (view !== 'board' && hash !== '#board' && hash !== '#/board') return null;
+  return { task: q ? String(q.get('task') || '').trim() : '' };
+}
+let paDeepLinkPending = paBoardDeepLink();
+let paSessionsLoaded = false;
+
+async function paOpenDeepLinkTask(taskId) {
+  // 看板快照可能还在路上（switchChatTab → boardShow 异步加载），等它出现再开卡。
+  for (let i = 0; i < 50; i++) {
+    const t = paTaskById(taskId);
+    if (t) {
+      if (agentModeOn()) {
+        if (typeof agentOpenCard === 'function') agentOpenCard(taskId);
+      } else if (typeof boardOpenDrawer === 'function') {
+        boardOpenDrawer(t);
+      }
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (typeof pushToast === 'function') pushToast({ id: 'pa-board-link', title: '看板里找不到这张卡', body: taskId });
+  return false;
+}
+
+// 会话列表就位后解析并打开主 Agent 会话，再切看板。返回是否消费了深链。
+async function paApplyDeepLink() {
+  const d = paDeepLinkPending;
+  if (!d) return false;
+  const main = paPrimaryMain();
+  if (!main) {
+    // 已拿到会话列表但确实没有主 Agent：放弃深链，回到正常首页并说明原因。
+    if (!paSessionsLoaded && (state.sessions || []).length) paSessionsLoaded = true;
+    if (!paSessionsLoaded) return false; // 会话列表还没到，等 agentOnSessionsLoaded
+    paDeepLinkPending = null;
+    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-link', title: '打不开看板：还没有主 Agent', body: '先创建一个主 Agent 会话' });
+    return false;
+  }
+  paDeepLinkPending = null; // 先消费，避免轮询重入把用户从别的视图拽回看板
+  try {
+    if (agentModeOn()) {
+      if (!(await agentShowView('board'))) return false;
+    } else {
+      if (!state.current || state.current.id !== main.id) await openSession(main.id);
+      switchChatTab('board');
+    }
+  } catch (e) {
+    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-link', title: '打开看板失败', body: (e && e.message) || String(e) });
+    return false;
+  }
+  if (d.task) await paOpenDeepLinkTask(d.task);
+  return true;
+}
+
+// app.js 的 loadSessions 每拉到一次最新会话列表就调一次（typeof 守卫挂点）。
+function agentOnSessionsLoaded() {
+  paSessionsLoaded = true;
+  paApplyDeepLink();
+}
+
 // ---------- 主 Agent / worker 解析 ----------
 function paPrimaryMain() {
   const list = typeof mainAgentSessions === 'function' ? mainAgentSessions() : [];
@@ -978,6 +1046,7 @@ async function paInit() {
     paEnsureBoard(true);
   });
   paApplyMode(false);
+  paApplyDeepLink(); // 会话若已就位（缓存 / 测试）立刻消费看板深链；否则等 loadSessions 的挂点
   document.documentElement.classList.remove('pa-mode-pending');
 }
 // 其余 agent-*.js 在本文件之后加载，paInit 要等它们都就位（DOMContentLoaded 在所有

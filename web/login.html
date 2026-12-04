@@ -55,6 +55,14 @@
   </form>
 </div>
 <script>
+// 登录成功后回到原始深链：服务端未登录跳转会带 ?next=（原始路径 + query），
+// hash 由浏览器在 302 时继承过来，这里一起拼回去。只接受站内路径，防开放重定向。
+function safeNext() {
+  let next = '/';
+  try { next = new URLSearchParams(location.search).get('next') || '/'; } catch (_) {}
+  if (!next.startsWith('/') || next.startsWith('//')) next = '/';
+  return next + location.hash;
+}
 document.getElementById('f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = document.getElementById('err');
@@ -65,7 +73,7 @@ document.getElementById('f').addEventListener('submit', async (e) => {
     body: JSON.stringify({token: document.getElementById('token').value}),
   });
   if (res.ok) {
-    location.href = '/';
+    location.href = safeNext();
   } else {
     err.textContent = 'Token 无效';
   }

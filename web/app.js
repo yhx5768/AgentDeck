@@ -744,7 +744,8 @@ async function api(path, opts = {}) {
     ...opts,
   });
   if (res.status === 401) {
-    location.href = '/login.html';
+    // 带上当前地址（不含 token）再过登录页，登录成功后能回到 ?view=board 这类深链。
+    location.href = '/login.html?next=' + encodeURIComponent(location.pathname + location.search) + location.hash;
     throw new Error('unauthorized');
   }
   if (!res.ok) {
@@ -1166,6 +1167,8 @@ async function loadSessions() {
   renderArchiveList();
   renderWsActivity();
   loadGroups().catch(() => {}); // 群列表随会话轮询一起刷新（量小）
+  // Personal Agent 的看板深链要等会话列表就位再解析主 Agent；钩子每次轮询都调，消费一次后空转。
+  if (typeof agentOnSessionsLoaded === 'function') agentOnSessionsLoaded();
   if (typeof agentOnPoll === 'function') agentOnPoll(); // Personal Agent 模式：刷新「需要你」队列
 }
 
