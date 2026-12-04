@@ -268,6 +268,74 @@ function paActiveChatTab() {
   return t ? t.dataset.tab : 'chat';
 }
 
+// ---------- 看板独立深链 ----------
+// ?view=board[&task=<id>]（兼容 #board / #/board）一键直达主 Agent 的看板 tab；
+// 带 task 时再打开那张卡（PA 模式开右栏焦点，普通模式开看板抽屉）。
+// 只在页面加载 / 刷新时消费一次：之后用户自己切走，不会被后续轮询拽回来。
+function paBoardDeepLink() {
+  let q = null;
+  try { q = new URLSearchParams(location.search); } catch (_) { /* 老浏览器 / 测试环境：只认 hash */ }
+  const view = q ? (q.get('view') || '') : '';
+  const hash = location.hash || '';
+  if (view !== 'board' && hash !== '#board' && hash !== '#/board') return null;
+  return { task: q ? String(q.get('task') || '').trim() : '' };
+}
+let paDeepLinkPending = paBoardDeepLink();
+let paSessionsLoaded = false;
+
+async function paOpenDeepLinkTask(taskId) {
+  // 看板快照可能还在路上（switchChatTab → boardShow 异步加载），等它出现再开卡。
+  for (let i = 0; i < 50; i++) {
+    const t = paTaskById(taskId);
+    if (t) {
+      if (agentModeOn()) {
+        if (typeof agentOpenCard === 'function') agentOpenCard(taskId);
+      } else if (typeof boardOpenDrawer === 'function') {
+        boardOpenDrawer(t);
+      }
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (typeof pushToast === 'function') pushToast({ id: 'pa-board-link', title: '看板里找不到这张卡', body: taskId });
+  return false;
+}
+
+// 会话列表就位后解析并打开主 Agent 会话，再切看板。返回是否消费了深链。
+async function paApplyDeepLink() {
+  const d = paDeepLinkPending;
+  if (!d) return false;
+  const main = paPrimaryMain();
+  if (!main) {
+    // 已拿到会话列表但确实没有主 Agent：放弃深链，回到正常首页并说明原因。
+    if (!paSessionsLoaded && (state.sessions || []).length) paSessionsLoaded = true;
+    if (!paSessionsLoaded) return false; // 会话列表还没到，等 agentOnSessionsLoaded
+    paDeepLinkPending = null;
+    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-link', title: '打不开看板：还没有主 Agent', body: '先创建一个主 Agent 会话' });
+    return false;
+  }
+  paDeepLinkPending = null; // 先消费，避免轮询重入把用户从别的视图拽回看板
+  try {
+    if (agentModeOn()) {
+      if (!(await agentShowView('board'))) return false;
+    } else {
+      if (!state.current || state.current.id !== main.id) await openSession(main.id);
+      switchChatTab('board');
+    }
+  } catch (e) {
+    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-link', title: '打开看板失败', body: (e && e.message) || String(e) });
+    return false;
+  }
+  if (d.task) await paOpenDeepLinkTask(d.task);
+  return true;
+}
+
+// app.js 的 loadSessions 每拉到一次最新会话列表就调一次（typeof 守卫挂点）。
+function agentOnSessionsLoaded() {
+  paSessionsLoaded = true;
+  paApplyDeepLink();
+}
+
 // ---------- 主 Agent / worker 解析 ----------
 function paPrimaryMain() {
   const list = typeof mainAgentSessions === 'function' ? mainAgentSessions() : [];
@@ -537,6 +605,46 @@ function paRaisePermBanners() {
   }
 }
 // ---------- 左栏：四个入口 ----------
+// 看板的独立链接：?view=board[&task=<id>]，可收藏 / 分享 / 新标签直达。
+// 深链解析与消费见上面的「看板独立深链」段。
+function paBoardUrl(taskId) {
+  const u = new URL(location.href);
+  u.hash = '';
+  u.search = '';
+  u.searchParams.set('view', 'board');
+  if (taskId) u.searchParams.set('task', String(taskId));
+  return u.toString();
+}
+// 复制看板独立链接：按钮就地反馈 + toast（复制失败也给手动兜底提示）。
+function paCopyBoardUrl(btn) {
+  const url = paBoardUrl();
+  const flash = (text) => {
+    if (!btn) return;
+    if (!btn.dataset.tip) btn.dataset.tip = btn.title || '复制看板独立链接';
+    btn.title = text;
+    clearTimeout(btn.__paCopyT);
+    btn.__paCopyT = setTimeout(() => { btn.title = btn.dataset.tip; }, 1400);
+  };
+  const ok = () => {
+    flash('已复制');
+    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-url', title: '看板独立链接已复制', body: url });
+  };
+  const fail = () => {
+    flash('复制失败');
+    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-url', title: '复制看板链接失败', body: '可直接从地址栏复制 ' + url });
+  };
+  if (typeof copyText === 'function') Promise.resolve(copyText(url)).then(ok, fail);
+  else fail();
+}
+// 看板入口的导航动作：普通点击切换视图（原有行为），Ctrl/⌘ 点击在新标签打开独立链接。
+function paNavClick(view, e) {
+  if (view === 'board' && e && (e.metaKey || e.ctrlKey)) {
+    e.preventDefault();
+    if (typeof window.open === 'function') window.open(paBoardUrl(), '_blank', 'noopener');
+    return;
+  }
+  agentShowView(view);
+}
 function paRenderNav() {
   const nav = $('#pa-nav');
   if (!nav || !agentModeOn()) return;
@@ -552,13 +660,23 @@ function paRenderNav() {
   const item = (view, icon, label, ...extra) => paEl('button', {
     type: 'button', class: 'pa-nav-item' + (pa.view === view ? ' on' : ''),
     'aria-current': pa.view === view ? 'page' : null,
-    onclick: () => agentShowView(view),
+    onclick: (e) => paNavClick(view, e),
   }, paIcon(icon), paEl('span', { class: 'pa-nav-label', text: label }), extra);
   const cnt = (n, cls, tip) => (n > 0 ? paEl('em', { class: 'pa-cnt ' + cls, text: String(n), title: tip || null }) : null);
+  // 「看板任务」多一个 ↗ 复制按钮（行内另一个按钮，不嵌套在导航按钮里），
+  // 右键该入口也复制；点击入口本身仍然只是切 tab。
+  const boardItem = item('board', 'kanban', '看板任务', cnt(boardN, 'warm', '看板任务总数（含新建/已完成）'));
+  boardItem.title = '看板任务 · 右键复制独立链接 · Ctrl/⌘ 点击新开';
+  const boardExt = paEl('button', {
+    type: 'button', class: 'pa-nav-ext', title: '复制看板独立链接', 'aria-label': '复制看板独立链接',
+    html: paSvg('arrowUR', 's'),
+  });
+  boardExt.addEventListener('click', (e) => { e.stopPropagation(); paCopyBoardUrl(boardExt); });
+  boardItem.addEventListener('contextmenu', (e) => { e.preventDefault(); paCopyBoardUrl(boardExt); });
   nav.append(
     item('queue', 'inbox', '需要你', hot ? paEl('i', { class: 'pa-live' }) : null, cnt(c.all, hot ? 'hot' : 'warm', '在等你处理的事')),
     item('chat', 'bot', '主 Agent 会话', pa.unseen ? paEl('em', { class: 'pa-cnt', text: '+' + pa.unseen, title: '新回报已折叠，不打扰' }) : null),
-    item('board', 'kanban', '看板任务', cnt(boardN, 'warm', '看板任务总数（含新建/已完成）')),
+    paEl('div', { class: 'pa-nav-row' }, boardItem, boardExt),
     item('schedules', 'clock', '定时任务', paEl('span', { class: 'pa-nav-hint', text: 'cron 投递' })),
   );
 }
@@ -978,6 +1096,7 @@ async function paInit() {
     paEnsureBoard(true);
   });
   paApplyMode(false);
+  paApplyDeepLink(); // 会话若已就位（缓存 / 测试）立刻消费看板深链；否则等 loadSessions 的挂点
   document.documentElement.classList.remove('pa-mode-pending');
 }
 // 其余 agent-*.js 在本文件之后加载，paInit 要等它们都就位（DOMContentLoaded 在所有
