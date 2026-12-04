@@ -1,5 +1,5 @@
 // 看板独立深链：?view=board（兼容 #board）一键直达主 Agent 的看板 tab；
-// ?view=board&task=<id> 再打开那张卡；刷新 / 登录后仍生效；左栏「看板任务」可复制链接。
+// ?view=board&task=<id> 再打开那张卡；刷新 / 登录后仍生效；左栏入口保持干净（无复制按钮）。
 // 登录回跳的 next 由 login.html 的 safeNext() 处理（只允许站内路径）。
 const fs = require('fs');
 const path = require('path');
@@ -80,31 +80,16 @@ async function main() {
   check('不打开任何会话，留在队列', ev('pa.view') === 'queue' && !ev('window.__opened'), J({ view: ev('pa.view'), opened: ev('window.__opened') }));
   check('给出「还没有主 Agent」提示', ev('window.__toasts').some((t) => /还没有主 Agent/.test(t.title)), J(ev('window.__toasts')));
 
-  console.log('左栏「看板任务」入口：复制 / 右键复制 / Ctrl 点击新开，普通点击仍切换');
+  console.log('左栏「看板任务」入口保持干净：无 ↗ 复制按钮，普通点击仍切换');
   for (const width of [1440, 390]) {
     env = makeEnv({ url: 'http://localhost/', width, api: API });
-    ({ w, doc, ev } = env);
+    ({ doc, ev } = env);
     ev("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'queue'");
     ev(`state.sessions = ${J(sampleSessions())}; state.agentBoard = ${J(sampleBoard())}; state.current = state.sessions.find(s => s.id === 's-main')`);
     ev("document.querySelector('#pa-nav').dataset.sig = ''; paRenderNav()");
     const row = () => [...doc.querySelectorAll('#pa-nav .pa-nav-item')].find((b) => (b.querySelector('.pa-nav-label') || {}).textContent === '看板任务');
-    const ext = () => doc.querySelector('#pa-nav .pa-nav-ext');
-    check(`${width}: 看板入口有复制 ↗ 按钮`, !!row() && !!ext() && /复制/.test(ext().title));
-    ext().click();
-    await tick(10);
-    check(`${width}: 点击 ↗ 复制独立看板 URL`, J(ev('window.__copied')) === J(['http://localhost/?view=board']), J(ev('window.__copied')));
-
-    ev('window.__copied = []');
-    const evt = new w.MouseEvent('contextmenu', { bubbles: true, cancelable: true });
-    const notCanceled = row().dispatchEvent(evt);
-    await tick(10);
-    check(`${width}: 右键看板入口复制链接（并阻止默认菜单）`, notCanceled === false && J(ev('window.__copied')) === J(['http://localhost/?view=board']), J(ev('window.__copied')));
-
-    ev('window.__openTab = null; window.open = (u, t) => { window.__openTab = { u: u, t: t }; return null; }');
-    row().dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }));
-    check(`${width}: Ctrl 点击在新标签打开独立链接`, !!ev('window.__openTab') && /view=board/.test(ev('window.__openTab.u')) && ev('window.__openTab.t') === '_blank', J(ev('window.__openTab')));
-    check(`${width}: 新开不改变当前视图`, ev('pa.view') === 'queue', ev('pa.view'));
-
+    check(`${width}: 没有 ↗ 复制按钮 / 行容器`, !doc.querySelector('#pa-nav .pa-nav-ext') && !doc.querySelector('#pa-nav .pa-nav-row'));
+    check(`${width}: 看板入口没有复制 / 右键提示`, !!row() && !/复制|右键/.test(row().title || ''));
     row().click();
     await tick(10);
     check(`${width}: 普通点击仍然切换到看板`, ev('pa.view') === 'board', ev('pa.view'));

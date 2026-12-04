@@ -605,46 +605,6 @@ function paRaisePermBanners() {
   }
 }
 // ---------- 左栏：四个入口 ----------
-// 看板的独立链接：?view=board[&task=<id>]，可收藏 / 分享 / 新标签直达。
-// 深链解析与消费见上面的「看板独立深链」段。
-function paBoardUrl(taskId) {
-  const u = new URL(location.href);
-  u.hash = '';
-  u.search = '';
-  u.searchParams.set('view', 'board');
-  if (taskId) u.searchParams.set('task', String(taskId));
-  return u.toString();
-}
-// 复制看板独立链接：按钮就地反馈 + toast（复制失败也给手动兜底提示）。
-function paCopyBoardUrl(btn) {
-  const url = paBoardUrl();
-  const flash = (text) => {
-    if (!btn) return;
-    if (!btn.dataset.tip) btn.dataset.tip = btn.title || '复制看板独立链接';
-    btn.title = text;
-    clearTimeout(btn.__paCopyT);
-    btn.__paCopyT = setTimeout(() => { btn.title = btn.dataset.tip; }, 1400);
-  };
-  const ok = () => {
-    flash('已复制');
-    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-url', title: '看板独立链接已复制', body: url });
-  };
-  const fail = () => {
-    flash('复制失败');
-    if (typeof pushToast === 'function') pushToast({ id: 'pa-board-url', title: '复制看板链接失败', body: '可直接从地址栏复制 ' + url });
-  };
-  if (typeof copyText === 'function') Promise.resolve(copyText(url)).then(ok, fail);
-  else fail();
-}
-// 看板入口的导航动作：普通点击切换视图（原有行为），Ctrl/⌘ 点击在新标签打开独立链接。
-function paNavClick(view, e) {
-  if (view === 'board' && e && (e.metaKey || e.ctrlKey)) {
-    e.preventDefault();
-    if (typeof window.open === 'function') window.open(paBoardUrl(), '_blank', 'noopener');
-    return;
-  }
-  agentShowView(view);
-}
 function paRenderNav() {
   const nav = $('#pa-nav');
   if (!nav || !agentModeOn()) return;
@@ -660,23 +620,13 @@ function paRenderNav() {
   const item = (view, icon, label, ...extra) => paEl('button', {
     type: 'button', class: 'pa-nav-item' + (pa.view === view ? ' on' : ''),
     'aria-current': pa.view === view ? 'page' : null,
-    onclick: (e) => paNavClick(view, e),
+    onclick: () => agentShowView(view),
   }, paIcon(icon), paEl('span', { class: 'pa-nav-label', text: label }), extra);
   const cnt = (n, cls, tip) => (n > 0 ? paEl('em', { class: 'pa-cnt ' + cls, text: String(n), title: tip || null }) : null);
-  // 「看板任务」多一个 ↗ 复制按钮（行内另一个按钮，不嵌套在导航按钮里），
-  // 右键该入口也复制；点击入口本身仍然只是切 tab。
-  const boardItem = item('board', 'kanban', '看板任务', cnt(boardN, 'warm', '看板任务总数（含新建/已完成）'));
-  boardItem.title = '看板任务 · 右键复制独立链接 · Ctrl/⌘ 点击新开';
-  const boardExt = paEl('button', {
-    type: 'button', class: 'pa-nav-ext', title: '复制看板独立链接', 'aria-label': '复制看板独立链接',
-    html: paSvg('arrowUR', 's'),
-  });
-  boardExt.addEventListener('click', (e) => { e.stopPropagation(); paCopyBoardUrl(boardExt); });
-  boardItem.addEventListener('contextmenu', (e) => { e.preventDefault(); paCopyBoardUrl(boardExt); });
   nav.append(
     item('queue', 'inbox', '需要你', hot ? paEl('i', { class: 'pa-live' }) : null, cnt(c.all, hot ? 'hot' : 'warm', '在等你处理的事')),
     item('chat', 'bot', '主 Agent 会话', pa.unseen ? paEl('em', { class: 'pa-cnt', text: '+' + pa.unseen, title: '新回报已折叠，不打扰' }) : null),
-    paEl('div', { class: 'pa-nav-row' }, boardItem, boardExt),
+    item('board', 'kanban', '看板任务', cnt(boardN, 'warm', '看板任务总数（含新建/已完成）')),
     item('schedules', 'clock', '定时任务', paEl('span', { class: 'pa-nav-hint', text: 'cron 投递' })),
   );
 }
