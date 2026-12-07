@@ -27,6 +27,9 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"cc-webui/internal/boarddb"
@@ -565,6 +568,28 @@ func artifactViewerScript(public bool) string {
 	return artifactViewerMarkdownScript + "\n" + artifactViewerShareScript
 }
 
+// artifactViewerFileInfo returns the on-disk state of a hosted artifact, or nil
+// when the record points at bytes that cannot be read (legacy rows, URL
+// artifacts, missing files). The viewer uses it to version the raw URL and to
+// report the actual size: artifacts can be overwritten in place, so the DB row
+// may be older than the bytes stored at its path.
+func (s *Server) artifactViewerFileInfo(artifact *boarddb.TaskArtifact) os.FileInfo {
+	storagePath := strings.TrimSpace(artifact.StoragePath)
+	if storagePath == "" {
+		return nil
+	}
+	root := s.artifactsRoot()
+	abs := filepath.Join(root, storagePath)
+	if !pathWithin(root, abs) {
+		return nil
+	}
+	info, err := os.Stat(abs)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+	return info
+}
+
 func (s *Server) serveArtifactViewer(w http.ResponseWriter, artifact *boarddb.TaskArtifact, public bool, token string) error {
 	nonce, err := artifactViewerNonce()
 	if err != nil {
@@ -577,23 +602,35 @@ func (s *Server) serveArtifactViewer(w http.ResponseWriter, artifact *boarddb.Ta
 	if title == "" {
 		title = "产物"
 	}
+	fileInfo := s.artifactViewerFileInfo(artifact)
+	// The authenticated raw endpoint is served with a year-long immutable
+	// cache. Artifacts can be overwritten in place at the same URL, so the
+	// viewer's raw URLs carry the file mtime as a version: changed bytes yield
+	// a changed URL, which bypasses the stale cache entry.
 	rawQuery := "raw=1"
+	if fileInfo != nil {
+		rawQuery += "&v=" + strconv.FormatInt(fileInfo.ModTime().Unix(), 10)
+	}
 	downloadQuery := "download=1"
 	if token != "" {
 		escaped := url.QueryEscape(token)
 		rawQuery += "&token=" + escaped
 		downloadQuery += "&token=" + escaped
 	}
+	size := artifact.Size
+	if fileInfo != nil {
+		size = fileInfo.Size()
+	}
 	data := artifactViewerData{
 		Title:       title,
 		KindLabel:   artifactViewerKindLabel(artifact.Kind),
 		Filename:    artifact.Filename,
-		SizeLabel:   artifactViewerSizeLabel(artifact.Size),
+		SizeLabel:   artifactViewerSizeLabel(size),
 		Mode:        artifactViewerModeFor(artifact),
 		Nonce:       nonce,
 		ArtifactID:  artifact.ID,
 		HasFilename: strings.TrimSpace(artifact.Filename) != "",
-		HasSize:     artifact.Size > 0,
+		HasSize:     size > 0,
 		Public:      public,
 		RawQuery:    rawQuery,
 		// The validated token is already query-escaped; template.URL keeps the

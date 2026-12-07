@@ -2,11 +2,28 @@ package server
 
 import (
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
+
+// viewerRawQuery extracts the viewer's data-raw-query attribute — the query the
+// wrapper uses for its iframe / markdown fetch / "原文" link.
+func viewerRawQuery(t *testing.T, body string) string {
+	t.Helper()
+	match := regexp.MustCompile(`data-raw-query="([^"]*)"`).FindStringSubmatch(body)
+	if match == nil {
+		t.Fatalf("viewer body has no data-raw-query: %s", body)
+	}
+	return html.UnescapeString(match[1])
+}
 
 // viewerDocumentRequest simulates a top-level browser navigation (address bar
 // / new tab). The wrapper page is only served for these.
@@ -341,6 +358,78 @@ func TestArtifactViewerImageAndBinaryModes(t *testing.T) {
 	}
 }
 
+func TestArtifactViewerRawURLVersionsOverwrittenFile(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+	artifact := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "版本缓存", "kind": "markdown", "filename": "version.md", "content": "# v1\n",
+	})
+	id, _ := artifact["id"].(string)
+	storagePath, _ := artifact["storage_path"].(string)
+	if storagePath == "" {
+		t.Fatalf("artifact has no storage_path: %+v", artifact)
+	}
+	abs := filepath.Join(s.artifactsRoot(), storagePath)
+	url := "http://deck.local/api/agent-board/artifacts/" + id
+
+	openViewer := func() (string, string) {
+		t.Helper()
+		req := viewerDocumentRequest(url)
+		req.SetPathValue("id", id)
+		rec := serveArtifactGET(s, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("viewer status = %d body=%s", rec.Code, rec.Body.String())
+		}
+		body := rec.Body.String()
+		return body, viewerRawQuery(t, body)
+	}
+
+	// First publish: the raw URL is versioned by the file mtime and the size
+	// label shows the on-disk size.
+	info, err := os.Stat(abs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, firstRaw := openViewer()
+	if want := "raw=1&v=" + strconv.FormatInt(info.ModTime().Unix(), 10); firstRaw != want {
+		t.Fatalf("first raw query = %q, want %q", firstRaw, want)
+	}
+	if !strings.Contains(body, "<span>5 B</span>") {
+		t.Fatalf("first viewer size label is not the file size: %s", body)
+	}
+
+	// Overwrite the artifact in place and move the mtime forward. The DB row
+	// (size included) stays stale, exactly like a republished file.
+	next := []byte(strings.Repeat("x", 2048))
+	if err := os.WriteFile(abs, next, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mtime := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(abs, mtime, mtime); err != nil {
+		t.Fatal(err)
+	}
+	body, secondRaw := openViewer()
+	if want := "raw=1&v=" + strconv.FormatInt(mtime.Unix(), 10); secondRaw != want {
+		t.Fatalf("raw query after overwrite = %q, want %q", secondRaw, want)
+	}
+	if secondRaw == firstRaw {
+		t.Fatalf("raw query did not change after overwrite: %q", secondRaw)
+	}
+	if strings.Contains(body, "<span>5 B</span>") || !strings.Contains(body, "<span>2 KB</span>") {
+		t.Fatalf("viewer size label did not follow the overwritten file: %s", body)
+	}
+
+	// The versioned raw URL is what the viewer's iframe / markdown fetch will
+	// request; it must serve the new bytes (the cache entry is bypassed by the
+	// changed URL alone).
+	req := rawIframeRequest(url + "?" + secondRaw)
+	req.SetPathValue("id", id)
+	rec := serveArtifactGET(s, req)
+	if rec.Code != http.StatusOK || rec.Body.Len() != len(next) {
+		t.Fatalf("versioned raw response = %d, %d bytes, want 200, %d", rec.Code, rec.Body.Len(), len(next))
+	}
+}
+
 func TestArtifactViewerTokenQuerySetsCookie(t *testing.T) {
 	s, _ := boardMCPServer(t)
 	createArtifactTestTask(t, s)
@@ -363,8 +452,9 @@ func TestArtifactViewerTokenQuerySetsCookie(t *testing.T) {
 		t.Fatalf("viewer token query did not set the gateway cookie: %+v", cookies)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "raw=1&amp;token=viewer-secret") {
-		t.Fatalf("viewer raw URL did not carry the validated token: %s", body)
+	rawQuery := viewerRawQuery(t, body)
+	if !strings.HasPrefix(rawQuery, "raw=1&v=") || !strings.HasSuffix(rawQuery, "&token=viewer-secret") {
+		t.Fatalf("viewer raw query did not carry the file version and validated token: %q", rawQuery)
 	}
 
 	// A wrong token never sets a cookie (even though this direct handler call
@@ -375,7 +465,7 @@ func TestArtifactViewerTokenQuerySetsCookie(t *testing.T) {
 	if len(rec.Result().Cookies()) != 0 {
 		t.Fatalf("wrong token set cookies: %+v", rec.Result().Cookies())
 	}
-	if strings.Contains(rec.Body.String(), "wrong") || !strings.Contains(rec.Body.String(), `data-raw-query="raw=1"`) {
+	if strings.Contains(rec.Body.String(), "wrong") || !strings.Contains(rec.Body.String(), `data-raw-query="raw=1`) {
 		t.Fatalf("wrong token was reflected into the viewer: %s", rec.Body.String())
 	}
 }
