@@ -6676,7 +6676,38 @@ html.pa-mode-pending body { visibility: hidden; }
 }
 .wc-reply-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim); }
 .wc-reply-input:disabled { opacity: .6; }
+/* 回复框附件行：复用主 composer 的缩略图/文件 chip，尺寸调小适配窄抽屉。 */
+.wc-reply-attached { gap: 6px; }
+.wc-reply-attached:not(:empty) { margin-bottom: 0; }
+.wc-reply-attached .attached-thumb { width: 48px; height: 48px; }
+.wc-reply-attached .attached-file {
+  height: 30px;
+  min-width: 130px;
+  max-width: 200px;
+  /* 给右上角的移除按钮留位，避免压住文件大小 */
+  padding-right: 22px;
+}
+.wc-reply-attached .attached-file .af-icon { width: 14px; height: 14px; }
 .wc-detail-footer-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.wc-reply-attach {
+  margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--dim);
+  cursor: pointer;
+}
+.wc-reply-attach:hover { color: var(--fg); border-color: var(--accent); }
+.wc-reply-attach:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wc-reply-attach:disabled { opacity: .55; cursor: default; }
+.wc-reply-attach svg { width: 13px; height: 13px; }
 .wc-accept-btn {
   border: 1px solid color-mix(in srgb, var(--green) 45%, var(--border));
   border-radius: var(--r-md);
