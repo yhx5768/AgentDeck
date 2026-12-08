@@ -11,7 +11,11 @@
 //      主 Agent 轮次结束后出现新回复时提示「已回复」并高亮；
 //   ⑥ 展开时订阅 /api/agent-board/events，收起/主 Agent 会话断开；SSE 刷新
 //      保持详情页与回复草稿；
-//   ⑦ 零张卡显示空状态；主 Agent 会话整块隐藏。
+//   ⑦ 回复框直接复用看板右栏留言 composer（noteComposerBox / pa-cbox 类），
+//      可粘贴/选择图片和文件（主 composer 的 4 图/8 文件、10/40MB 限制），
+//      缩略图/文件 chip 可移除，发送 body 带 images/files，附件草稿按 task
+//      隔离、发送后清空；
+//   ⑧ 零张卡显示空状态；主 Agent 会话整块隐藏。
 //
 // 局限：jsdom 不做布局。340px 宽度、窄屏覆盖层、遮罩、过渡手感验不了，
 // 这里钉的只有 DOM 契约、匹配规则、「什么时候连 SSE」和发消息的目标会话。
@@ -87,6 +91,7 @@ window.__nextBoard = { tasks: [] };
 window.__userEvents = [];
 window.__shared = [];
 window.__copied = [];
+window.__uploads = [];
 window.__iconCalls = 0;
 const $ = (sel) => document.querySelector(sel);
 const state = {
@@ -96,7 +101,7 @@ const state = {
   agentBoard: null, agentBoardLoading: false, mainAgentBoardAt: 0,
   workerCardsEs: null, workerCardsSid: null,
   wcDetail: { sid: '', taskId: '' },
-  wcReply: { taskId: '', draft: '', notice: null, wait: null, freshKey: '' },
+  wcReply: { taskId: '', draft: '', notice: null, wait: null, freshKey: '', attachments: {} },
 };
 function renderIcons() { window.__iconCalls++; }
 async function api(path, opts) {
@@ -107,6 +112,14 @@ async function api(path, opts) {
 }
 async function boardAppendUserEvent(taskId, text) {
   window.__userEvents.push({ taskId, text });
+}
+// 上传走服务端落盘接口；测试只需要一个可控的桩：记录调用、返回落盘名/路径，
+// 名字以 fail 开头的文件用来模拟上传失败。
+async function uploadAttachment(f, sid) {
+  window.__uploads.push({ name: f.name, type: f.type, size: f.size, sid });
+  if (f.name && f.name.indexOf('fail') === 0) throw new Error('boom');
+  const name = (f && f.name) || 'attachment.png';
+  return { name, size: (f && f.size) || 0, path: '/tmp/uploads/' + sid + '/' + name };
 }
 function boardOpenShareDialog(artifact) { window.__shared.push(artifact); }
 function boardCopyShareURL(url, button) {
@@ -153,6 +166,24 @@ ${grabFn('boardReplyEvents')}
 ${grabFn('boardReplyKey')}
 ${grabFn('boardReplyKeys')}
 ${grabFn('boardTaskContext')}
+${grabConst('ALLOWED_MIME')}
+${grabConst('MAX_IMAGES')}
+${grabConst('MAX_FILES')}
+${grabConst('MAX_IMAGE_BYTES')}
+${grabConst('MAX_FILE_BYTES')}
+${grabConst('engineTakesImages')}
+${grabFn('fmtMiB')}
+${grabFn('fmtBytes')}
+${grabFn('readAsDataURL')}
+${grabFn('stripDataURLPrefix')}
+${grabFn('renderAttachmentThumbs')}
+${grabFn('noteComposerBox')}
+${grabFn('boardAttachmentLinks')}
+${grabFn('boardEventText')}
+${grabFn('wcReplyAttachList')}
+${grabFn('wcRenderReplyAttached')}
+${grabFn('wcReplyAddFiles')}
+${grabFn('wcReplyPasteFiles')}
 ${grabFn('wcArtifactTime')}
 ${grabFn('wcArtifactItem')}
 ${grabFn('wcDetailSection')}
@@ -178,6 +209,7 @@ window.__wc = {
   wcIsOpen, wcSetOpen, wcBoundTasks, wcOpenDetail, wcCloseDetail, wcMainAgentSession,
   wcStatusClass, wcRender, wcDisconnect, wcConnect, wcRefresh, wcOnSession,
   wcReplySend, wcAcceptTask, wcDetailTaskId, wcCollapse,
+  wcReplyAddFiles, wcReplyAttachList, noteComposerBox,
 };
 `);
 
@@ -230,7 +262,7 @@ function resetStorage() {
   state.agentBoardLoading = false;
   state.mainAgentBoardAt = Date.now();
   state.wcDetail = { sid: '', taskId: '' };
-  state.wcReply = { taskId: '', draft: '', notice: null, wait: null, freshKey: '' };
+  state.wcReply = { taskId: '', draft: '', notice: null, wait: null, freshKey: '', attachments: {} };
   state.sessions = [{ id: 'main-1', main_agent: true, peer_name: 'mainAgent', name: '主 Agent',
     resident: true, updated_at: '2026-11-17T12:00:00Z' }];
 }
@@ -361,6 +393,27 @@ async function main() {
     replyInput.placeholder.includes('mainAgent'), replyInput.placeholder);
   check('待验收卡有验收通过按钮', !!panel().querySelector('.wc-accept-btn'));
 
+  // 回复框与看板右栏留言框共用 noteComposerBox / .pa-c* 结构（不维护第二套视觉）。
+  const replyPill = replyInput && replyInput.closest('.pa-cbox');
+  const pillKids = replyPill ? [...replyPill.children] : [];
+  const hasClass = (cls) => pillKids.some((el) => el.classList.contains(cls));
+  check('卡片回复框复用看板留言 composer（pa-cbox/pa-cattach/pa-csend）',
+    !!replyPill && hasClass('pa-cattach') && hasClass('pa-csend') &&
+    replyInput.classList.contains('pa-cnote'));
+  const shared = wc.noteComposerBox({ inputId: 'probe-input', placeholder: 'probe' });
+  check('共享 composer builder 产出同一套 class',
+    shared.box.className === 'pa-cbox' && shared.attach.className === 'pa-cattach' &&
+    shared.input.className === 'pa-cnote' && shared.send.className === 'pa-csend');
+  const asideSrc = fs.readFileSync(path.join(WEB, 'agent-aside.js'), 'utf8');
+  const paBody = asideSrc.slice(asideSrc.indexOf('function paRenderComposer('),
+    asideSrc.indexOf('async function paAddFiles('));
+  check('看板留言框 paRenderComposer 也走 noteComposerBox', paBody.includes('noteComposerBox({'));
+  check('占位文案与看板留言框一致',
+    replyInput.placeholder === '给 mainAgent 留言（带上这张卡的上下文）', replyInput.placeholder);
+  check('验收通过按钮在 composer 外（meta 行）',
+    !!panel().querySelector('.pa-cmeta .wc-accept-btn') &&
+    !replyPill.contains(panel().querySelector('.wc-accept-btn')));
+
   replyInput.value = '请看下产物';
   replyInput.dispatchEvent(new w.Event('input'));
   await wc.wcReplySend(s1, TASKS[1], null);
@@ -428,6 +481,138 @@ async function main() {
   check('SSE 刷新后草稿还在', input3 && input3.value === '半截草稿');
   check('SSE 刷新后详情仍在', panel().querySelectorAll('.wc-detail-body').length === 1);
 
+  // ---- 回复框附件：粘贴图片 → 缩略图 → 随消息发送 ----
+  const replyBox = () => panel().querySelector('#wc-reply-input');
+  const attachRow = () => panel().querySelector('#wc-reply-attached');
+  const attachCount = (id) => (state.wcReply.attachments[id] || []).length;
+  const noticeEl = () => panel().querySelector('#wc-detail-notice');
+  const pasteFile = (file) => {
+    const ev = new w.Event('paste', { bubbles: true, cancelable: true });
+    ev.clipboardData = { files: [file], items: [{ kind: 'file', getAsFile: () => file }] };
+    replyBox().dispatchEvent(ev);
+  };
+  const waitUntil = async (cond, ms = 2000) => {
+    const t0 = Date.now();
+    while (!cond()) {
+      if (Date.now() - t0 > ms) return false;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    return true;
+  };
+  const clearReplyDraft = () => {
+    const el = replyBox();
+    if (!el) return;
+    el.value = '';
+    el.dispatchEvent(new w.Event('input'));
+  };
+
+  clearReplyDraft();
+  w.__uploads = [];
+  w.__userEvents = [];
+  w.__apiLast = null;
+  const shot = new w.File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' });
+  pasteFile(shot);
+  await waitUntil(() => attachCount('T-2') === 1 && attachRow().querySelector('.attached-thumb'));
+  check('粘贴图片后进入待发附件', attachCount('T-2') === 1, String(attachCount('T-2')));
+  const thumbImg = attachRow().querySelector('.attached-thumb img');
+  check('图片附件显示缩略图', !!thumbImg && thumbImg.src.indexOf('data:image/png;base64,') === 0);
+  check('图片同时上传到主 Agent 会话',
+    w.__uploads.length === 1 && w.__uploads[0].sid === 'main-1' && w.__uploads[0].name === 'shot.png',
+    w.__uploads[0]);
+
+  // SSE 重绘不丢附件草稿
+  await wc.wcRefresh('s1');
+  check('SSE 重绘后附件缩略图还在', !!attachRow().querySelector('.attached-thumb'));
+
+  // 点 × 移除
+  attachRow().querySelector('.attached-thumb .x').click();
+  check('点 × 移除附件', attachCount('T-2') === 0 && !attachRow().querySelector('.attached-thumb'));
+
+  // 重新贴图，只带附件发送（无正文）
+  pasteFile(shot);
+  await waitUntil(() => attachCount('T-2') === 1);
+  await wc.wcReplySend(s1, TASKS[1], null);
+  const imgCall = w.__apiLast;
+  let imgBody = {};
+  try { imgBody = JSON.parse(imgCall.opts.body); } catch (_) {}
+  check('只带图片也能发送', imgCall && imgCall.path === '/api/sessions/main-1/messages',
+    imgCall && imgCall.path);
+  check('发送 body 带 images（media_type + base64）',
+    Array.isArray(imgBody.images) && imgBody.images.length === 1 &&
+    imgBody.images[0].media_type === 'image/png' && imgBody.images[0].data.length > 0,
+    imgBody.images && imgBody.images.map((i) => i.media_type));
+  check('图片消息仍带 board_task_id', imgBody.board_task_id === 'T-2');
+  check('无正文时主 Agent 收到「见附件」占位', String(imgBody.text).includes('（见附件）'));
+  check('任务流记图片链接', w.__userEvents.length === 1 &&
+    w.__userEvents[0].text.includes('[图片 shot.png](/api/sessions/main-1/uploads/shot.png)'),
+    w.__userEvents[0] && w.__userEvents[0].text);
+  check('发送后清空附件草稿与缩略图',
+    attachCount('T-2') === 0 && !attachRow().querySelector('.attached-thumb') && replyBox().value === '');
+
+  // ---- 文件附件：文件名/大小展示，发送 body 带 files ----
+  w.__uploads = [];
+  w.__userEvents = [];
+  w.__apiLast = null;
+  const note = new w.File(['hello'], 'notes.txt', { type: 'text/plain' });
+  pasteFile(note);
+  await waitUntil(() => attachCount('T-2') === 1 && attachRow().querySelector('.attached-file'));
+  const fileChip = attachRow().querySelector('.attached-file');
+  check('文件附件显示文件名', !!fileChip &&
+    fileChip.querySelector('.af-name').textContent === 'notes.txt', fileChip && fileChip.textContent);
+  replyBox().value = '看下这份文件';
+  replyBox().dispatchEvent(new w.Event('input'));
+  await wc.wcReplySend(s1, TASKS[1], null);
+  const fileBody = JSON.parse(w.__apiLast.opts.body);
+  check('发送 body 带 files（name + 落盘 path）',
+    Array.isArray(fileBody.files) && fileBody.files.length === 1 &&
+    fileBody.files[0].name === 'notes.txt' &&
+    fileBody.files[0].path === '/tmp/uploads/main-1/notes.txt', fileBody.files);
+  check('文件附件发送后清空', attachCount('T-2') === 0);
+
+  // ---- 数量 / 大小限制与失败提示（沿用主 composer 的规则） ----
+  const limitImgs = [0, 1, 2, 3].map((i) =>
+    new w.File([new Uint8Array([i])], `p${i}.png`, { type: 'image/png' }));
+  await wc.wcReplyAddFiles(TASKS[1], limitImgs);
+  check('图片最多 4 张', attachCount('T-2') === 4, String(attachCount('T-2')));
+  await wc.wcReplyAddFiles(TASKS[1], [new w.File([new Uint8Array([9])], 'p4.png', { type: 'image/png' })]);
+  check('第 5 张图片被拒绝并提示', attachCount('T-2') === 4 &&
+    noticeEl().textContent.includes('最多 4 张图片'), noticeEl().textContent);
+  // 清空后单独验大小/上传失败，避免先撞数量上限
+  state.wcReply.attachments['T-2'] = [];
+  await wc.wcReplyAddFiles(TASKS[1], [{ name: 'big.png', type: 'image/png', size: 11 * 1024 * 1024 }]);
+  check('超大图片提示', noticeEl().textContent.includes('图片过大'), noticeEl().textContent);
+  await wc.wcReplyAddFiles(TASKS[1], [new w.File(['x'], 'fail.png', { type: 'image/png' })]);
+  check('图片上传失败提示', noticeEl().textContent.includes('添加图片失败'), noticeEl().textContent);
+  check('失败的上传不进入附件', attachCount('T-2') === 0, String(attachCount('T-2')));
+
+  // 文件数量上限：预置 8 个，再贴一个被拒
+  state.wcReply.attachments['T-2'] = new Array(8).fill(0).map((_, i) =>
+    ({ kind: 'file', name: `f${i}.txt`, size: 1, path: `/tmp/f${i}.txt` }));
+  await wc.wcReplyAddFiles(TASKS[1], [new w.File(['x'], 'ninth.txt', { type: 'text/plain' })]);
+  check('文件最多 8 个', attachCount('T-2') === 8 &&
+    noticeEl().textContent.includes('最多 8 个文件附件'), noticeEl().textContent);
+  state.wcReply.attachments['T-2'] = [];
+  await wc.wcReplyAddFiles(TASKS[1], [{ name: 'big.bin', type: 'application/octet-stream', size: 41 * 1024 * 1024 }]);
+  check('超大文件提示', noticeEl().textContent.includes('文件过大'), noticeEl().textContent);
+  await wc.wcReplyAddFiles(TASKS[1], [new w.File(['x'], 'fail.txt', { type: 'text/plain' })]);
+  check('文件上传失败提示', noticeEl().textContent.includes('上传失败'), noticeEl().textContent);
+
+  // ---- 附件草稿按 task 隔离 ----
+  state.wcReply.attachments['T-2'] = [];
+  w.__uploads = [];
+  await wc.wcReplyAddFiles(TASKS[1], [new w.File([new Uint8Array([1])], 'draft.png', { type: 'image/png' })]);
+  check('T-2 有草稿附件', attachCount('T-2') === 1, String(attachCount('T-2')));
+  panel().querySelector('.wc-back').click();
+  detailCard('T-1').querySelector('.wc-card-head').click();
+  check('切到 T-1 不显示 T-2 的附件',
+    !attachRow() || !attachRow().querySelector('.attached-thumb'));
+  panel().querySelector('.wc-back').click();
+  detailCard('T-2').querySelector('.wc-card-head').click();
+  check('回到 T-2 草稿附件还在', !!attachRow().querySelector('.attached-thumb'));
+  // 清掉草稿，后续用例不受影响
+  state.wcReply.attachments['T-2'] = [];
+  await wc.wcRefresh('s1');
+
   // ---- 收起面板退出详情并断开 SSE ----
   const liveEs = state.workerCardsEs;
   panel().querySelector('.wc-collapse').click();
@@ -447,7 +632,7 @@ async function main() {
   detailCard('T-2').querySelector('.wc-card-head').click();
   const noMainInput = panel().querySelector('#wc-reply-input');
   check('无主 Agent 时回复框禁用', noMainInput.disabled === true);
-  check('无主 Agent 时发送禁用', panel().querySelector('.wc-reply-send').disabled === true);
+  check('无主 Agent 时发送禁用', panel().querySelector('.pa-csend').disabled === true);
   check('无主 Agent 时验收禁用', panel().querySelector('.wc-accept-btn').disabled === true);
   check('无主 Agent 时说明原因',
     panel().querySelector('#wc-detail-notice').textContent.includes('未找到主 Agent 会话'));

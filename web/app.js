@@ -613,7 +613,8 @@ const state = {
   // 绑定卡片详情页：打开某张卡后整面板切成详情视图，返回/收起时清空。
   // 回复草稿与等待状态放在 state 里，SSE 重绘不会丢正在输入的内容。
   wcDetail: { sid: '', taskId: '' },
-  wcReply: { taskId: '', draft: '', notice: null, wait: null, freshKey: '' },
+  // attachments 按 task_id 存回复草稿附件：SSE 重绘/切卡不会把已贴的图挂错卡片。
+  wcReply: { taskId: '', draft: '', notice: null, wait: null, freshKey: '', attachments: {} },
   boardEsOpen: false,      // SSE 已收到 ready（断线后由 EventSource 自动重连）
   boardSyncTimer: 0,       // 事件合并后的延迟刷新定时器
   boardFallbackTimer: 0,   // SSE 断线/长时间静默时的低频兜底定时器
@@ -3014,7 +3015,21 @@ function wcDetailTaskId(s) {
 }
 
 function wcReplyReset() {
-  state.wcReply = { taskId: '', draft: '', notice: null, wait: null, freshKey: '' };
+  // 附件草稿按 task 保存在 wcReply.attachments 里，关闭/切换详情不丢；
+  // 只有真正发出去（wcReplySend）或手动移除时才清。
+  const attachments = state.wcReply && state.wcReply.attachments
+    && typeof state.wcReply.attachments === 'object' ? state.wcReply.attachments : {};
+  state.wcReply = { taskId: '', draft: '', notice: null, wait: null, freshKey: '', attachments };
+}
+
+// 某张卡的待发附件列表（稳定引用，供缩略图移除和异步上传的“过期”判断）。
+function wcReplyAttachList(taskId) {
+  const key = String(taskId || '');
+  if (!state.wcReply.attachments || typeof state.wcReply.attachments !== 'object') {
+    state.wcReply.attachments = {};
+  }
+  if (!Array.isArray(state.wcReply.attachments[key])) state.wcReply.attachments[key] = [];
+  return state.wcReply.attachments[key];
 }
 
 function wcOpenDetail(s, taskId) {
@@ -3350,7 +3365,7 @@ function wcDetailSetNotice(text, kind) {
   const el = $('#wc-detail-notice');
   if (!el) return;
   el.textContent = text || '';
-  el.className = 'wc-detail-notice' + (kind ? ' ' + kind : '') + (text ? '' : ' hidden');
+  el.className = 'pa-cstatus' + (kind ? ' ' + kind : '') + (text ? '' : ' hidden');
 }
 
 // 完整卡片详情：状态提示 + 基础信息 + 标签 + 产物 + 任务流。
@@ -3431,7 +3446,14 @@ async function wcSendToMain(task, text, opts) {
     const message = boardTaskContext(task, '来自 worker 卡片详情') + '\n' + text;
     await api(`/api/sessions/${encodeURIComponent(main.id)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ text: message, board_task_id: task.id || undefined }),
+      // 图片走 base64 内嵌、文件只带服务端已落盘的路径，与主 composer /
+      // 看板抽屉同一套结构；没有附件时不带字段，保持旧请求体。
+      body: JSON.stringify({
+        text: message,
+        images: o.images && o.images.length ? o.images : undefined,
+        files: o.files && o.files.length ? o.files : undefined,
+        board_task_id: task.id || undefined,
+      }),
     });
     await boardAppendUserEvent(task.id, o.eventText || text);
     state.wcReply.wait = { taskId: task.id || '', baseline };
@@ -3455,19 +3477,125 @@ async function wcSendToMain(task, text, opts) {
   }
 }
 
+// 回复框可粘贴/拖拽/选择图片和文件；上传与校验规则和主 composer / 看板抽屉一致：
+// 图片 4 张 / 10MB 走 base64 内嵌，其余文件 8 个 / 40MB 落盘。图片同时留一份到
+// 主 Agent 会话上传目录，任务流里才有可点开的 URL（postMessage 不回传落盘名）。
+async function wcReplyAddFiles(task, files) {
+  if (!task || !files || !files.length) return;
+  const main = wcMainAgentSession();
+  if (!main) {
+    wcDetailSetNotice('未找到主 Agent 会话，不能添加附件', 'error');
+    return;
+  }
+  const taskId = String(task.id || '');
+  const sid = main.id;
+  const list = wcReplyAttachList(taskId);
+  // 上传是异步的：切卡 / 发送后返回的结果不能落到别的卡或已清空的草稿里。
+  const stale = () => wcReplyAttachList(taskId) !== list
+    || (state.wcDetail.taskId || '') !== taskId;
+  // mcode/codex 没有内嵌图片通道，图片和主 composer 一样降级成文件附件。
+  const noInlineImages = !engineTakesImages(main.engine || 'claude');
+  for (const f of files) {
+    if (stale()) return;
+    if (ALLOWED_MIME.includes(f.type) && !noInlineImages) {
+      const imgs = list.filter((a) => a.kind === 'image').length;
+      if (imgs >= MAX_IMAGES) {
+        wcDetailSetNotice(`最多 ${MAX_IMAGES} 张图片`, 'error');
+        continue;
+      }
+      if (f.size > MAX_IMAGE_BYTES) {
+        wcDetailSetNotice(`图片过大：${f.name}（${fmtMiB(f.size)}MB > ${MAX_IMAGE_BYTES >> 20}MB）`, 'error');
+        continue;
+      }
+      try {
+        const [data, up] = await Promise.all([
+          readAsDataURL(f).then(stripDataURLPrefix),
+          uploadAttachment(f, sid),
+        ]);
+        if (stale()) return;
+        list.push({ kind: 'image', media_type: f.type, data, name: up.name, size: up.size, sid });
+      } catch (e) {
+        if (stale()) return;
+        wcDetailSetNotice(`添加图片失败：${f.name || '图片'}（${e.message || 'unknown error'}）`, 'error');
+      }
+      continue;
+    }
+    const nFiles = list.filter((a) => a.kind === 'file').length;
+    if (nFiles >= MAX_FILES) {
+      wcDetailSetNotice(`最多 ${MAX_FILES} 个文件附件`, 'error');
+      continue;
+    }
+    if (f.size > MAX_FILE_BYTES) {
+      wcDetailSetNotice(`文件过大：${f.name}（${fmtMiB(f.size)}MB > ${MAX_FILE_BYTES >> 20}MB）`, 'error');
+      continue;
+    }
+    try {
+      const up = await uploadAttachment(f, sid);
+      if (stale()) return;
+      list.push({ kind: 'file', name: up.name, size: up.size, path: up.path, sid });
+    } catch (e) {
+      if (stale()) return;
+      wcDetailSetNotice(`上传失败：${f.name}（${e.message || 'unknown error'}）`, 'error');
+    }
+  }
+  wcRenderReplyAttached();
+}
+
+// 从粘贴事件里提取文件（截图可能出现在 items 或 files，取到一处即可）。
+function wcReplyPasteFiles(e) {
+  const dt = e && e.clipboardData;
+  if (!dt) return [];
+  const files = [];
+  const items = dt.items;
+  if (items && items.length) {
+    for (const item of items) {
+      if (item.kind === 'file') {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+  }
+  if (!files.length && dt.files && dt.files.length) files.push(...dt.files);
+  return files;
+}
+
+function wcRenderReplyAttached() {
+  const box = $('#wc-reply-attached');
+  if (!box) return;
+  const taskId = state.wcDetail.taskId || '';
+  if (!taskId) return;
+  renderAttachmentThumbs(box, wcReplyAttachList(taskId));
+}
+
 async function wcReplySend(s, task, btn) {
   const input = $('#wc-reply-input');
   const text = input ? input.value.trim() : (state.wcReply.draft || '').trim();
-  if (!text) {
-    wcDetailSetNotice('请输入回复内容', 'error');
+  const taskId = String(task.id || '');
+  const list = wcReplyAttachList(taskId);
+  if (!text && !list.length) {
+    wcDetailSetNotice('请输入回复内容或添加图片/文件', 'error');
     return;
   }
-  const ok = await wcSendToMain(task, text, { eventText: text });
-  if (!ok) return;
-  state.wcReply.draft = '';
-  if (input) {
-    input.value = '';
-    input.style.height = 'auto';
+  const main = wcMainAgentSession();
+  const images = list.filter((a) => a.kind === 'image')
+    .map((a) => ({ media_type: a.media_type, data: a.data }));
+  const files = list.filter((a) => a.kind === 'file')
+    .map((a) => ({ name: a.name, path: a.path }));
+  // 任务流只记 Markdown 链接（指向主 Agent 会话上传目录），不塞 base64。
+  const links = main ? boardAttachmentLinks(list, main.id) : [];
+  const ok = await wcSendToMain(task, text || '（见附件）', {
+    eventText: boardEventText(text, links),
+    images,
+    files,
+  });
+  if (!ok) return; // 失败保留正文和附件，方便直接重试
+  delete state.wcReply.attachments[taskId];
+  if (state.wcReply.taskId === taskId) {
+    state.wcReply.draft = '';
+    if (input) {
+      input.value = '';
+      input.style.height = 'auto';
+    }
   }
   wcRender(s);
 }
@@ -3495,9 +3623,10 @@ function wcDetailFooter(s, task) {
   const canReply = !!main;
   const taskId = task.id || '';
 
+  // 状态条与看板右栏留言框共用 .pa-cstatus；composer 本体共用 noteComposerBox。
   const notice = document.createElement('div');
   notice.id = 'wc-detail-notice';
-  notice.className = 'wc-detail-notice';
+  notice.className = 'pa-cstatus';
   const current = state.wcReply.notice && state.wcReply.notice.taskId === taskId
     ? state.wcReply.notice : null;
   if (current) {
@@ -3510,16 +3639,25 @@ function wcDetailFooter(s, task) {
     notice.classList.add('hidden');
   }
 
-  const input = document.createElement('textarea');
-  input.id = 'wc-reply-input';
-  input.className = 'wc-reply-input';
-  input.rows = 1;
-  input.disabled = !canReply;
-  input.placeholder = canReply
-    ? `回复主 Agent（${main.peer_name || main.name || 'mainAgent'}）…`
-    : '未找到主 Agent 会话';
-  input.setAttribute('aria-label', '回复主 Agent');
-  if (state.wcReply.taskId === taskId) input.value = state.wcReply.draft || '';
+  // 待发附件缩略图（按 task 保存在 state.wcReply.attachments，SSE 重绘不丢）。
+  const attached = document.createElement('div');
+  attached.id = 'wc-reply-attached';
+  attached.className = 'attached-images pa-catt';
+  if (canReply) renderAttachmentThumbs(attached, wcReplyAttachList(taskId));
+
+  const composer = noteComposerBox({
+    inputId: 'wc-reply-input',
+    placeholder: canReply
+      ? `给 ${main.peer_name || main.name || 'mainAgent'} 留言（带上这张卡的上下文）`
+      : '未找到主 Agent 会话',
+    disabled: !canReply,
+    value: state.wcReply.taskId === taskId ? (state.wcReply.draft || '') : '',
+    ariaLabel: '回复主 Agent',
+    sendTitle: '发送到主 Agent',
+    onSend: () => wcReplySend(s, task, null),
+  });
+  const input = composer.input;
+
   input.addEventListener('input', () => {
     state.wcReply.taskId = taskId;
     state.wcReply.draft = input.value;
@@ -3527,14 +3665,51 @@ function wcDetailFooter(s, task) {
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
   });
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       wcReplySend(s, task, null);
     }
   });
+  // 粘贴截图/文件：与看板留言框一致；文本粘贴不受影响。
+  input.addEventListener('paste', (e) => {
+    const files = wcReplyPasteFiles(e);
+    if (!files.length) return;
+    e.preventDefault();
+    wcReplyAddFiles(task, files);
+  });
+  // 拖拽文件到整个 footer 都可放下，不必精准落在 textarea 上。
+  footer.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  footer.addEventListener('drop', (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+    e.preventDefault();
+    wcReplyAddFiles(task, [...e.dataTransfer.files]);
+  });
+  // 文件选择器：移动端没有粘贴/拖拽时用。
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.id = 'wc-reply-file-input';
+  picker.multiple = true;
+  picker.hidden = true;
+  picker.disabled = !canReply;
+  picker.addEventListener('change', () => {
+    const files = [...(picker.files || [])];
+    picker.value = '';
+    if (files.length) wcReplyAddFiles(task, files);
+  });
+  composer.attach.onclick = () => picker.click();
 
-  const actions = document.createElement('div');
-  actions.className = 'wc-detail-footer-row';
+  // 提示行与「验收通过」在 composer 外，与看板留言框的 meta 行同构。
+  const meta = document.createElement('div');
+  meta.className = 'pa-cmeta';
+  const hint = document.createElement('span');
+  hint.textContent = 'Enter 发送 · Shift+Enter 换行';
+  const spacer = document.createElement('span');
+  spacer.className = 'pa-sp';
+  meta.append(hint, spacer);
   if (task.status === '待验收') {
     const accept = document.createElement('button');
     accept.type = 'button';
@@ -3543,18 +3718,10 @@ function wcDetailFooter(s, task) {
     accept.title = '把验收决定发给主 Agent（由主 Agent 更新卡片状态）';
     accept.disabled = !canReply;
     accept.onclick = () => wcAcceptTask(s, task, accept);
-    actions.append(accept);
+    meta.append(accept);
   }
-  const send = document.createElement('button');
-  send.type = 'button';
-  send.className = 'wc-reply-send';
-  send.textContent = '发送';
-  send.title = '发送到主 Agent';
-  send.disabled = !canReply;
-  send.onclick = () => wcReplySend(s, task, send);
-  actions.append(send);
 
-  footer.append(notice, input, actions);
+  footer.append(notice, attached, composer.box, picker, meta);
   return footer;
 }
 
@@ -10385,6 +10552,45 @@ function renderAttachedThumbs() {
   renderAttachmentThumbs($('#attached-images'), state.attached, () => {
     if (state.current) draft().attachments = state.attached;
   });
+}
+
+// 「给主 Agent 留言」composer 的共享结构：看板右栏留言框（agent-aside.js
+// paRenderComposer 的 #pa-cnote）和 worker 卡片详情回复框（#wc-reply-input）
+// 用同一套 DOM 与 .pa-c* 样式，避免两套视觉。这里只建结构，行为由调用方绑定。
+function noteComposerBox(opts) {
+  const o = opts || {};
+  const box = document.createElement('div');
+  box.className = 'pa-cbox';
+
+  const attach = document.createElement('button');
+  attach.type = 'button';
+  attach.className = 'pa-cattach';
+  attach.title = '添加图片或文件（可粘贴/拖拽）';
+  attach.setAttribute('aria-label', '添加图片或文件');
+  if (o.attachId) attach.id = o.attachId;
+  attach.disabled = !!o.disabled;
+  attach.innerHTML = o.attachIcon || '<i data-lucide="plus"></i>';
+
+  const input = document.createElement('textarea');
+  input.rows = 1;
+  input.className = 'pa-cnote';
+  if (o.inputId) input.id = o.inputId;
+  input.placeholder = o.placeholder || '';
+  input.value = o.value || '';
+  input.disabled = !!o.disabled;
+  input.setAttribute('aria-label', o.ariaLabel || '给主 Agent 留言');
+
+  const send = document.createElement('button');
+  send.type = 'button';
+  send.className = 'pa-csend';
+  if (o.sendId) send.id = o.sendId;
+  send.textContent = o.sendLabel || '发送';
+  if (o.sendTitle) send.title = o.sendTitle;
+  send.disabled = !!o.disabled || !!o.sendDisabled;
+  if (o.onSend) send.onclick = o.onSend;
+
+  box.append(attach, input, send);
+  return { box, attach, input, send };
 }
 
 // Is a turn currently running for the open session? Derived from the session
