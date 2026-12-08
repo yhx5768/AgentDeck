@@ -252,6 +252,55 @@ async function main() {
     && /异常/.test(sysErr.querySelector('.pa-fold-h').textContent));
   check('普通系统通知行不带红色 class', !sysNormal.querySelector('.pa-rep.is-error'));
 
+  console.log('折叠头「已入需要你」：直接开右栏卡片，不跳队列');
+  const env6 = makeEnv({ api: { '/api/needs-you': () => sampleNeeds(Date.now()), '/api/agent-board': () => sampleBoard() } });
+  const d6 = env6.doc, ev6 = env6.ev;
+  ev6("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'chat'");
+  ev6(`state.sessions = ${J(sampleSessions())}; state.agentBoard = ${J(sampleBoard())}`);
+  ev6(`pa.needs.items = ${J(sampleNeeds(Date.now()).items)}; pa.needs.loaded = true`);
+  ev6("state.current = state.sessions.find(s => s.main_agent)");
+  const b6 = build(d6);
+  b6.user('开始');
+  b6.peer('w·支付重构', '【进度】回调幂等键已加', T0 + 1000);
+  b6.peer('w·登录改版', '【完成】v2.html 已上传', T0 + 2000);
+  // 记录视图切换 / 开卡 / 队列定位的调用，同时保留真实实现（开卡要真的拉起右栏）。
+  ev6(`window.__showViews = []; window.__openCards = []; window.__focusItems = [];
+agentShowView = (function (orig) { return function (v) { window.__showViews.push(v); return orig.apply(this, arguments); }; })(agentShowView);
+agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.push([t, i]); return orig.apply(this, arguments); }; })(agentOpenCard);
+agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
+  ev6('agentFoldNow()');
+  const f6 = () => d6.querySelector('#messages > .pa-fold.a2a-in');
+  const links6 = () => [...f6().querySelectorAll('.pa-rep .lk')];
+  check('每个 worker 的最后一条回报都有「已入需要你」链接', links6().length === 2, String(links6().length));
+  links6()[0].click();
+  check('点单条回报的链接：开该 worker 第一条待办的卡（refund / perm:p1）', J(ev6('__openCards')) === J([['refund', 'perm:p1']])
+    && ev6('__showViews.length') === 0, J([ev6('__openCards'), ev6('__showViews')]));
+  check('主对话保持：中栏仍是主 Agent 会话，右栏打开这张卡', ev6('pa.view') === 'chat'
+    && ev6('pa.ui.card') === 'refund' && ev6("document.querySelector('#agent-aside').classList.contains('hidden')") === false);
+  links6()[1].click();
+  check('多卡取对应 worker 的第一条（登录改版 → ask:a1 / login）', J(ev6('__openCards')[1]) === J(['login', 'ask:a1']), J(ev6('__openCards')));
+  f6().querySelector('.pa-fold-h .pa-pill.lk').click();
+  check('点组头「N 项已入需要你」：开第一张卡，不跳队列', J(ev6('__openCards')[2]) === J(['refund', 'perm:p1'])
+    && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0, J([ev6('__openCards'), ev6('__showViews'), ev6('__focusItems')]));
+
+  console.log('无 task_id 回退 / 待验收条目');
+  ev6(`pa.needs.items = [
+    { id: 'blocked:nobind', kind: 'blocked', state: 'open', session_id: 's-pay', title: '等待拍板', created_at: ${Date.now()} },
+    { id: 'review:nobind', kind: 'review', state: 'open', session_id: 's-login', title: '待验收', created_at: ${Date.now()} }
+  ]`);
+  ev6('agentFoldRefresh(); window.__openCards = []; window.__focusItems = []; window.__showViews = [];');
+  links6()[0].click();
+  check('条目没有 task_id：链接回退 agentFocusItem（队列定位），不开卡', J(ev6('__focusItems')) === J(['blocked:nobind'])
+    && ev6('__openCards.length') === 0 && ev6('__showViews.length') === 0, J([ev6('__focusItems'), ev6('__openCards'), ev6('__showViews')]));
+  f6().querySelector('.pa-fold-h .pa-pill.lk').click();
+  check('组头 chip 同样回退 agentFocusItem，不直接跳队列', J(ev6('__focusItems')) === J(['blocked:nobind', 'blocked:nobind'])
+    && ev6('__openCards.length') === 0 && ev6('__showViews.length') === 0, J(ev6('__focusItems')));
+  ev6(`pa.needs.items = [{ id: 'review:login', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'login', task_title: '登录页改版', task_status: '待验收', title: '登录页改版', created_at: ${Date.now()} }]`);
+  ev6('agentFoldRefresh(); window.__openCards = []; window.__focusItems = []; window.__showViews = [];');
+  links6()[0].click();
+  check('待验收条目也直接开对应卡（不跳队列）', J(ev6('__openCards')) === J([['login', 'review:login']])
+    && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0 && ev6('pa.ui.card') === 'login', J(ev6('__openCards')));
+
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 }

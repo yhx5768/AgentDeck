@@ -337,6 +337,13 @@ function paMakeFold(kind) {
   fold.append(head, paEl('div', { class: 'pa-fold-b' }));
   return fold;
 }
+// 点回报组上的「已入需要你」：右栏直接打开对应的看板卡，留在主对话里；
+// 条目没绑定看板卡时退回队列定位（旧行为）。
+function paOpenNeedsItem(item) {
+  if (!item) return;
+  if (item.task_id && typeof agentOpenCard === 'function') agentOpenCard(item.task_id, item.id);
+  else if (typeof agentFocusItem === 'function') agentFocusItem(item.id);
+}
 // 重算一组的头部：去重、计数、worker chip、已入「需要你」。
 function paUpdateFold(fold) {
   const rows = [...fold.querySelectorAll(':scope > .pa-fold-b > .pa-rep')].filter((r) => r.dataset.dk);
@@ -358,6 +365,7 @@ function paUpdateFold(fold) {
   // 「已入需要你」：这组里出过回报的 worker，现在还挂在队列里的待办。只在该 worker 在本组的
   // 最后一条回报上放链接——更早的回报未必是这些待办的起因。
   let queued = 0;
+  let firstQueued = null;
   const lastOf = new Map();
   reports.forEach((r) => lastOf.set(r.dataset.from, r));
   rows.forEach((r) => { const slot = r.querySelector('.lk-slot'); if (slot) slot.textContent = ''; });
@@ -366,8 +374,9 @@ function paUpdateFold(fold) {
     const items = w ? paItemsOfSession(w.id) : [];
     if (!items.length) return;
     queued += items.length;
+    if (!firstQueued) firstQueued = items[0];
     const slot = lastOf.get(from).querySelector('.lk-slot');
-    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '已入「需要你」→', onclick: (e) => { e.stopPropagation(); agentFocusItem(items[0].id); } }));
+    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '已入「需要你」→', onclick: (e) => { e.stopPropagation(); paOpenNeedsItem(items[0]); } }));
   });
   // 组头状态：组里还有待办 / 回报本身标了受阻、需人工或需确认 → 黄色；
   // 否则普通 / 已完成回报 → 绿色。混合时以「需要你」为准。
@@ -398,7 +407,7 @@ function paUpdateFold(fold) {
   [...by.entries()].slice(0, 6).forEach(([from, n]) => chips.append(paEl('span', { class: 'pa-pill', title: from, text: paClip(from.replace(/^w[·.\-_ ]/i, ''), 12) + (n > 1 ? ' ×' + n : '') })));
   if (by.size > 6) chips.append(paEl('span', { class: 'pa-pill', text: '+' + (by.size - 6) }));
   if (sysError) chips.append(paEl('span', { class: 'pa-pill bad', text: '异常' }));
-  if (queued) chips.append(paEl('span', { class: 'pa-pill a lk', role: 'link', text: queued + ' 项已入「需要你」', onclick: (e) => { e.stopPropagation(); agentShowView('queue'); } }));
+  if (queued) chips.append(paEl('span', { class: 'pa-pill a lk', role: 'link', text: queued + ' 项已入「需要你」', onclick: (e) => { e.stopPropagation(); paOpenNeedsItem(firstQueued); } }));
   head.append(paEl('span', { class: 'chev', html: paSvg('chevR', 's') }), titleEl, chips);
 }
 
