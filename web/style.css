@@ -6644,70 +6644,18 @@ html.pa-mode-pending body { visibility: hidden; }
 .wc-event-text.md > :last-child { margin-bottom: 0; }
 .wc-event-text.md table { display: block; max-width: 100%; overflow-x: auto; }
 
-/* 详情页底部：回复主 Agent + 验收通过（固定，不随 body 滚动）。 */
+/* 详情页底部：回复主 Agent + 验收通过（固定，不随 body 滚动）。
+   composer 本体复用看板右栏留言框的 .pa-c* 结构（noteComposerBox），
+   这里只负责抽屉里的外框和验收按钮。 */
 .wc-detail-footer {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   padding: 8px 9px calc(env(safe-area-inset-bottom, 0px) + 9px);
   border-top: 1px solid var(--border);
   background: var(--bg2);
 }
-.wc-detail-notice { font-size: 10px; line-height: 1.4; color: var(--dim); }
-.wc-detail-notice.queued { color: var(--accent); }
-.wc-detail-notice.ok { color: var(--green); }
-.wc-detail-notice.error { color: var(--red); }
-.wc-detail-notice.hidden { display: none; }
-.wc-reply-input {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 30px;
-  max-height: 120px;
-  resize: none;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--bg);
-  color: var(--fg);
-  font: inherit;
-  font-size: var(--fs-xs);
-  line-height: 1.5;
-}
-.wc-reply-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-dim); }
-.wc-reply-input:disabled { opacity: .6; }
-/* 回复框附件行：复用主 composer 的缩略图/文件 chip，尺寸调小适配窄抽屉。 */
-.wc-reply-attached { gap: 6px; }
-.wc-reply-attached:not(:empty) { margin-bottom: 0; }
-.wc-reply-attached .attached-thumb { width: 48px; height: 48px; }
-.wc-reply-attached .attached-file {
-  height: 30px;
-  min-width: 130px;
-  max-width: 200px;
-  /* 给右上角的移除按钮留位，避免压住文件大小 */
-  padding-right: 22px;
-}
-.wc-reply-attached .attached-file .af-icon { width: 14px; height: 14px; }
-.wc-detail-footer-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.wc-reply-attach {
-  margin-right: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--bg);
-  color: var(--dim);
-  cursor: pointer;
-}
-.wc-reply-attach:hover { color: var(--fg); border-color: var(--accent); }
-.wc-reply-attach:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.wc-reply-attach:disabled { opacity: .55; cursor: default; }
-.wc-reply-attach svg { width: 13px; height: 13px; }
 .wc-accept-btn {
   border: 1px solid color-mix(in srgb, var(--green) 45%, var(--border));
   border-radius: var(--r-md);
@@ -6722,20 +6670,6 @@ html.pa-mode-pending body { visibility: hidden; }
 .wc-accept-btn:hover { background: color-mix(in srgb, var(--green) 16%, var(--bg)); }
 .wc-accept-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .wc-accept-btn:disabled { opacity: .55; cursor: default; }
-.wc-reply-send {
-  border: 1px solid var(--accent);
-  border-radius: var(--r-md);
-  background: var(--accent);
-  color: #fff;
-  font: inherit;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  padding: 4px 12px;
-  cursor: pointer;
-}
-.wc-reply-send:hover { filter: brightness(1.05); }
-.wc-reply-send:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.wc-reply-send:disabled { opacity: .55; cursor: default; }
 .wc-detail-scroll { padding: var(--sp-3); }
 
 .wc-empty {

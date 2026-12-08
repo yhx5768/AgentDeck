@@ -1026,11 +1026,19 @@ function paRenderComposer() {
   box.dataset.card = key;
   box.textContent = '';
   const off = !main;
-  const ta = paEl('textarea', {
-    id: 'pa-cnote', rows: '1', 'aria-label': '给主 Agent 留言', disabled: off ? true : null,
+  // 与 worker 卡片详情回复框共用同一套 composer 结构与 .pa-c* 样式。
+  const composer = noteComposerBox({
+    inputId: 'pa-cnote',
+    sendId: 'pa-csend',
     placeholder: off ? '还没有主 Agent，先在中间选择 CLI 和模型创建' : (task ? '给 ' + paMainName(main) + ' 留言（带上这张卡的上下文）' : '给 ' + paMainName(main) + ' 留言'),
+    value: c.drafts[key] || '',
+    disabled: off,
+    sendDisabled: c.busy,
+    ariaLabel: '给主 Agent 留言',
+    attachIcon: paSvg('plus'),
+    onSend: paSendNote,
   });
-  ta.value = c.drafts[key] || '';
+  const ta = composer.input;
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; };
   ta.addEventListener('input', () => { c.drafts[key] = ta.value; grow(); });
   ta.addEventListener('keydown', (e) => {
@@ -1042,6 +1050,8 @@ function paRenderComposer() {
   });
   const picker = paEl('input', { type: 'file', multiple: '', hidden: '' });
   picker.addEventListener('change', () => { const fs = [...picker.files]; picker.value = ''; paAddFiles(fs); });
+  composer.attach.onclick = () => picker.click();
+  composer.box.insertBefore(picker, composer.send);
   const attBox = paEl('div', { class: 'attached-images pa-catt' });
   renderAttachmentThumbs(attBox, c.att, () => { paCmpSetStatus(paCmpKey(), ''); paRenderComposer(); });
   box.ondragover = (e) => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) e.preventDefault(); };
@@ -1049,10 +1059,7 @@ function paRenderComposer() {
   paAppend(box,
     st ? paEl('div', { class: 'pa-cstatus ' + st.kind, role: 'status', text: st.text }) : null,
     attBox,
-    paEl('div', { class: 'pa-cbox' },
-      paEl('button', { type: 'button', class: 'pa-cattach', title: '添加图片或文件', 'aria-label': '添加图片或文件', disabled: off ? true : null, html: paSvg('plus'), onclick: () => picker.click() }),
-      ta, picker,
-      paEl('button', { type: 'button', class: 'pa-csend', id: 'pa-csend', text: '发送', disabled: off || c.busy ? true : null, onclick: paSendNote })),
+    composer.box,
     paEl('div', { class: 'pa-cmeta' }, paEl('span', { text: 'Enter 发送 · Shift+Enter 换行' }), paEl('span', { class: 'pa-sp' }),
       paEl('button', { type: 'button', class: 'pa-link', text: '在对话查看 ↗', onclick: () => paGoChat() })));
   grow();

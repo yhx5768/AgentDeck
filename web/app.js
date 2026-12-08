@@ -3365,7 +3365,7 @@ function wcDetailSetNotice(text, kind) {
   const el = $('#wc-detail-notice');
   if (!el) return;
   el.textContent = text || '';
-  el.className = 'wc-detail-notice' + (kind ? ' ' + kind : '') + (text ? '' : ' hidden');
+  el.className = 'pa-cstatus' + (kind ? ' ' + kind : '') + (text ? '' : ' hidden');
 }
 
 // 完整卡片详情：状态提示 + 基础信息 + 标签 + 产物 + 任务流。
@@ -3623,9 +3623,10 @@ function wcDetailFooter(s, task) {
   const canReply = !!main;
   const taskId = task.id || '';
 
+  // 状态条与看板右栏留言框共用 .pa-cstatus；composer 本体共用 noteComposerBox。
   const notice = document.createElement('div');
   notice.id = 'wc-detail-notice';
-  notice.className = 'wc-detail-notice';
+  notice.className = 'pa-cstatus';
   const current = state.wcReply.notice && state.wcReply.notice.taskId === taskId
     ? state.wcReply.notice : null;
   if (current) {
@@ -3638,16 +3639,25 @@ function wcDetailFooter(s, task) {
     notice.classList.add('hidden');
   }
 
-  const input = document.createElement('textarea');
-  input.id = 'wc-reply-input';
-  input.className = 'wc-reply-input';
-  input.rows = 1;
-  input.disabled = !canReply;
-  input.placeholder = canReply
-    ? `回复主 Agent（${main.peer_name || main.name || 'mainAgent'}）…`
-    : '未找到主 Agent 会话';
-  input.setAttribute('aria-label', '回复主 Agent');
-  if (state.wcReply.taskId === taskId) input.value = state.wcReply.draft || '';
+  // 待发附件缩略图（按 task 保存在 state.wcReply.attachments，SSE 重绘不丢）。
+  const attached = document.createElement('div');
+  attached.id = 'wc-reply-attached';
+  attached.className = 'attached-images pa-catt';
+  if (canReply) renderAttachmentThumbs(attached, wcReplyAttachList(taskId));
+
+  const composer = noteComposerBox({
+    inputId: 'wc-reply-input',
+    placeholder: canReply
+      ? `给 ${main.peer_name || main.name || 'mainAgent'} 留言（带上这张卡的上下文）`
+      : '未找到主 Agent 会话',
+    disabled: !canReply,
+    value: state.wcReply.taskId === taskId ? (state.wcReply.draft || '') : '',
+    ariaLabel: '回复主 Agent',
+    sendTitle: '发送到主 Agent',
+    onSend: () => wcReplySend(s, task, null),
+  });
+  const input = composer.input;
+
   input.addEventListener('input', () => {
     state.wcReply.taskId = taskId;
     state.wcReply.draft = input.value;
@@ -3655,19 +3665,12 @@ function wcDetailFooter(s, task) {
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
   });
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       wcReplySend(s, task, null);
     }
   });
-
-  // 待发附件缩略图（按 task 保存在 state.wcReply.attachments，SSE 重绘不丢）。
-  const attached = document.createElement('div');
-  attached.id = 'wc-reply-attached';
-  attached.className = 'attached-images wc-reply-attached';
-  if (canReply) renderAttachmentThumbs(attached, wcReplyAttachList(taskId));
-
-  // 粘贴截图/文件：与主 composer 一致；文本粘贴不受影响。
+  // 粘贴截图/文件：与看板留言框一致；文本粘贴不受影响。
   input.addEventListener('paste', (e) => {
     const files = wcReplyPasteFiles(e);
     if (!files.length) return;
@@ -3697,18 +3700,16 @@ function wcDetailFooter(s, task) {
     picker.value = '';
     if (files.length) wcReplyAddFiles(task, files);
   });
+  composer.attach.onclick = () => picker.click();
 
-  const actions = document.createElement('div');
-  actions.className = 'wc-detail-footer-row';
-  const attach = document.createElement('button');
-  attach.type = 'button';
-  attach.className = 'wc-reply-attach';
-  attach.title = '添加图片或文件（可粘贴/拖拽）';
-  attach.setAttribute('aria-label', '添加图片或文件');
-  attach.disabled = !canReply;
-  attach.innerHTML = '<i data-lucide="plus"></i>';
-  attach.onclick = () => picker.click();
-  actions.append(attach);
+  // 提示行与「验收通过」在 composer 外，与看板留言框的 meta 行同构。
+  const meta = document.createElement('div');
+  meta.className = 'pa-cmeta';
+  const hint = document.createElement('span');
+  hint.textContent = 'Enter 发送 · Shift+Enter 换行';
+  const spacer = document.createElement('span');
+  spacer.className = 'pa-sp';
+  meta.append(hint, spacer);
   if (task.status === '待验收') {
     const accept = document.createElement('button');
     accept.type = 'button';
@@ -3717,18 +3718,10 @@ function wcDetailFooter(s, task) {
     accept.title = '把验收决定发给主 Agent（由主 Agent 更新卡片状态）';
     accept.disabled = !canReply;
     accept.onclick = () => wcAcceptTask(s, task, accept);
-    actions.append(accept);
+    meta.append(accept);
   }
-  const send = document.createElement('button');
-  send.type = 'button';
-  send.className = 'wc-reply-send';
-  send.textContent = '发送';
-  send.title = '发送到主 Agent';
-  send.disabled = !canReply;
-  send.onclick = () => wcReplySend(s, task, send);
-  actions.append(send);
 
-  footer.append(notice, attached, input, actions, picker);
+  footer.append(notice, attached, composer.box, picker, meta);
   return footer;
 }
 
@@ -10559,6 +10552,45 @@ function renderAttachedThumbs() {
   renderAttachmentThumbs($('#attached-images'), state.attached, () => {
     if (state.current) draft().attachments = state.attached;
   });
+}
+
+// 「给主 Agent 留言」composer 的共享结构：看板右栏留言框（agent-aside.js
+// paRenderComposer 的 #pa-cnote）和 worker 卡片详情回复框（#wc-reply-input）
+// 用同一套 DOM 与 .pa-c* 样式，避免两套视觉。这里只建结构，行为由调用方绑定。
+function noteComposerBox(opts) {
+  const o = opts || {};
+  const box = document.createElement('div');
+  box.className = 'pa-cbox';
+
+  const attach = document.createElement('button');
+  attach.type = 'button';
+  attach.className = 'pa-cattach';
+  attach.title = '添加图片或文件（可粘贴/拖拽）';
+  attach.setAttribute('aria-label', '添加图片或文件');
+  if (o.attachId) attach.id = o.attachId;
+  attach.disabled = !!o.disabled;
+  attach.innerHTML = o.attachIcon || '<i data-lucide="plus"></i>';
+
+  const input = document.createElement('textarea');
+  input.rows = 1;
+  input.className = 'pa-cnote';
+  if (o.inputId) input.id = o.inputId;
+  input.placeholder = o.placeholder || '';
+  input.value = o.value || '';
+  input.disabled = !!o.disabled;
+  input.setAttribute('aria-label', o.ariaLabel || '给主 Agent 留言');
+
+  const send = document.createElement('button');
+  send.type = 'button';
+  send.className = 'pa-csend';
+  if (o.sendId) send.id = o.sendId;
+  send.textContent = o.sendLabel || '发送';
+  if (o.sendTitle) send.title = o.sendTitle;
+  send.disabled = !!o.disabled || !!o.sendDisabled;
+  if (o.onSend) send.onclick = o.onSend;
+
+  box.append(attach, input, send);
+  return { box, attach, input, send };
 }
 
 // Is a turn currently running for the open session? Derived from the session

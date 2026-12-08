@@ -11,9 +11,10 @@
 //      主 Agent 轮次结束后出现新回复时提示「已回复」并高亮；
 //   ⑥ 展开时订阅 /api/agent-board/events，收起/主 Agent 会话断开；SSE 刷新
 //      保持详情页与回复草稿；
-//   ⑦ 回复框可粘贴/选择图片和文件（复用主 composer 的 4 图/8 文件、10/40MB
-//      限制），缩略图/文件 chip 可移除，发送 body 带 images/files，附件草稿
-//      按 task 隔离、发送后清空；
+//   ⑦ 回复框直接复用看板右栏留言 composer（noteComposerBox / pa-cbox 类），
+//      可粘贴/选择图片和文件（主 composer 的 4 图/8 文件、10/40MB 限制），
+//      缩略图/文件 chip 可移除，发送 body 带 images/files，附件草稿按 task
+//      隔离、发送后清空；
 //   ⑧ 零张卡显示空状态；主 Agent 会话整块隐藏。
 //
 // 局限：jsdom 不做布局。340px 宽度、窄屏覆盖层、遮罩、过渡手感验不了，
@@ -176,6 +177,7 @@ ${grabFn('fmtBytes')}
 ${grabFn('readAsDataURL')}
 ${grabFn('stripDataURLPrefix')}
 ${grabFn('renderAttachmentThumbs')}
+${grabFn('noteComposerBox')}
 ${grabFn('boardAttachmentLinks')}
 ${grabFn('boardEventText')}
 ${grabFn('wcReplyAttachList')}
@@ -207,7 +209,7 @@ window.__wc = {
   wcIsOpen, wcSetOpen, wcBoundTasks, wcOpenDetail, wcCloseDetail, wcMainAgentSession,
   wcStatusClass, wcRender, wcDisconnect, wcConnect, wcRefresh, wcOnSession,
   wcReplySend, wcAcceptTask, wcDetailTaskId, wcCollapse,
-  wcReplyAddFiles, wcReplyAttachList,
+  wcReplyAddFiles, wcReplyAttachList, noteComposerBox,
 };
 `);
 
@@ -390,6 +392,27 @@ async function main() {
   check('回复目标提示是主 Agent',
     replyInput.placeholder.includes('mainAgent'), replyInput.placeholder);
   check('待验收卡有验收通过按钮', !!panel().querySelector('.wc-accept-btn'));
+
+  // 回复框与看板右栏留言框共用 noteComposerBox / .pa-c* 结构（不维护第二套视觉）。
+  const replyPill = replyInput && replyInput.closest('.pa-cbox');
+  const pillKids = replyPill ? [...replyPill.children] : [];
+  const hasClass = (cls) => pillKids.some((el) => el.classList.contains(cls));
+  check('卡片回复框复用看板留言 composer（pa-cbox/pa-cattach/pa-csend）',
+    !!replyPill && hasClass('pa-cattach') && hasClass('pa-csend') &&
+    replyInput.classList.contains('pa-cnote'));
+  const shared = wc.noteComposerBox({ inputId: 'probe-input', placeholder: 'probe' });
+  check('共享 composer builder 产出同一套 class',
+    shared.box.className === 'pa-cbox' && shared.attach.className === 'pa-cattach' &&
+    shared.input.className === 'pa-cnote' && shared.send.className === 'pa-csend');
+  const asideSrc = fs.readFileSync(path.join(WEB, 'agent-aside.js'), 'utf8');
+  const paBody = asideSrc.slice(asideSrc.indexOf('function paRenderComposer('),
+    asideSrc.indexOf('async function paAddFiles('));
+  check('看板留言框 paRenderComposer 也走 noteComposerBox', paBody.includes('noteComposerBox({'));
+  check('占位文案与看板留言框一致',
+    replyInput.placeholder === '给 mainAgent 留言（带上这张卡的上下文）', replyInput.placeholder);
+  check('验收通过按钮在 composer 外（meta 行）',
+    !!panel().querySelector('.pa-cmeta .wc-accept-btn') &&
+    !replyPill.contains(panel().querySelector('.wc-accept-btn')));
 
   replyInput.value = '请看下产物';
   replyInput.dispatchEvent(new w.Event('input'));
@@ -609,7 +632,7 @@ async function main() {
   detailCard('T-2').querySelector('.wc-card-head').click();
   const noMainInput = panel().querySelector('#wc-reply-input');
   check('无主 Agent 时回复框禁用', noMainInput.disabled === true);
-  check('无主 Agent 时发送禁用', panel().querySelector('.wc-reply-send').disabled === true);
+  check('无主 Agent 时发送禁用', panel().querySelector('.pa-csend').disabled === true);
   check('无主 Agent 时验收禁用', panel().querySelector('.wc-accept-btn').disabled === true);
   check('无主 Agent 时说明原因',
     panel().querySelector('#wc-detail-notice').textContent.includes('未找到主 Agent 会话'));
