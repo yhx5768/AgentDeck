@@ -4491,9 +4491,10 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .goal-limits label { flex: 1; }
 .goal-limits input { width: 100%; }
 
-/* ---------- 工作区面板（Codex app 风格的右侧文件区） ----------
+/* ---------- 工作区面板（多标签页：文件 / 终端 / 浏览器） ----------
    面板是 #app 的第三个 flex 子项：[侧栏 | 主区 | 面板]。
-   内部两栏：左边文件预览，右边文件树（跟 Codex 桌面端一样，树在最右）。 */
+   面板内部：顶栏标签页 + 内容区；文件标签沿用「预览 + 文件树」两栏（树在最右），
+   终端和浏览器标签各占满整块。 */
 #ws-panel {
   flex: 0 0 auto;
   width: 720px;
@@ -4514,6 +4515,10 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 }
 #ws-panel.ws-panel-closed .ws-splitter { display: none; }
 
+#ws-shell { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#ws-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.ws-view { flex: 1; min-width: 0; min-height: 0; display: flex; }
+
 /* 主区与面板之间的拖拽条 */
 .ws-splitter {
   flex: 0 0 4px;
@@ -4527,14 +4532,144 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .ws-splitter:hover,
 .ws-splitter.dragging { background: var(--accent-dim); }
 
+/* ---- 标签页顶栏 ---- */
+.ws-tabbar {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-1);
+  padding: calc(env(safe-area-inset-top, 0px) + 4px) 6px 0;
+  background: var(--bg2);
+  border-bottom: 1px solid var(--border);
+}
+.ws-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ws-tabs::-webkit-scrollbar { display: none; }
+.ws-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+  padding: 6px 8px 6px 10px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--dim);
+  font-size: var(--fs-sm);
+  font-family: inherit;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.ws-tab:hover { background: var(--bg3); color: var(--fg); }
+.ws-tab.active {
+  background: var(--bg);
+  color: var(--fg);
+  border-color: var(--border);
+}
+.ws-tab > svg { width: 13px; height: 13px; flex: none; opacity: .78; }
+.ws-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-tab-close {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px;
+  border-radius: 4px;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+}
+.ws-tab:hover .ws-tab-close,
+.ws-tab.active .ws-tab-close { opacity: 1; }
+.ws-tab-close:hover { background: var(--bg3); color: var(--red); }
+.ws-tabbar-actions { flex: none; display: flex; align-items: center; gap: 1px; padding-bottom: 3px; }
+.ws-tabbar-actions .icon-btn { width: 26px; height: 26px; }
+
+/* ---- 开始页（首次打开工作区、还没有内容标签时）---- */
+.ws-start-view { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: auto; }
+.ws-start-inner {
+  margin: auto;
+  width: 100%;
+  max-width: 580px;
+  padding: 36px 22px 56px;
+  text-align: center;
+}
+.ws-start-mark {
+  width: 64px; height: 64px;
+  margin: 0 auto;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 18px;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ws-start-mark svg { width: 30px; height: 30px; }
+.ws-start-inner h2 { margin: 16px 0 6px; font-size: 20px; font-weight: 600; }
+.ws-start-inner > p { color: var(--dim); font-size: var(--fs-sm); margin-bottom: 24px; }
+.ws-start-inner > p b { color: var(--fg); font-weight: 600; }
+.ws-start-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.ws-start-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 10px 16px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--fg);
+  font-family: inherit;
+  cursor: pointer;
+  text-align: center;
+  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease),
+              transform var(--t-fast) var(--ease);
+}
+.ws-start-card:hover {
+  background: var(--bg3);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.ws-start-card-icon {
+  width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 10px;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.ws-start-card-icon svg { width: 20px; height: 20px; }
+.ws-start-card b { font-size: var(--fs-sm); font-weight: 600; }
+.ws-start-card small { color: var(--dim); font-size: var(--fs-xs); line-height: 1.35; }
+@media (max-width: 560px) {
+  .ws-start-grid { grid-template-columns: 1fr; }
+  .ws-start-card {
+    flex-direction: row;
+    text-align: left;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .ws-start-card small { margin-left: auto; text-align: right; }
+}
+
 /* ---- 文件预览 ---- */
+#ws-files-view { flex: 1; min-width: 0; min-height: 0; display: flex; }
 #ws-viewer { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ws-viewer-head {
   flex: none;
   display: flex; align-items: center; gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
-  /* 面板贴顶，标题行要避开 iOS 状态栏 */
-  padding-top: calc(env(safe-area-inset-top, 0px) + var(--sp-2));
   background: var(--bg2);
   border-bottom: 1px solid var(--border);
 }
@@ -4791,36 +4926,62 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 #ws-tree-pane.collapsed .ws-tree { display: none; }
 .ws-tree-toggle { flex: none; }
 
-/* ---------- 浏览器 PoC：右侧实时画面 + 人工接管 ----------
-   独立浮层，不占会话事件流；画面由 /browser/stream 的 JPEG 帧驱动。 */
-.browser-panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: min(980px, 100vw);
-  z-index: 140;
-  display: flex;
-  flex-direction: column;
+/* ---------- 工作区标签页：终端 ----------
+   每个终端标签一个 host，绝对定位铺满；非活动标签 display:none 让 xterm 的
+   尺寸计算始终基于可见区域（fit 在隐藏元素上会算出 0 列）。 */
+#ws-term-view { position: relative; flex: 1; min-width: 0; min-height: 0; }
+.ws-term-host {
+  position: absolute;
+  inset: 0;
+  padding: 8px 6px 4px 10px;
   background: var(--bg);
-  border-left: 1px solid var(--border);
-  box-shadow: -12px 0 32px rgba(0, 0, 0, .18);
-  transform: translateX(100%);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 220ms cubic-bezier(.2, .8, .2, 1), opacity 180ms var(--ease);
+  overflow: hidden;
 }
-.browser-panel.open {
-  transform: translateX(0);
-  opacity: 1;
-  pointer-events: auto;
+.ws-term-host.inactive { display: none; }
+.ws-term-host .xterm { height: 100%; }
+.ws-term-host .xterm-viewport { background: transparent !important; }
+.ws-term-dead {
+  position: absolute;
+  left: 50%; bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 8px 12px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-sm);
+  color: var(--dim);
+  white-space: nowrap;
 }
+.ws-term-dead button {
+  padding: 3px 10px;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.ws-term-dead button:hover { background: var(--bg3); }
+.ws-term-loading {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--dim); font-size: var(--fs-sm);
+}
+.ws-term-error { color: var(--red); }
+
+/* ---------- 工作区标签页：浏览器实时画面 ----------
+   不占会话事件流；画面由 /browser/stream 的 JPEG 帧驱动。 */
+.ws-browser-view { flex-direction: column; }
 .browser-head {
   flex: none;
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  padding: calc(env(safe-area-inset-top, 0px) + var(--sp-2)) var(--sp-3) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
   background: var(--bg2);
   border-bottom: 1px solid var(--border);
 }
@@ -4892,7 +5053,6 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 }
 .browser-empty.hidden { display: none; }
 @media (max-width: 700px) {
-  .browser-panel { width: 100vw; border-left: none; }
   .browser-head { flex-wrap: wrap; }
   .browser-nav { width: 100%; }
 }
@@ -5823,7 +5983,6 @@ body.board-preview-open { overflow: hidden; }
 /* 用户要求动画 150–250ms；系统减少动态效果时直接关闭。 */
 @media (prefers-reduced-motion: reduce) {
   #ws-panel,
-  .browser-panel,
   .board-drawer,
   .board-drawer-mask {
     transition: none !important;
@@ -5949,7 +6108,8 @@ body.pa-on { --pa-aside-w: 400px; }
 .pa-aside-handle.hidden { display: none; }
 body:not(.pa-on) .pa-aside-handle, body:not(.pa-on) .pa-tabbar { display: none; }
 .pa-tabbar { display: none; }
-@media (max-width: 1279px) { #app:has(#ws-panel:not(.ws-panel-closed)) .pa-aside-handle { display: none; } }
+/* 工作区面板打开时右栏把手会压在工作区边上，直接藏掉；关掉面板再开右栏。 */
+#app:has(#ws-panel:not(.ws-panel-closed)) .pa-aside-handle { display: none; }
 .pa-aside-mask { position: fixed; inset: 0; z-index: 57; background: rgba(0, 0, 0, .28); animation: pa-fade 160ms var(--ease); }
 .pa-aside-mask.hidden { display: none; }
 @keyframes pa-fade { from { opacity: 0; } }

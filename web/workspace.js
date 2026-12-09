@@ -17,7 +17,7 @@ const wsState = {
   onlyChanged: false,
   dirs: {},       // relPath -> {entries:[], loaded:bool, expanded:bool}
   changes: {},    // relPath -> git 状态码（如 " M" / "??"）
-  file: null,     // {path,name,content,binary,truncated,size,mtime,abs}
+  file: null,     // 活动文件标签的 {path,name,content,binary,truncated,size,mtime,abs}
   line: 0,        // 链接指向的行号（消息里的 `path:12`），0 = 没指定
   mode: 'preview', // preview | source | diff
   diff: null,     // {unstaged, staged, untracked, repo}
@@ -26,11 +26,20 @@ const wsState = {
   searchSeq: 0,
   searchAbort: null,
   width: 720,
+  // 标签页：files（文件树首页，不可关闭）| file | term | browser。
+  // file 标签自己持有一份 file/mode/diff/line；切换标签时与上面的
+  // wsState.file/mode/diff/line 同步（渲染函数只认这一份活动状态）。
+  tabs: [],
+  activeTab: '',
+  tabSeq: 0,
+  tabsBySid: {},  // sid -> {tabs, active}，同一页面里切回来时保留终端实例
+  restoring: false,
 };
 
 const WS_OPEN_KEY = 'cc-webui:ws-panel-open';
 const WS_WIDTH_KEY = 'cc-webui:ws-panel-width';
 const WS_TREE_KEY = 'cc-webui:ws-panel-tree-collapsed';
+const WS_TABS_KEY = 'cc-webui:ws-tabs:v2:';
 
 // 代码/标记类扩展名：走 highlight.js 着色；其余按纯文本显示。
 const WS_CODE_EXT = new Set([
@@ -69,7 +78,19 @@ function wsToggle(force) {
   $('#btn-workspace').classList.toggle('active', next);
   if (next) {
     wsEnsureRoot();
+    wsEnsureTabs();
+    wsActivateTab(wsState.activeTab);
     wsRefreshStatus();
+  } else {
+    // 浏览器画面是持续截图的，面板收起就断开；终端保持运行（用户回来还要接上）。
+    if (typeof browserTabSetActive === 'function') browserTabSetActive(false);
+    // 面板收起后 xterm 仍可能拿着焦点，别让接下来的键盘输入跑进后台终端。
+    const panel = $('#ws-panel');
+    if (panel && panel.contains(document.activeElement) && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
+    wsSaveActiveFileState();
+    wsSaveTabs();
   }
 }
 
@@ -79,8 +100,10 @@ function wsEnsureRoot() {
   const root = sess.cwd || '';
   // 会话变了、或工作区被改过（迁移项目），都得整树重载
   if (wsState.sid === sess.id && wsState.root === root) return;
+  const prevSid = wsState.sid;
   wsState.sid = sess.id || '';
   wsState.root = root;
+  if (prevSid !== wsState.sid) wsSwitchSessionTabs(prevSid, wsState.sid);
   wsState.dirs = {};
   wsState.changes = {};
   wsState.file = null;
@@ -93,6 +116,13 @@ function wsEnsureRoot() {
   wsAbortSearch();
   const filter = $('#ws-filter');
   if (filter) filter.value = '';
+  // 切会话时 wsSwitchSessionTabs 已经激活了新标签；上面的整树重置会把文件
+  // 标签的活动状态清掉，这里补回来（否则切回来文件标签是空白的）。
+  const active = wsActiveTabObj();
+  if (active && active.type === 'file') {
+    wsApplyTabFileState(active);
+    wsRenderViewer();
+  }
   if (wsState.root) {
     wsLoadDir('', true);
   } else {
@@ -101,11 +131,381 @@ function wsEnsureRoot() {
   }
 }
 
-// 切会话：面板开着就跟着换工作区。
+// 切会话：面板开着就跟着换工作区；收起时也要把旧会话的标签存好，
+// 下次展开 wsEnsureRoot 再整体切换。
 function wsOnSessionChange() {
-  if (!wsState.open) return;
+  if (!wsState.open) {
+    wsSaveTabs();
+    return;
+  }
   wsEnsureRoot();
   wsRefreshStatus();
+}
+
+// ---------- 标签页 ----------
+//
+// 统一工作区面板的模型：files 是文件树首页（不可关闭），file 是单个文件预览
+// （每个文件一个标签），term 是 PTY 终端，browser 是实时画面。
+// 标签集合按会话分开存：同页面切走再切回来，终端实例和屏幕都还在。
+
+function wsNewId(kind) {
+  wsState.tabSeq++;
+  return 'wst-' + kind + '-' + Date.now().toString(36) + '-' + wsState.tabSeq;
+}
+
+// 开始页：新会话第一次打开面板时的空态。它不是内容标签，用户选了一个入口后
+// 就被替换掉（dsh 的 guide 页也是这个语义），不会一直占着标签栏。
+function wsStartTab() {
+  return { id: wsNewId('s'), type: 'start', title: '开始' };
+}
+
+function wsDropStartTab() {
+  wsState.tabs = wsState.tabs.filter((t) => t.type !== 'start');
+}
+
+function wsHomeTab() {
+  let tab = wsState.tabs.find((t) => t.type === 'files');
+  if (!tab) {
+    tab = { id: wsNewId('f'), type: 'files', title: '文件' };
+    wsState.tabs.unshift(tab);
+  }
+  return tab;
+}
+
+function wsFindTab(id) {
+  for (const t of wsState.tabs) if (t.id === id) return t;
+  return null;
+}
+
+function wsActiveTabObj() {
+  return wsFindTab(wsState.activeTab) || null;
+}
+
+function wsTabKey(tab) {
+  if (!tab) return '';
+  if (tab.type === 'start') return 'start:';
+  if (tab.type === 'files') return 'files:';
+  if (tab.type === 'file') return 'file:' + tab.path;
+  if (tab.type === 'term') return 'term:' + (tab.termId || tab.id);
+  if (tab.type === 'browser') return 'browser:';
+  return tab.type + ':';
+}
+
+function wsTabIcon(tab) {
+  if (tab.type === 'start') return 'compass';
+  if (tab.type === 'files') return 'folder';
+  if (tab.type === 'term') return 'terminal';
+  if (tab.type === 'browser') return 'globe';
+  return wsIsImage(tab.name || '') ? 'file-image'
+    : wsIsCode(tab.name || '') ? 'file-code' : 'file-text';
+}
+
+function wsTabLabel(tab) {
+  if (tab.type === 'start') return '开始';
+  if (tab.type === 'files') return '文件';
+  if (tab.type === 'term') return tab.title || '终端';
+  if (tab.type === 'browser') return '浏览器';
+  return tab.name || (tab.path || '').split('/').pop() || '文件';
+}
+
+function wsRenderTabs() {
+  const host = $('#ws-tabs');
+  if (!host) return;
+  host.innerHTML = '';
+  for (const tab of wsState.tabs) {
+    const el = document.createElement('button');
+    el.type = 'button';
+    el.className = 'ws-tab' + (tab.id === wsState.activeTab ? ' active' : '');
+    el.dataset.id = tab.id;
+    el.title = tab.type === 'file' ? tab.path : wsTabLabel(tab);
+    el.setAttribute('role', 'tab');
+    el.setAttribute('aria-selected', tab.id === wsState.activeTab ? 'true' : 'false');
+    const closable = tab.type !== 'start' || wsState.tabs.length > 1;
+    el.innerHTML = `<i data-lucide="${wsTabIcon(tab)}"></i>` +
+      `<span class="ws-tab-label"></span>` +
+      (closable ? '<span class="ws-tab-close" role="button" aria-label="关闭标签页">×</span>' : '');
+    el.querySelector('.ws-tab-label').textContent = wsTabLabel(tab);
+    host.appendChild(el);
+  }
+  renderIcons(host);
+  const active = host.querySelector('.ws-tab.active');
+  if (active && active.scrollIntoView) {
+    try { active.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (_) {}
+  }
+}
+
+// wsApplyTabFileState 把活动标签的文件状态镜像到 wsState 上（渲染函数只认这一份）。
+function wsApplyTabFileState(tab) {
+  if (tab && tab.type === 'file') {
+    wsState.file = tab.file || null;
+    wsState.mode = tab.mode || 'preview';
+    wsState.diff = tab.diff || null;
+    wsState.line = tab.line || 0;
+  } else {
+    wsState.file = null;
+    wsState.mode = 'preview';
+    wsState.diff = null;
+    wsState.line = 0;
+  }
+}
+
+function wsSaveActiveFileState() {
+  const tab = wsActiveTabObj();
+  if (!tab || tab.type !== 'file') return;
+  tab.file = wsState.file;
+  tab.mode = wsState.mode;
+  tab.diff = wsState.diff;
+  tab.line = wsState.line;
+}
+
+function wsSyncViews() {
+  const tab = wsActiveTabObj();
+  const type = tab ? tab.type : 'files';
+  const start = type === 'start';
+  const files = type === 'files' || type === 'file';
+  const term = type === 'term';
+  const browser = type === 'browser';
+  const sv = $('#ws-start-view');
+  const fv = $('#ws-files-view');
+  const tv = $('#ws-term-view');
+  const bv = $('#ws-browser-view');
+  if (sv) sv.classList.toggle('hidden', !start);
+  if (fv) fv.classList.toggle('hidden', !files);
+  if (tv) tv.classList.toggle('hidden', !term);
+  if (bv) bv.classList.toggle('hidden', !browser);
+  if (typeof browserTabSetActive === 'function') browserTabSetActive(browser && wsState.open);
+}
+
+function wsActivateTab(id) {
+  const tab = wsFindTab(id) || wsFindTab(wsState.activeTab) || wsHomeTab();
+  if (!tab) return;
+  const prev = wsActiveTabObj();
+  if (prev && prev.id !== tab.id) {
+    if (prev.type === 'browser' && typeof browserTabSetActive === 'function') browserTabSetActive(false);
+    if (prev.type === 'term' && typeof termDeactivateTab === 'function') termDeactivateTab(prev);
+  }
+  wsSaveActiveFileState();
+  wsState.activeTab = tab.id;
+  wsApplyTabFileState(tab);
+  wsSyncViews();
+  wsRenderTabs();
+  if (tab.type === 'start') {
+    // 静态开始页，没有需要渲染的内容
+  } else if (tab.type === 'files' || tab.type === 'file') {
+    wsRenderViewer();
+    if (tab.type === 'files') wsRenderTree();
+    if (tab.type === 'file' && !tab.file) wsLoadFile(tab);
+  } else if (tab.type === 'term') {
+    if (typeof termOpenTab === 'function') termOpenTab(tab);
+  } else if (tab.type === 'browser') {
+    if (typeof browserTabSetActive === 'function') browserTabSetActive(true);
+  }
+  wsSaveTabs();
+}
+
+function wsCloseTab(id) {
+  const idx = wsState.tabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  const tab = wsState.tabs[idx];
+  if (tab.type === 'start' && wsState.tabs.length <= 1) return; // 只剩开始页时保留
+  wsSaveActiveFileState();
+  const wasActive = wsState.activeTab === id;
+  wsState.tabs.splice(idx, 1);
+  if (tab.type === 'browser' && wasActive && typeof browserTabSetActive === 'function') {
+    browserTabSetActive(false);
+  }
+  if (tab.type === 'term' && typeof termCloseTab === 'function') termCloseTab(tab);
+  if (!wsState.tabs.length) {
+    // 所有内容都关掉 → 回到开始页（和 dsh 的空态一致）。
+    const start = wsStartTab();
+    wsState.tabs.push(start);
+    wsState.activeTab = '';
+    wsActivateTab(start.id);
+    return;
+  }
+  if (wasActive) {
+    wsState.activeTab = '';
+    wsState.file = null;
+    const next = wsState.tabs[Math.max(0, idx - 1)] || wsState.tabs[0];
+    if (next) wsActivateTab(next.id);
+    else { wsRenderTabs(); wsSyncViews(); }
+  } else {
+    wsRenderTabs();
+  }
+  wsSaveTabs();
+}
+
+// 点右上角 + 时先回到开始页；用户选一张卡片后，开始页被对应标签替换。
+// 已经有开始页就只激活它；内容标签保持不动。
+function wsShowStartPage() {
+  if (!wsState.open) wsToggle(true);
+  let tab = wsState.tabs.find((t) => t.type === 'start');
+  if (!tab) {
+    tab = wsStartTab();
+    wsState.tabs.push(tab);
+  }
+  wsActivateTab(tab.id);
+}
+
+function wsOpenFilesTab() {
+  wsDropStartTab();
+  const tab = wsHomeTab();
+  if (!wsState.open) wsToggle(true);
+  wsActivateTab(tab.id);
+}
+
+function wsOpenBrowserTab() {
+  if (!wsState.open) wsToggle(true);
+  wsDropStartTab();
+  let tab = wsState.tabs.find((t) => t.type === 'browser');
+  if (!tab) {
+    tab = { id: wsNewId('b'), type: 'browser', title: '浏览器' };
+    wsState.tabs.push(tab);
+  }
+  wsActivateTab(tab.id);
+}
+
+function wsNewTerminalTab() {
+  if (!wsState.open) wsToggle(true);
+  wsDropStartTab();
+  const n = wsState.tabs.filter((t) => t.type === 'term').length + 1;
+  const tab = {
+    id: wsNewId('t'),
+    type: 'term',
+    title: n > 1 ? '终端 ' + n : '终端',
+  };
+  wsState.tabs.push(tab);
+  wsActivateTab(tab.id);
+}
+
+function wsEnsureTabs() {
+  if (!wsState.tabs.length) {
+    wsState.tabs = [wsStartTab()];
+  }
+  if (!wsFindTab(wsState.activeTab)) {
+    wsState.activeTab = wsState.tabs[0].id;
+  }
+  wsRenderTabs();
+  wsSyncViews();
+}
+
+// 标签集合落 localStorage：文件标签和浏览器标签刷新后原样回来；终端标签
+// 带上 termId，刷新后先问服务端还活不活着，活着就重连（屏幕和进程都在）。
+function wsSaveTabs(sid) {
+  if (wsState.restoring) return;
+  const use = sid || wsState.sid;
+  if (!use) return;
+  try {
+    const payload = { tabs: [], active: wsTabKey(wsActiveTabObj()) };
+    for (const t of wsState.tabs) {
+      if (t.type === 'files') payload.tabs.push({ type: 'files' });
+      else if (t.type === 'file') payload.tabs.push({ type: 'file', path: t.path });
+      else if (t.type === 'browser') payload.tabs.push({ type: 'browser' });
+      else if (t.type === 'term' && t.termId && !t.dead) {
+        payload.tabs.push({ type: 'term', termId: t.termId, title: t.title });
+      }
+    }
+    localStorage.setItem(WS_TABS_KEY + use, JSON.stringify(payload));
+  } catch (_) { /* localStorage 不可用就算了 */ }
+}
+
+function wsRestoreTabsFromStorage(sid) {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(WS_TABS_KEY + sid) || 'null'); } catch (_) {}
+  const descs = saved && Array.isArray(saved.tabs) ? saved.tabs : [];
+  // files 只是文件树入口，本身不产出内容：只有它（或什么都没有）时回到
+  // 欢迎页，而不是给用户一个「从右侧文件树里选一个文件」的空预览。
+  const hasContent = descs.some((d) => d && (
+    d.type === 'file' || d.type === 'browser' || (d.type === 'term' && d.termId)));
+  if (!hasContent) {
+    wsState.tabs = [wsStartTab()];
+    wsState.activeTab = wsState.tabs[0].id;
+    wsRenderTabs();
+    wsSyncViews();
+    return;
+  }
+  const tabs = [];
+  const savedTerms = [];
+  const activeKey = saved && saved.active ? saved.active : '';
+  let filesAdded = false;
+  for (const d of descs) {
+    if (!d || !d.type) continue;
+    if (d.type === 'files') {
+      if (!filesAdded) {
+        filesAdded = true;
+        tabs.push({ id: wsNewId('f'), type: 'files', title: '文件' });
+      }
+    } else if (d.type === 'file' && d.path) tabs.push(wsFileTab(d.path, 0));
+    else if (d.type === 'browser') tabs.push({ id: wsNewId('b'), type: 'browser', title: '浏览器' });
+    else if (d.type === 'term' && d.termId) savedTerms.push(d);
+  }
+  if (!tabs.length) tabs.push(wsStartTab());
+  wsState.tabs = tabs;
+  wsState.activeTab = tabs[0].id;
+  // Stop the first activation from overwriting the saved payload (which still
+  // carries the terminal descriptors) before the reattach check finishes.
+  if (savedTerms.length) wsState.restoring = true;
+  const want = tabs.find((t) => wsTabKey(t) === activeKey);
+  if (want) wsActivateTab(want.id);
+  else { wsRenderTabs(); wsSyncViews(); }
+
+  if (!savedTerms.length || !sid) return;
+  api(`/api/sessions/${encodeURIComponent(sid)}/terminals`)
+    .then((res) => {
+      if (wsState.sid !== sid) return;
+      const live = new Set(((res && res.terminals) || [])
+        .filter((t) => t && t.running).map((t) => t.id));
+      let restoredTerm = null;
+      for (const d of savedTerms) {
+        if (!live.has(d.termId)) continue;
+        if (restoredTerm === null) wsDropStartTab();
+        const tab = {
+          id: wsNewId('t'),
+          type: 'term',
+          termId: d.termId,
+          title: d.title || '终端',
+        };
+        wsState.tabs.push(tab);
+        if (wsTabKey(tab) === activeKey) restoredTerm = tab;
+      }
+      if (restoredTerm) wsActivateTab(restoredTerm.id);
+      else if (!wsState.tabs.length) {
+        const start = wsStartTab();
+        wsState.tabs.push(start);
+        wsActivateTab(start.id);
+      } else if (!wsFindTab(wsState.activeTab)) {
+        wsActivateTab(wsState.tabs[0].id);
+      } else { wsRenderTabs(); wsSyncViews(); }
+    })
+    .catch(() => { /* 服务端不支持列表 / 终端已回收：安静地少几个标签 */ })
+    .finally(() => {
+      wsState.restoring = false;
+      wsSaveTabs();
+    });
+}
+
+// wsSwitchSessionTabs 保存旧会话的标签、换上新会话的标签集合。
+// 旧会话的终端节点会被摘下来但对象仍在（tab.node），切回来时重新挂上即可。
+function wsSwitchSessionTabs(oldSid, newSid) {
+  if (oldSid) {
+    wsSaveActiveFileState();
+    wsState.tabsBySid[oldSid] = { tabs: wsState.tabs, active: wsState.activeTab };
+    wsSaveTabs(oldSid);
+  }
+  if (typeof termDetachAll === 'function') termDetachAll();
+  if (typeof browserTabSetActive === 'function') browserTabSetActive(false);
+  const saved = newSid ? wsState.tabsBySid[newSid] : null;
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  if (saved && saved.tabs) {
+    wsState.tabs = saved.tabs;
+    wsState.activeTab = saved.active || '';
+    wsEnsureTabs();
+    wsActivateTab(wsState.activeTab);
+    return;
+  }
+  if (newSid) wsRestoreTabsFromStorage(newSid);
+  wsEnsureTabs();
 }
 
 // ---------- 文件树 ----------
@@ -365,21 +765,66 @@ function wsClearFilter() {
 
 // ---------- 文件预览 ----------
 
+// wsFileTab 造一个文件标签（带自己的预览状态）。文件内容在首次激活时再拉，
+// 刷新后恢复标签不会一次打十几个文件请求。
+function wsFileTab(path, line) {
+  const name = path.split('/').pop();
+  return {
+    id: wsNewId('f'),
+    type: 'file',
+    path,
+    name,
+    file: null,
+    mode: 'preview',
+    diff: null,
+    line: line || 0,
+  };
+}
+
+// wsLoadFile 拉一次文件内容，写回标签对象；只有活动标签才触发重绘。
+async function wsLoadFile(tab) {
+  if (!tab || tab.type !== 'file' || !wsState.sid) return;
+  const loading = { path: tab.path, name: tab.name, loading: true };
+  tab.file = loading;
+  if (wsState.activeTab === tab.id) {
+    wsState.file = loading;
+    wsRenderViewer();
+  }
+  try {
+    const res = await api(`/api/sessions/${wsState.sid}/workspace/file?path=${encodeURIComponent(tab.path)}`);
+    tab.file = Object.assign({}, res, { path: tab.path, name: tab.name });
+    tab.file.loading = false;
+  } catch (err) {
+    tab.file = { path: tab.path, name: tab.name, error: err.message || String(err) };
+  }
+  if (wsState.activeTab === tab.id) {
+    wsState.file = tab.file;
+    wsRenderViewer();
+  }
+}
+
 async function wsOpenFile(path, line) {
   if (!wsState.sid) return;
-  wsState.file = { path, name: path.split('/').pop(), loading: true };
-  wsState.mode = 'preview';
-  wsState.line = line || 0;
-  wsState.diff = null;
-  wsRenderViewer();
-  try {
-    const res = await api(`/api/sessions/${wsState.sid}/workspace/file?path=${encodeURIComponent(path)}`);
-    wsState.file = Object.assign({ path }, res);
-    wsState.file.loading = false;
-  } catch (err) {
-    wsState.file = { path, name: path.split('/').pop(), error: err.message || String(err) };
+  const existing = wsState.tabs.find((t) => t.type === 'file' && t.path === path);
+  if (existing) {
+    wsActivateTab(existing.id);
+    // 行号要在激活之后写：wsActivateTab 会先把当前活动标签的旧状态存回去。
+    if (line) {
+      existing.line = line;
+      wsState.line = line;
+      wsSaveActiveFileState();
+      wsRenderViewer();
+    }
+    return;
   }
-  wsRenderViewer();
+  const tab = wsFileTab(path, line);
+  wsDropStartTab();
+  // 消息里的文件链接可能从开始页直接打开：顺手把文件树首页垫在后面，
+  // 关掉文件标签还能回到文件树。
+  wsHomeTab();
+  wsState.tabs.push(tab);
+  wsActivateTab(tab.id);
+  await wsLoadFile(tab);
 }
 
 // wsOpenPath 按**绝对路径**打开工作区里的文件（消息里的文件链接走这条）。
@@ -578,11 +1023,13 @@ async function wsShowDiff() {
   if (wsState.mode === 'diff') {
     wsState.mode = 'preview';
     wsState.diff = null;
+    wsSaveActiveFileState();
     wsRenderViewer();
     return;
   }
   wsState.mode = 'diff';
   wsState.diff = { loading: true };
+  wsSaveActiveFileState();
   wsRenderViewer();
   try {
     const res = await api(`/api/sessions/${wsState.sid}/workspace/diff?path=${encodeURIComponent(file.path)}`);
@@ -590,18 +1037,21 @@ async function wsShowDiff() {
   } catch (err) {
     wsState.diff = { error: err.message || String(err) };
   }
+  wsSaveActiveFileState();
   wsRenderViewer();
 }
 
 // 重新拉一次当前文件（agent 改完文件后按一下就能看到新的）。
 async function wsRefreshCurrentFile(silent) {
+  if (!wsState.open) return;
   const file = wsState.file;
   if (!file || !file.path || file.loading || file.error) return;
   const before = file.content;
   try {
     const res = await api(`/api/sessions/${wsState.sid}/workspace/file?path=${encodeURIComponent(file.path)}`);
     const changed = res.content !== before;
-    wsState.file = Object.assign({ path: file.path }, res);
+    wsState.file = Object.assign({ path: file.path, name: file.name }, res);
+    wsSaveActiveFileState();
     if (changed || !silent) wsRenderViewer();
   } catch (_) {
     if (!silent) wsRenderViewer();
@@ -719,6 +1169,49 @@ function wsInit() {
 
   const close = $('#ws-close');
   if (close) close.onclick = () => wsToggle(false);
+
+  // 标签页：点标签切换，点 × 关闭；中键也关（浏览器标签习惯）。
+  const tabs = $('#ws-tabs');
+  if (tabs) {
+    tabs.onclick = (ev) => {
+      const x = ev.target.closest('.ws-tab-close');
+      if (x) {
+        ev.stopPropagation();
+        const el = x.closest('.ws-tab');
+        if (el) wsCloseTab(el.dataset.id);
+        return;
+      }
+      const el = ev.target.closest('.ws-tab');
+      if (el) wsActivateTab(el.dataset.id);
+    };
+    tabs.addEventListener('auxclick', (ev) => {
+      if (ev.button !== 1) return;
+      const el = ev.target.closest('.ws-tab');
+      if (el) { ev.preventDefault(); wsCloseTab(el.dataset.id); }
+    });
+  }
+
+  const newBtn = $('#ws-tab-new');
+  if (newBtn) {
+    newBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      // + 不再弹菜单：先回到开始页，选一张卡片后开始页被对应标签替换。
+      wsShowStartPage();
+    };
+  }
+
+  // 开始页的三个入口：工作区文件 / 新建终端 / 浏览器。
+  const startView = $('#ws-start-view');
+  if (startView) {
+    startView.onclick = (ev) => {
+      const card = ev.target.closest('[data-start]');
+      if (!card) return;
+      const kind = card.dataset.start;
+      if (kind === 'files') wsOpenFilesTab();
+      else if (kind === 'term') wsNewTerminalTab();
+      else if (kind === 'browser') wsOpenBrowserTab();
+    };
+  }
 
   const source = $('#ws-source');
   if (source) {

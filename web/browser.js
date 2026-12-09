@@ -1,9 +1,9 @@
 // Browser panel and Settings toggle for the AgentDeck browser PoC.
+// The live view is now one tab of the unified workspace panel (workspace.js).
 // Frames arrive on a dedicated SSE endpoint; input goes back over POST. The
 // global session event stream never carries browser frames.
 (() => {
   const $ = (sel) => document.querySelector(sel);
-  const panel = $('#browser-panel');
   const canvas = $('#browser-canvas');
   const ctx = canvas.getContext('2d');
   const address = $('#browser-address');
@@ -14,6 +14,7 @@
   let control = 'agent';
   let pendingFrame = null;
   let decoding = false;
+  let browserActive = false;
 
   function activeSessionId() {
     try {
@@ -118,18 +119,23 @@
     };
   }
 
-  function openBrowserPanel() {
-    panel.classList.add('open');
-    document.body.classList.add('browser-open');
-    connectBrowser();
-  }
-
   function closeBrowserPanel() {
-    panel.classList.remove('open');
-    document.body.classList.remove('browser-open');
+    browserActive = false;
     if (source) { source.close(); source = null; }
     currentId = '';
   }
+
+  // Called by the workspace panel when the browser tab gains/loses focus.
+  // Keeping the stream open while hidden would decode JPEG frames for nothing.
+  window.browserTabSetActive = function (on) {
+    if (on) {
+      if (browserActive && source) return;
+      browserActive = true;
+      if (currentId !== activeSessionId() || !source) connectBrowser();
+    } else if (browserActive) {
+      closeBrowserPanel();
+    }
+  };
 
   // ---------- input ----------
 
@@ -278,15 +284,10 @@
   $('#browser-forward').onclick = async () => { if (await ensureHuman()) sendInput({ type: 'history', delta: 1 }); };
   $('#browser-reload').onclick = async () => { if (await ensureHuman()) sendInput({ type: 'reload' }); };
   $('#browser-take').onclick = () => { if (control === 'human') releaseControl(); else takeControl(); };
-  $('#browser-close').onclick = closeBrowserPanel;
-
-  $('#btn-browser').onclick = () => {
-    if (!panel.classList.contains('open')) openBrowserPanel(); else closeBrowserPanel();
-  };
 
   // Keep the panel in sync with the selected AgentDeck session.
   setInterval(() => {
-    if (!panel.classList.contains('open')) return;
+    if (!browserActive) return;
     const id = activeSessionId();
     if (id !== currentId) connectBrowser();
   }, 700);

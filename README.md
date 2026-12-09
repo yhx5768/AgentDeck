@@ -105,7 +105,7 @@ flowchart TB
 - **流式对话**：SSE 推送，Markdown、代码高亮、工具调用折叠块、token 与花费统计、排队与停止。CLI 开 `partial_messages` 后是逐 token 的打字机效果。
 - **工具卡片**：Bash 终端视图、Read/Write/Edit 的 diff、TodoWrite 检查清单、thinking 折叠块、子代理折叠卡片。
 - **轨迹视图**：把同一份事件流投影成按轮分组的台账，按角色筛选、关键词搜索，点开单条看 summary / preview / raw 三档。
-- **工作区面板**：右侧文件树（懒加载、可筛选、可只看有改动）+ 文件预览（Markdown、代码高亮、图片），改动走 `git diff`。路径严格限制在**当前会话的工作区**内。
+- **工作区面板（多标签页）**：右侧统一面板，右上角只留「搜索 / 工作区」两个图标（浏览器入口收进面板）。默认空态是开始页（工作区文件 / 新建终端 / 浏览器三个入口），**点 `+` 也回到同一个开始页**，选卡片后开始页被对应标签替换；文件树入口本身不算内容（关掉它或只剩它时回到开始页），文件 / 终端 / 浏览器标签都可新建、切换、关闭；文件标签各自记住预览位置，终端在刷新和切会话后能接回同一个 shell。路径严格限制在**当前会话的工作区**内。
 - **使用统计**：五个引擎的会话合并计数，8 个指标 + GitHub 式热力图，增量缓存。
 
 ### 回滚、分叉、回到 TUI
@@ -455,7 +455,7 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | 历史检索（主 Agent） | 长会话默认只加载最近 N 轮（`main_agent.history_rounds`，缺省 100），更早的按「加载更多」从归档翻页；本地 SQLite FTS5 全文索引（BM25，无模型/embedding 依赖）支持按角色、时间范围检索 user/assistant/peer 文本与工具名/命令摘要，结果带 snippet/轮次并可跳转定位。索引可随时删了重建，也可由主 Agent 通过 `search_session_history` MCP 工具查询。 |
 | 使用统计 | 五个引擎的会话合并计数（页面上标出各自的会话数）：8 个指标 + GitHub 式热力图，按日按模型看 tokens 构成。增量缓存——首次全量扫描较慢，之后秒回。qoder 的 `usage` 不上报 token（计费走 credits），所以它的 token 类指标无意义，消息数/工具数/活跃天数仍准。 |
 | 本地文件与图片预览 | 点击消息里的本地文件链接（如 `/path/to/file.md:12`）直接开右侧工作区面板并定位到那一行（工作区外退回旧的预览浮层）。模型回复里的 `![](/abs/path.png)` 经 `/api/image` 代理显示，同样限制在会话工作区内。 |
-| 工作区面板 | 右侧文件区（照 Codex 桌面端布局）：文件树懒加载、可筛选、可只看有改动的文件；预览支持 Markdown、代码高亮、图片，带面包屑与「显示更改 / 查看源代码 / 刷新 / 用系统默认程序打开」。全部路径严格限制在当前会话的工作区内。 |
+| 工作区面板 | 右侧统一面板，多标签页。默认空态是开始页（工作区文件 / 新建终端 / 浏览器三个入口），点右上角 `+` 也回到同一个开始页，选卡片后开始页被对应标签替换；文件树入口本身可关闭，只剩它时回到开始页；右上角聊天栏只保留搜索与工作区两个图标。文件树 + 文件预览（Markdown、代码高亮、图片，带面包屑与「显示更改 / 查看源代码 / 刷新 / 用系统默认程序打开」）、终端（每标签一个 PTY，跑在会话工作区里；刷新 / 切会话后能接回原来的 shell 与输出）、浏览器实时画面。文件树懒加载、可筛选、可只看有改动的文件；标签可新建、切换、关闭，按会话记住。全部文件路径严格限制在当前会话的工作区内。 |
 | 全局待办备忘 | 与单个会话无关的 checklist，存在服务端 `data/notes.json`，换设备 / 重启都不丢。 |
 | 任务完成通知 | 任务跑完（或出错）时弹系统横幅 + 提示音，点击直达对应会话。可在侧栏「设置」里分别开关，配置跟着浏览器走。 |
 | TUI 与 Web 自由切换 | 每个会话都有 session id，点「resume」复制命令即可回到 TUI 继续跟进。 |
@@ -528,6 +528,12 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | GET | `/api/sessions/{id}/workspace/status` | 工作区面板：git 改动清单（给文件树打标记） |
 | GET | `/api/sessions/{id}/workspace/diff?path=` | 工作区面板：某个文件的 git diff（未跟踪文件按新增返回） |
 | POST | `/api/sessions/{id}/workspace/open` | 工作区面板：用系统默认程序打开文件 `{path}` |
+| POST | `/api/sessions/{id}/terminal` | 工作区终端：在会话工作区里起一个 shell，返回 `{id,title,shell,cwd}` |
+| GET | `/api/sessions/{id}/terminals` | 工作区终端：列本会话还活着的终端（刷新后重连用） |
+| GET | `/api/sessions/{id}/terminal/{tid}/stream` | 工作区终端：SSE 输出（回放 ring buffer + 增量，退出发 `exit`） |
+| POST | `/api/sessions/{id}/terminal/{tid}/input` | 工作区终端：键盘输入 `{data}` |
+| POST | `/api/sessions/{id}/terminal/{tid}/resize` | 工作区终端：窗口尺寸 `{cols,rows}` |
+| DELETE | `/api/sessions/{id}/terminal/{tid}` | 工作区终端：结束 shell 及其子进程 |
 
 </details>
 
@@ -538,6 +544,7 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 - **鉴权**：所有 API 与 SSE 接口都需要 `gateway_token`，支持 `Authorization: Bearer <token>` 或 `?token=` 查询参数；比较用常量时间算法。
 - **文件与图片**：`/api/files` 只允许读**位于任一会话工作区（cwd）内**的文件，并 `EvalSymlinks` 解析真实路径，防软链接与 `..` 穿越；只读、上限 2 MiB、拒二进制。`/api/image` 是它的孪生口子，额外要求扩展名在图片白名单（不含 svg）、≤10 MiB、带 `nosniff`。
 - **工作区面板**：比 `/api/files` 更严——锚在**当前会话**的 cwd，只收相对路径，`..` 段、绝对路径与符号链接逃逸一律拒绝。`open` 是唯一有副作用的接口，只由用户点按钮触发。
+- **工作区终端**：`/api/sessions/{id}/terminal*` 全部在 `gateway_token` 鉴权之后，终端只能操作**本会话**的 PTY（终端 id 与 session id 绑定，跨会话一律 404）。shell 以服务端进程用户的权限、在会话工作区里运行，**不做额外沙箱**——它和 Agent 自己的 Bash 工具是同一层信任。**别把端口直接暴露在公网**；终端标签页是给人用的，不是给外部访客的。
 - **上传图片**：`/api/sessions/{id}/uploads/{name}` 只服务**本会话**的上传目录，文件名去分隔符、`EvalSymlinks` 后仍须在目录内，同样走图片白名单与 10 MiB 上限。
 - **HTML 沙箱**：渲染 iframe 不带 `allow-same-origin`，页面碰不到宿主 DOM、localStorage 或带凭据的同源接口。
 - **凭据**：`data/settings/*.json` 含端点凭据，权限 0600，env 值不下发前端；公开分享的产物只存 token 哈希。

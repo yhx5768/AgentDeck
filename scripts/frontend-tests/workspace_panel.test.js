@@ -131,6 +131,7 @@ async function api(url) {
 }
 ${grabConst('WS_OPEN_KEY')}
 ${grabConst('WS_WIDTH_KEY')}
+${grabConst('WS_TABS_KEY')}
 ${grabConst('wsState')}
 ${grabConst('WS_CODE_EXT')}
 ${grabConst('WS_IMAGE_EXT')}
@@ -149,6 +150,31 @@ ${grabFn('wsScheduleSearch')}
 ${grabFn('wsClearFilter')}
 ${grabFn('wsLoadDir')}
 ${grabFn('wsToggleDir')}
+${grabFn('wsNewId')}
+${grabFn('wsStartTab')}
+${grabFn('wsDropStartTab')}
+${grabFn('wsHomeTab')}
+${grabFn('wsFindTab')}
+${grabFn('wsActiveTabObj')}
+${grabFn('wsTabKey')}
+${grabFn('wsTabIcon')}
+${grabFn('wsTabLabel')}
+${grabFn('wsRenderTabs')}
+${grabFn('wsApplyTabFileState')}
+${grabFn('wsSaveActiveFileState')}
+${grabFn('wsSyncViews')}
+${grabFn('wsActivateTab')}
+${grabFn('wsCloseTab')}
+${grabFn('wsOpenFilesTab')}
+${grabFn('wsShowStartPage')}
+${grabFn('wsOpenBrowserTab')}
+${grabFn('wsNewTerminalTab')}
+${grabFn('wsEnsureTabs')}
+${grabFn('wsSaveTabs')}
+${grabFn('wsRestoreTabsFromStorage')}
+${grabFn('wsSwitchSessionTabs')}
+${grabFn('wsFileTab')}
+${grabFn('wsLoadFile')}
 ${grabFn('wsOpenFile')}
 ${grabFn('wsRenderViewer')}
 ${grabFn('wsAppendNote')}
@@ -166,7 +192,7 @@ ${grabFn('wsTreeCollapsed')}
 ${grabFn('wsDownloadURL')}
 ${grabFn('wsDownload')}
 ${grabFn('wsInitTips')}
-window.__ws = { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsToggle, wsTreeCollapsed, wsInitTips, wsSearchNow, wsDownloadURL };
+window.__ws = { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsToggle, wsTreeCollapsed, wsInitTips, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage };
 `;
 
 const dom = new JSDOM(
@@ -200,7 +226,7 @@ win.__treeRoot = TREE_ROOT;
 win.__treeDocs = TREE_DOCS;
 win.__search = SEARCH_HITS;
 win.eval(setup);
-const { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsTreeCollapsed, wsSearchNow, wsDownloadURL } = win.__ws;
+const { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsTreeCollapsed, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage } = win.__ws;
 const $ = (sel) => win.document.querySelector(sel);
 const rows = () => [...win.document.querySelectorAll('#ws-tree .ws-row')].map((r) => r.dataset.path);
 
@@ -358,6 +384,145 @@ test('悬浮图标按钮会弹出说明（真的跑一次 mouseover）', async (
   btn.dispatchEvent(new win.MouseEvent('mouseout', { bubbles: true, relatedTarget: win.document.body }));
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(tip.style.display, 'none', '移开后 tooltip 应隐藏');
+});
+
+test('多标签：每个文件一个标签，重复打开复用，关闭后回到相邻标签', async () => {
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.sid = 's1';
+  wsState.root = '/tmp/wsdemo';
+  wsState.open = true;
+  wsEnsureTabs();
+  assert.strictEqual(wsState.tabs.length, 1);
+  assert.strictEqual(wsState.tabs[0].type, 'start', '首次打开应停在开始页');
+
+  await wsOpenFile('docs/notes.md');
+  assert.ok(!wsState.tabs.some((t) => t.type === 'start'), '打开文件后开始页应被替换');
+  await wsOpenFile('README.md');
+  assert.strictEqual(wsState.tabs.filter((t) => t.type === 'file').length, 2,
+    '两个文件应各占一个标签');
+  assert.strictEqual(wsActiveTabObj().path, 'README.md', '新打开的文件应成为活动标签');
+
+  await wsOpenFile('docs/notes.md');
+  assert.strictEqual(wsState.tabs.filter((t) => t.type === 'file').length, 2,
+    '同一路径重复打开应复用已有标签，不该再开一个');
+  assert.strictEqual(wsActiveTabObj().path, 'docs/notes.md');
+
+  const notes = wsState.tabs.find((t) => t.path === 'docs/notes.md');
+  const readme = wsState.tabs.find((t) => t.path === 'README.md');
+  wsCloseTab(readme.id);
+  assert.ok(!wsState.tabs.some((t) => t.id === readme.id), '关闭后标签应从集合里移除');
+  assert.strictEqual(wsState.activeTab, notes.id, '关掉当前标签后应切到相邻标签');
+  assert.strictEqual(wsState.file.path, 'docs/notes.md', '活动标签的文件状态要跟着恢复');
+});
+
+test('终端 / 浏览器标签：新建、复用与关闭', () => {
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.sid = 's1';
+  wsState.open = true;
+  wsEnsureTabs();
+
+  wsNewTerminalTab();
+  const term = wsState.tabs.find((t) => t.type === 'term');
+  assert.ok(term, '应创建一个终端标签');
+  assert.strictEqual(wsActiveTabObj().type, 'term');
+
+  wsOpenBrowserTab();
+  wsOpenBrowserTab();
+  assert.strictEqual(wsState.tabs.filter((t) => t.type === 'browser').length, 1,
+    '浏览器标签应复用，不该重复创建');
+  assert.strictEqual(wsActiveTabObj().type, 'browser');
+
+  wsCloseTab(term.id);
+  assert.ok(!wsState.tabs.some((t) => t.id === term.id), '终端标签可以关闭');
+  assert.strictEqual(wsActiveTabObj().type, 'browser', '关掉非活动标签不应切走');
+
+  wsCloseTab(wsState.tabs.find((t) => t.type === 'browser').id);
+  assert.strictEqual(wsActiveTabObj().type, 'start', '全部内容关掉后应回到开始页');
+});
+
+test('开始页三个入口：工作区文件 / 新建终端 / 浏览器', () => {
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.sid = 's1';
+  wsState.open = true;
+  wsEnsureTabs();
+  assert.strictEqual(wsActiveTabObj().type, 'start');
+
+  wsOpenFilesTab();
+  assert.strictEqual(wsActiveTabObj().type, 'files', '工作区文件入口应打开文件树首页');
+  assert.ok(!wsState.tabs.some((t) => t.type === 'start'), '开始页应让位给内容标签');
+
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsEnsureTabs();
+  wsNewTerminalTab();
+  assert.strictEqual(wsActiveTabObj().type, 'term', '新建终端入口应打开终端标签');
+
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsEnsureTabs();
+  wsOpenBrowserTab();
+  assert.strictEqual(wsActiveTabObj().type, 'browser', '浏览器入口应打开浏览器标签');
+});
+
+test('+ 先回到开始页；选择后开始页被替换，已有标签保留', () => {
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.sid = 's1';
+  wsState.open = true;
+  wsEnsureTabs();
+  wsNewTerminalTab();
+  const term = wsActiveTabObj();
+  assert.strictEqual(term.type, 'term');
+
+  wsShowStartPage();
+  assert.strictEqual(wsActiveTabObj().type, 'start', '+ 应切到开始页');
+  assert.strictEqual(wsState.tabs.filter((t) => t.type === 'start').length, 1,
+    '开始页只应有一个');
+  assert.ok(wsState.tabs.some((t) => t.id === term.id), '已有标签不能被 + 丢掉');
+
+  // 再点一次 + 仍只激活同一个开始页。
+  wsShowStartPage();
+  assert.strictEqual(wsState.tabs.filter((t) => t.type === 'start').length, 1);
+
+  wsNewTerminalTab();
+  assert.ok(!wsState.tabs.some((t) => t.type === 'start'), '选择后开始页应被替换掉');
+  assert.ok(wsState.tabs.some((t) => t.id === term.id), '已有终端标签应保留');
+  assert.strictEqual(wsActiveTabObj().type, 'term');
+
+  // 已有内容标签时，开始页的 × 也能关掉（回到前一个内容标签）。
+  wsShowStartPage();
+  const startId = wsActiveTabObj().id;
+  wsCloseTab(startId);
+  assert.strictEqual(wsActiveTabObj().type, 'term', '关掉开始页应回到内容标签');
+});
+
+test('文件标签可关闭；最后关掉内容回到开始页', () => {
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.sid = 's1';
+  wsState.open = true;
+  wsEnsureTabs();
+  wsOpenFilesTab();
+  const files = wsActiveTabObj();
+  assert.strictEqual(files.type, 'files', '工作区文件入口应打开文件标签');
+  wsCloseTab(files.id);
+  assert.strictEqual(wsActiveTabObj().type, 'start', '文件标签关掉后应回到开始页');
+});
+
+test('只保存了文件标签（没有内容）时，按空态恢复成开始页', () => {
+  const key = 'cc-webui:ws-tabs:v2:s1';
+  win.localStorage.setItem(key, JSON.stringify({ tabs: [{ type: 'files' }], active: 'files:' }));
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.sid = 's1';
+  wsState.open = true;
+  wsRestoreTabsFromStorage('s1');
+  assert.strictEqual(wsActiveTabObj().type, 'start',
+    '只有文件树入口不算内容，默认应显示开始页');
+  win.localStorage.removeItem(key);
 });
 
 // CommonJS 文件里不能混顶层 await：整个跑一遍包进 async main。

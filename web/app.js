@@ -716,6 +716,7 @@ function renderIcons(root) {
     'message-circle-question', // 待回答 toast 的问号图标（§11，一直漏了，白名单外的 data-lucide 会渲染成空壳）
     'sliders-horizontal',
     'scroll-text', // 角色提示编辑器入口（composer 左下）
+    'compass', // 工作区开始页
   ];
   // lucide 自动 kebab→Pascal，所以 icons map 的 key 也用 PascalCase
   const toPascal = (s) =>

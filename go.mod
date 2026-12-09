@@ -5,6 +5,7 @@ go 1.22.2
 require (
 	github.com/chromedp/cdproto v0.0.0-20241003230502-a4a8f7c660df
 	github.com/chromedp/chromedp v0.10.1
+	github.com/creack/pty v1.1.21
 	gopkg.in/yaml.v3 v3.0.1
 )
 

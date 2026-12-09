@@ -212,6 +212,11 @@ type Server struct {
 	httpMu  sync.Mutex
 	httpSrv *http.Server
 
+	// termMgr owns the workspace panel's PTY-backed terminals (see
+	// terminal.go). Lazy because tests build a Server literal without New.
+	termMu  sync.Mutex
+	termMgr *terminalManager
+
 	// sched* own the scheduled-prompt store (<data_dir>/schedules.json) and the
 	// background tick loop started by Run. The store is lazy because tests build
 	// a Server literal without New.
@@ -368,6 +373,13 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/sessions/{id}/browser/status", s.auth(s.handleBrowserSessionStatus))
 	s.mux.Handle("GET /api/sessions/{id}/browser/stream", s.auth(s.handleBrowserStream))
 	s.mux.Handle("POST /api/sessions/{id}/browser/input", s.auth(s.handleBrowserInput))
+	// Workspace panel terminals: a PTY per tab, seeded in the session's cwd.
+	s.mux.Handle("POST /api/sessions/{id}/terminal", s.auth(s.handleTerminalCreate))
+	s.mux.Handle("GET /api/sessions/{id}/terminals", s.auth(s.handleTerminalList))
+	s.mux.Handle("GET /api/sessions/{id}/terminal/{tid}/stream", s.auth(s.handleTerminalStream))
+	s.mux.Handle("POST /api/sessions/{id}/terminal/{tid}/input", s.auth(s.handleTerminalInput))
+	s.mux.Handle("POST /api/sessions/{id}/terminal/{tid}/resize", s.auth(s.handleTerminalResize))
+	s.mux.Handle("DELETE /api/sessions/{id}/terminal/{tid}", s.auth(s.handleTerminalClose))
 	s.mux.HandleFunc("POST /api/internal/browser/mcp", s.handleInternalBrowserMCP)
 	s.mux.HandleFunc("POST /api/internal/agentdeck/mcp", s.handleInternalAgentdeckMCP)
 	s.mux.Handle("GET /api/claude-sessions", s.auth(s.handleClaudeSessions))
@@ -1407,6 +1419,7 @@ func (s *Server) handleDeleteSession(w http.ResponseWriter, r *http.Request) {
 	if s.browser != nil {
 		s.browser.CloseSession(id)
 	}
+	s.closeSessionTerminals(id)
 	// Uploaded attachments live under data/uploads/<sid>/ — drop them with
 	// the session. Best-effort: the store is the source of truth, a leftover
 	// uploads dir is only wasted space.
@@ -3444,6 +3457,7 @@ func (s *Server) Run() error {
 // the caller can then close the pooled `opencode serve` children cleanly.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.stopScheduler()
+	s.closeAllTerminals()
 	defer s.closeAgentBoardDB()
 	srv := s.httpServer()
 	if srv == nil {
