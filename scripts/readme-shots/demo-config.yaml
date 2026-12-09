@@ -1,0 +1,80 @@
+# Isolated demo config for the English README screenshots (demo-config.yaml so
+# the repo-wide `config.yaml` ignore rule does not swallow it).
+#
+# Never point this at the dogfooding instance (:8321) or its data: the fixture
+# must not contain, and the capture must not leak, anyone's real conversations.
+# Every CLI path is deliberately nonexistent so a seeded `resident: true` can
+# never spawn a real process with real credentials.
+listen: "127.0.0.1:8324"
+gateway_token: "agentdeck-readme-en"
+data_dir: "./data-readme-en"
+default_cwd: "~"
+
+# The fixture creates live pending prompts on purpose; runtime notifications
+# would otherwise enqueue a real turn on the main agent (whose CLI path is
+# deliberately nonexistent).
+main_agent:
+  notify:
+    enabled: false
+
+clis:
+  - name: "claude"
+    kind: "claude"
+    path: "/nonexistent/agentdeck-readme/claude"
+    permission_mode: "default"
+    partial_messages: true
+    args: []
+    env: {}
+
+  - name: "opencode"
+    kind: "opencode"
+    path: "/nonexistent/agentdeck-readme/opencode"
+    args: []
+    env: {}
+
+  - name: "mcode"
+    kind: "mcode"
+    path: "/nonexistent/agentdeck-readme/mcode"
+    args: []
+    env:
+      NODE_OPTIONS: "--max-old-space-size=4096"
+
+  - name: "qoder"
+    kind: "qoder"
+    path: "/nonexistent/agentdeck-readme/qoder"
+    permission_mode: "default"
+    args: []
+    env: {}
+
+  - name: "codex-cli"
+    kind: "codex"
+    path: "/nonexistent/agentdeck-readme/codex"
+    model_provider: "oneapi"
+    args: []
+    env: {}
+
+providers:
+  - name: "anthropic-models"
+    kind: "claude"
+    models:
+      - name: "deepseek-v4.1-flash"
+      - name: "deepseek-v4-pro"
+      - name: "glm-5.3"
+
+  - name: "opencode-go"
+    kind: "opencode"
+    models:
+      - name: "glm-5.3"
+      - name: "deepseek-v4-pro"
+
+  - name: "mcode-minimax"
+    kind: "mcode"
+    models: []
+
+  - name: "qoder-cn"
+    kind: "qoder"
+    models: []
+
+  - name: "codex"
+    kind: "codex"
+    models: []

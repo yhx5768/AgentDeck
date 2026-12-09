@@ -1,0 +1,12 @@
+{
+  "name": "agentdeck-readme-shots",
+  "private": true,
+  "type": "module",
+  "description": "Reproducible English screenshots for README.en.md (isolated demo instance, no real data)",
+  "scripts": {
+    "capture": "node capture.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.64.1"
+  }
+}

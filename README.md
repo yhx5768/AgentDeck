@@ -1,4 +1,8 @@
 <p align="center">
+  <b>中文</b> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
   <img src="docs/images/readme/app-icon.png" width="88" alt="AgentDeck">
 </p>
 
