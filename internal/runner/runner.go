@@ -79,6 +79,11 @@ type Message struct {
 	// the UI renders in the peer bubble. Both ride on the persisted user event.
 	From string `json:"from,omitempty"`
 	Body string `json:"body,omitempty"`
+	// FromSession is the originating session id when the sender is a local
+	// agent session (the MCP proxy knows it via X-CC-Webui-Session). The UI
+	// uses it to resolve the worker by id: `from` is a display address that
+	// can be overridden or renamed, so it is not a stable identity.
+	FromSession string `json:"from_session,omitempty"`
 	// BoardTaskID binds this turn to one AgentDeck board card. It is set only
 	// when a message originates from the board drawer; the server validates
 	// the card before enqueueing. The runner persists it on the user event and
@@ -545,6 +550,9 @@ func (m *Manager) Enqueue(sessionID string, msg Message) error {
 	}
 	if msg.Body != "" {
 		event["body"] = msg.Body
+	}
+	if msg.FromSession != "" {
+		event["from_session"] = msg.FromSession
 	}
 	if msg.BoardTaskID != "" {
 		// Bind the persisted user turn to the card. This is the durable record

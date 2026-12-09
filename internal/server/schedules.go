@@ -138,7 +138,7 @@ func (s *Server) fireSchedule(task *schedule.Task) string {
 	deliver := s.schedDeliver
 	if deliver == nil {
 		deliver = func(from, to, message string) error {
-			_, _, err := s.deliverA2A(from, to, message)
+			_, _, err := s.deliverA2A(from, to, message, "")
 			return err
 		}
 	}

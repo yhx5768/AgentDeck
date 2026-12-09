@@ -25,8 +25,8 @@ function build(doc) {
   const user = (t) => msg('msg-user', '<div class="role-tag">你</div><div class="bubble"></div>').querySelector('.bubble').append(t);
   const text = (t) => msg('msg-assistant', '<div class="bubble"><p></p></div>').querySelector('p').append(t);
   const quiet = () => msg('msg-assistant', '<div class="bubble"><div class="tool-block">Bash</div></div>');
-  const peer = (from, t, ms) => {
-    const m = msg('msg-peer', '<div class="role-tag">⇢ 来自 ' + from + '</div><div class="bubble"></div>', { peerFrom: from, peerTs: iso(ms), peerVia: 'a2a' });
+  const peer = (from, t, ms, sid) => {
+    const m = msg('msg-peer', '<div class="role-tag">⇢ 来自 ' + from + '</div><div class="bubble"></div>', { peerFrom: from, peerTs: iso(ms), peerVia: 'a2a', peerSid: sid || '' });
     m.querySelector('.bubble').append(t);
     return m;
   };
@@ -283,23 +283,187 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   check('点组头「N 项已入需要你」：开第一张卡，不跳队列', J(ev6('__openCards')[2]) === J(['refund', 'perm:p1'])
     && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0, J([ev6('__openCards'), ev6('__showViews'), ev6('__focusItems')]));
 
-  console.log('无 task_id 回退 / 待验收条目');
+  console.log('无 task_id 回退：worker 当前任务卡，最后才去队列');
   ev6(`pa.needs.items = [
     { id: 'blocked:nobind', kind: 'blocked', state: 'open', session_id: 's-pay', title: '等待拍板', created_at: ${Date.now()} },
     { id: 'review:nobind', kind: 'review', state: 'open', session_id: 's-login', title: '待验收', created_at: ${Date.now()} }
   ]`);
   ev6('agentFoldRefresh(); window.__openCards = []; window.__focusItems = []; window.__showViews = [];');
   links6()[0].click();
-  check('条目没有 task_id：链接回退 agentFocusItem（队列定位），不开卡', J(ev6('__focusItems')) === J(['blocked:nobind'])
-    && ev6('__openCards.length') === 0 && ev6('__showViews.length') === 0, J([ev6('__focusItems'), ev6('__openCards'), ev6('__showViews')]));
+  check('条目没有 task_id：回退该 worker 当前任务卡（refund），不直接跳队列',
+    J(ev6('__openCards')) === J([['refund', '']]) && ev6('__showViews.length') === 0
+      && ev6('__focusItems.length') === 0 && ev6('pa.ui.card') === 'refund',
+    J([ev6('__openCards'), ev6('__focusItems'), ev6('__showViews')]));
   f6().querySelector('.pa-fold-h .pa-pill.lk').click();
-  check('组头 chip 同样回退 agentFocusItem，不直接跳队列', J(ev6('__focusItems')) === J(['blocked:nobind', 'blocked:nobind'])
-    && ev6('__openCards.length') === 0 && ev6('__showViews.length') === 0, J(ev6('__focusItems')));
-  ev6(`pa.needs.items = [{ id: 'review:login', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'login', task_title: '登录页改版', task_status: '待验收', title: '登录页改版', created_at: ${Date.now()} }]`);
+  check('组头 chip 同规则回退当前任务卡',
+    J(ev6('__openCards')) === J([['refund', ''], ['refund', '']])
+      && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0,
+    J([ev6('__openCards'), ev6('__focusItems')]));
+  ev6(`pa.needs.items = [{ id: 'review:login', kind: 'review', state: 'open', session_id: 's-login', task_id: 'login', task_title: '登录页改版', task_status: '待验收', title: '登录页改版', created_at: ${Date.now()} }]`);
   ev6('agentFoldRefresh(); window.__openCards = []; window.__focusItems = []; window.__showViews = [];');
   links6()[0].click();
   check('待验收条目也直接开对应卡（不跳队列）', J(ev6('__openCards')) === J([['login', 'review:login']])
     && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0 && ev6('pa.ui.card') === 'login', J(ev6('__openCards')));
+
+  // 同一个 worker 同时挂着已完成旧卡和进行中新卡：回报正文里的 task_id 必须优先，
+  // 不能被 needs 条目（服务端按 session 最近更新绑定的旧卡）带偏。
+  console.log('回报正文 task_id 优先于 worker 维度的旧卡绑定');
+  const staleBoard = sampleBoard();
+  staleBoard.tasks.unshift(
+    { id: 'refund-new', title: '15.88 全量 94 case 三模型分类', full_title: '15.88 全量 94 case 三模型分类', status: '进行中', session: 's-pay', worker: 'w·支付重构', updated_at: '2026-11-13 12:00:00', project: 'P', timeline: [], artifacts: [] },
+    { id: 'refund-old', title: 'Case 快照脚本 + 20 个漏出问题分类报告', full_title: 'Case 快照脚本 + 20 个漏出问题分类报告', status: '已完成', session: 's-pay', worker: 'w·支付重构', updated_at: '2026-11-13 10:00:00', project: 'P', timeline: [], artifacts: [] }
+  );
+  const staleItems = [
+    { id: 'review:refund-old', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'refund-old', task_title: 'Case 快照脚本 + 20 个漏出问题分类报告', task_status: '待验收', title: '旧卡', created_at: Date.now() - 10000 },
+    { id: 'blocked:refund-new', kind: 'blocked', state: 'open', session_id: 's-pay', task_id: 'refund-new', task_title: '15.88 全量 94 case 三模型分类', task_status: '待人工', title: '新卡', created_at: Date.now() - 5000 },
+  ];
+  const starEnv = () => {
+    const e = makeEnv({ api: { '/api/needs-you': () => sampleNeeds(Date.now()), '/api/agent-board': () => staleBoard } });
+    e.ev("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'chat'");
+    e.ev(`state.sessions = ${J(sampleSessions())}; state.agentBoard = ${J(staleBoard)}`);
+    e.ev(`pa.needs.items = ${J(staleItems)}; pa.needs.loaded = true`);
+    e.ev("state.current = state.sessions.find(s => s.main_agent)");
+    e.ev(`window.__openCards = []; window.__focusItems = []; window.__showViews = [];
+agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.push([t, i]); return orig.apply(this, arguments); }; })(agentOpenCard);
+agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
+    return e;
+  };
+
+  // ① 正文带 task_id：点新回报打开新卡，并选中该卡自己的待办（不是旧卡）。
+  const e7 = starEnv();
+  const b7 = build(e7.doc);
+  b7.user('开始');
+  b7.peer('w·支付重构', '【进度】新任务已开工 task_id=refund-new', T0 + 1000);
+  e7.ev('agentFoldNow()');
+  const f7 = () => e7.doc.querySelector('#messages > .pa-fold.a2a-in');
+  f7().querySelector('.pa-rep .lk').click();
+  check('点新回报打开它正文里的卡（refund-new / blocked:refund-new），不是旧卡',
+    J(e7.ev('__openCards')) === J([['refund-new', 'blocked:refund-new']])
+      && e7.ev('__showViews.length') === 0 && e7.ev('pa.ui.card') === 'refund-new',
+    J([e7.ev('__openCards'), e7.ev('pa.ui.card')]));
+  f7().querySelector('.pa-fold-h .pa-pill.lk').click();
+  check('组头 chip 也按本组回报的 task_id 开新卡',
+    J(e7.ev('__openCards')) === J([['refund-new', 'blocked:refund-new'], ['refund-new', 'blocked:refund-new']]),
+    J(e7.ev('__openCards')));
+  // ② 正文 task_id 在队列里没有对应条目：仍按正文开卡（itemId 为空）。
+  e7.ev(`pa.needs.items = ${J([staleItems[0]])}; window.__openCards = []; window.__focusItems = [];`);
+  e7.ev('agentFoldRefresh()');
+  f7().querySelector('.pa-rep .lk').click();
+  check('正文 task_id 无对应待办时仍开这张卡（不带队列条目）',
+    J(e7.ev('__openCards')) === J([['refund-new', '']]) && e7.ev('__focusItems.length') === 0,
+    J([e7.ev('__openCards'), e7.ev('__focusItems')]));
+
+  // ③ 正文没写 task_id：回退 worker 当前在做的卡（进行中 refund-new），不是已完成旧卡。
+  const e8 = starEnv();
+  const b8 = build(e8.doc);
+  b8.user('开始');
+  b8.peer('w·支付重构', '【进度】刚跑完一批', T0 + 1000);
+  e8.ev('agentFoldNow()');
+  e8.doc.querySelector('#messages > .pa-fold.a2a-in .pa-rep .lk').click();
+  check('正文没有 task_id：回退当前进行中的卡（refund-new），不选已完成旧卡',
+    J(e8.ev('__openCards')) === J([['refund-new', 'blocked:refund-new']]) && e8.ev('pa.ui.card') === 'refund-new',
+    J([e8.ev('__openCards'), e8.ev('pa.ui.card')]));
+  // ④ 连当前卡都没有绑定时，才退回旧行为：队列定位。
+  const e9 = starEnv();
+  e9.ev("state.agentBoard = { tasks: [] }; pa.needs.items = " + J([staleItems[0]]));
+  const b9 = build(e9.doc);
+  b9.user('开始');
+  b9.peer('w·支付重构', '【进度】没有绑定卡的回报', T0 + 1000);
+  e9.ev('agentFoldNow()');
+  e9.doc.querySelector('#messages > .pa-fold.a2a-in .pa-rep .lk').click();
+  check('消息和 worker 都没有卡时才回退 agentFocusItem',
+    J(e9.ev('__focusItems')) === J(['review:refund-old']) && e9.ev('__openCards.length') === 0,
+    J([e9.ev('__focusItems'), e9.ev('__openCards')]));
+
+  // 行级入口：卡不在「需要你」里，只要正文有 task_id，行上仍有「查看卡片 →」。
+  console.log('回报行级「查看卡片」：不依赖 needs 队列');
+  const e10 = makeEnv({ api: { '/api/needs-you': () => ({ items: [], counts: { all: 0 } }), '/api/agent-board': () => sampleBoard() } });
+  e10.ev("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'chat'");
+  e10.ev(`state.sessions = ${J(sampleSessions())}; state.agentBoard = ${J(sampleBoard())}`);
+  e10.ev('pa.needs.items = []; pa.needs.loaded = true');
+  e10.ev("state.current = state.sessions.find(s => s.main_agent)");
+  e10.ev(`window.__openCards = []; window.__focusItems = [];
+agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.push([t, i]); return orig.apply(this, arguments); }; })(agentOpenCard);
+agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
+  const b10 = build(e10.doc);
+  b10.user('开始');
+  b10.peer('w·支付重构', '【进度】回调幂等键已加 task_id=refund', T0 + 1000);
+  e10.ev('agentFoldNow()');
+  const f10 = () => e10.doc.querySelector('#messages > .pa-fold.a2a-in');
+  check('不在 needs 队列：没有「已入需要你」chip，但有「查看卡片 →」',
+    !f10().querySelector('.pa-pill.lk') && f10().querySelector('.pa-rep .lk').textContent === '查看卡片 →',
+    f10().querySelector('.pa-fold-h').textContent);
+  f10().querySelector('.pa-rep .lk').click();
+  check('点「查看卡片 →」按正文 task_id 打开卡（不依赖队列）',
+    J(e10.ev('__openCards')) === J([['refund', '']]) && e10.ev('__focusItems.length') === 0
+      && e10.ev('pa.ui.card') === 'refund' && e10.ev('pa.view') === 'chat',
+    J([e10.ev('__openCards'), e10.ev('__focusItems'), e10.ev('pa.ui.card')]));
+
+  // worker 显示名与 session 注册名不一致：靠 from_session / task_id 绑定的 session id 关联。
+  console.log('显示名不一致：按 session id 关联回报与待办');
+  const reportSess = { id: 's-report', name: 'AgentDeck-回报卡抽屉', peer_name: 'AgentDeck-回报卡抽屉',
+    status: { running: false, queued: 0 }, cwd: '/w/s-report', engine: 'claude' };
+  const reportBoard = { tasks: sampleBoard().tasks.concat([{
+    id: 'report-card', title: '回报修复验收', full_title: '回报修复验收', status: '待验收',
+    session: 's-report', worker: 'AgentDeck-回报卡抽屉', updated_at: '2026-11-13 13:00:00', project: 'P', timeline: [], artifacts: [],
+  }]) };
+  const reportItem = { id: 'review:report-card', kind: 'review', state: 'open', session_id: 's-report',
+    task_id: 'report-card', task_title: '回报修复验收', task_status: '待验收', title: '回报修复验收', created_at: Date.now() };
+  const reportEnv = (withSid) => {
+    const e = makeEnv({ api: { '/api/needs-you': () => ({ items: [reportItem], counts: { all: 1 } }), '/api/agent-board': () => reportBoard } });
+    e.ev("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'chat'");
+    e.ev(`state.sessions = ${J(sampleSessions().concat([reportSess]))}; state.agentBoard = ${J(reportBoard)}`);
+    e.ev(`pa.needs.items = ${J([reportItem])}; pa.needs.loaded = true`);
+    e.ev("state.current = state.sessions.find(s => s.main_agent)");
+    e.ev(`window.__openCards = [];
+agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.push([t, i]); return orig.apply(this, arguments); }; })(agentOpenCard);`);
+    const b = build(e.doc);
+    b.user('开始');
+    b.peer('AgentDeck-report-wrong-task', '【回报】已修复，等验收 task_id=report-card', T0 + 1000, withSid ? 's-report' : '');
+    e.ev('agentFoldNow()');
+    return { e, b };
+  };
+  const rLive = reportEnv(true);
+  const rfLive = () => rLive.e.doc.querySelector('#messages > .pa-fold.a2a-in');
+  check('显示名不同、from_session 匹配：出现「已入需要你」chip',
+    !!rfLive().querySelector('.pa-pill.lk') && /1 项已入/.test(rfLive().querySelector('.pa-fold-h').textContent),
+    rfLive().querySelector('.pa-fold-h').textContent);
+  rfLive().querySelector('.pa-rep .lk').click();
+  check('点 chip 打开新卡并选中其待办（session id 映射）',
+    J(rLive.e.ev('__openCards')) === J([['report-card', 'review:report-card']])
+      && rLive.e.ev('pa.ui.card') === 'report-card', J(rLive.e.ev('__openCards')));
+  const rReplay = reportEnv(false);
+  const rfReplay = () => rReplay.e.doc.querySelector('#messages > .pa-fold.a2a-in');
+  check('旧事件没有 from_session：task_id → 卡绑定的 session id 仍能关联出 chip',
+    !!rfReplay().querySelector('.pa-pill.lk'), rfReplay().querySelector('.pa-fold-h').textContent);
+  rfReplay().querySelector('.pa-rep .lk').click();
+  check('旧事件点开也是这张卡', J(rReplay.e.ev('__openCards')) === J([['report-card', 'review:report-card']]),
+    J(rReplay.e.ev('__openCards')));
+
+  // 状态变化 + needs 刷新后，行上的 chip 跟着出现（board SSE / 轮询走 agentRefreshNeeds）。
+  console.log('卡片进入待验收：needs 刷新后 chip 出现');
+  const needsHolder = { value: { items: [], counts: { all: 0 } } };
+  const e11 = makeEnv({ api: { '/api/needs-you': () => needsHolder.value, '/api/agent-board': () => sampleBoard() } });
+  e11.ev("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'chat'");
+  e11.ev(`state.sessions = ${J(sampleSessions())}; state.agentBoard = ${J(sampleBoard())}`);
+  e11.ev('pa.needs.items = []; pa.needs.loaded = true');
+  e11.ev("state.current = state.sessions.find(s => s.main_agent)");
+  const b11 = build(e11.doc);
+  b11.user('开始');
+  b11.peer('w·支付重构', '【进度】任务做完了', T0 + 1000);
+  e11.ev('agentFoldNow()');
+  const f11 = () => e11.doc.querySelector('#messages > .pa-fold.a2a-in');
+  check('刷新前：没有「已入需要你」', !f11().querySelector('.pa-pill.lk') && !f11().querySelector('.pa-rep .lk'));
+  needsHolder.value = { items: [{ id: 'review:refund', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'refund', task_title: '退款链路', task_status: '待验收', title: '退款链路', created_at: Date.now() }], counts: { all: 1 } };
+  await e11.ev('agentRefreshNeeds()');
+  e11.ev('agentFoldRefresh()');
+  check('刷新后 chip 出现，行链接可开卡',
+    !!f11().querySelector('.pa-pill.lk') && /1 项已入/.test(f11().querySelector('.pa-fold-h').textContent)
+      && f11().querySelector('.pa-rep .lk').textContent === '已入「需要你」→',
+    f11().querySelector('.pa-fold-h').textContent);
+
+  const appSrc = fs.readFileSync(path.resolve(__dirname, '../../web/app.js'), 'utf8');
+  check('A2A 事件把 from_session 写进 peer 气泡', /markPeerMsg\(bubble, d\.from, ev\.ts, 'a2a', d\.from_session\)/.test(appSrc));
 
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);

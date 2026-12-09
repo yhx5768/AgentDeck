@@ -153,7 +153,7 @@ func (s *Server) notifyWorker(sessionID, kind string, build func(*store.Session,
 	taskID, _ := task["id"].(string)
 	for _, target := range targets {
 		addr := sessionAddress(target)
-		if _, _, err := s.deliverA2A(incidentFrom, addr, body); err != nil {
+		if _, _, err := s.deliverA2A(incidentFrom, addr, body, ""); err != nil {
 			log.Printf("worker notify %s -> %s: %v", sessionID, addr, err)
 		}
 	}
