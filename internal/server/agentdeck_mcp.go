@@ -179,6 +179,11 @@ func (s *Server) agentdeckSendMessage(sessionID string, args map[string]any) (st
 	// The HTTP handler owns idempotency: it looks up send_id in sendDedup and
 	// returns the first receipt (with duplicate:true) instead of re-delivering.
 	payload := map[string]any{"from": from, "to": to, "message": message}
+	// Carry the caller session id alongside the display address: the UI must
+	// resolve the worker by id (from can be overridden via the tool argument).
+	if sessionID != "" {
+		payload["from_session"] = sessionID
+	}
 	if sendID := strings.TrimSpace(stringArg(args, "send_id")); sendID != "" {
 		payload["send_id"] = sendID
 	}

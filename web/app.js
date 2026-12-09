@@ -7685,13 +7685,26 @@ $('#messages').addEventListener('scroll', () => {
   }
 });
 
-// 入站 peer 气泡的来源信息（发件人 / 时间 / 通道），Personal Agent 的回报折叠按它分组去重。
-function markPeerMsg(bubble, from, ts, via) {
+// 入站 peer 气泡的来源信息（发件人 / 时间 / 通道 / 发送会话 id），Personal Agent
+// 的回报折叠按它分组去重、按 session id 解析 worker。
+let peerNeedsTimer = 0;
+function markPeerMsg(bubble, from, ts, via, sid) {
   const msg = bubble && bubble.parentElement;
   if (!msg) return;
   msg.dataset.peerFrom = from || '';
   msg.dataset.peerTs = ts || '';
   msg.dataset.peerVia = via;
+  msg.dataset.peerSid = sid || '';
+  // 新回报往往伴随卡片状态变化（待人工 / 待验收）：主动补拉一次「需要你」，
+  // 不等 5s 轮询；回放 / 历史不触发。
+  if (via === 'a2a' && !state.replaying && !state.renderingHistory
+      && typeof agentModeOn === 'function' && agentModeOn()) {
+    clearTimeout(peerNeedsTimer);
+    peerNeedsTimer = setTimeout(() => {
+      peerNeedsTimer = 0;
+      if (typeof agentRefreshNeeds === 'function') agentRefreshNeeds();
+    }, 250);
+  }
 }
 
 function addMsg(cls, roleTag, box, ts) {
@@ -9946,7 +9959,7 @@ function renderEvent(ev, box) {
       if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
       const bubble = addMsg('msg-peer', `⇢ 来自 ${escapeHtml(d.from || '另一个会话')}`, box, ev.ts);
       bubble.innerHTML = md(d.body || d.text || '');
-      markPeerMsg(bubble, d.from, ev.ts, 'a2a');
+      markPeerMsg(bubble, d.from, ev.ts, 'a2a', d.from_session);
       return;
     }
     // 如流订阅事件 / 普通私聊群聊：进同一个「N 条如流消息」组（两级折叠）。

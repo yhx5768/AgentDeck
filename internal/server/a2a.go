@@ -60,6 +60,9 @@ func (s *Server) handleA2ASend(w http.ResponseWriter, r *http.Request) {
 		From    string `json:"from"`
 		To      string `json:"to"`
 		Message string `json:"message"`
+		// FromSession is the local sender session id, set by the in-process MCP
+		// proxy (X-CC-Webui-Session). Optional for external HTTP callers.
+		FromSession string `json:"from_session"`
 		// SendID is an optional idempotency key: a retry with the same id (from
 		// the same sender) returns the first delivery's receipt instead of
 		// delivering the message twice.
@@ -87,7 +90,7 @@ func (s *Server) handleA2ASend(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	target, from, err := s.deliverA2A(body.From, body.To, body.Message)
+	target, from, err := s.deliverA2A(body.From, body.To, body.Message, strings.TrimSpace(body.FromSession))
 	if err != nil {
 		status := http.StatusInternalServerError
 		if target == nil {
@@ -113,7 +116,7 @@ func (s *Server) handleA2ASend(w http.ResponseWriter, r *http.Request) {
 // endpoint, the agentdeck MCP send_message tool and the runtime's worker
 // notifications. A nil target (returned alongside the error) means the address
 // did not resolve.
-func (s *Server) deliverA2A(from, to, message string) (*store.Session, string, error) {
+func (s *Server) deliverA2A(from, to, message, fromSession string) (*store.Session, string, error) {
 	target := s.resolveAddress(to)
 	if target == nil {
 		return nil, "", fmt.Errorf("no session with address: %s", to)
@@ -124,10 +127,11 @@ func (s *Server) deliverA2A(from, to, message string) (*store.Session, string, e
 	}
 	text := a2a.Envelope(from, message)
 	if err := s.mgr.Enqueue(target.ID, runner.Message{
-		Text:   text,
-		Source: a2a.Source,
-		From:   from,
-		Body:   message,
+		Text:        text,
+		Source:      a2a.Source,
+		From:        from,
+		Body:        message,
+		FromSession: fromSession,
 	}); err != nil {
 		return target, from, err
 	}

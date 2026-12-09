@@ -121,7 +121,7 @@ function paMakeRow(node) {
   paSeenPeers.add(node);
   if (fresh && !state.renderingHistory && !state.replaying && pa.view !== 'chat') pa.unseen++;
   const row = paEl('div', { class: 'pa-rep' + (sys ? ' sys' : '') + (sysError ? ' is-error' : ''), dataset: {
-    from, ts: String(ts), dk: from + '\x00' + paNorm(paUntag(text)), sysError: sysError ? '1' : '',
+    from, sid: node.dataset.peerSid || '', ts: String(ts), dk: from + '\x00' + paNorm(paUntag(text)), sysError: sysError ? '1' : '',
   } });
   const errIc = sysError ? paEl('span', { class: 'err-ic', title: '系统异常', html: paSvg('alert', 's') }) : null;
   const head = paEl('button', { type: 'button', class: 'pa-rep-h', 'aria-expanded': 'false' },
@@ -349,6 +349,43 @@ function paRowTaskId(row) {
   return m ? m[1].replace(/\.+$/, '') : '';
 }
 
+// 回报行属于哪个 worker：优先事件自带的发送会话 id（A2A 总线写入 from_session，
+// 显示地址可以被发件人覆盖/改名，不能当身份）；其次按地址名，最后按正文 task_id
+// 指向的卡绑定的 session id / worker 名兜底。
+function paRowSession(row) {
+  if (!row) return null;
+  const sid = row.dataset.sid || '';
+  if (sid) {
+    const w = paSessionById(sid);
+    if (w) return w;
+  }
+  const byAddr = paSessionByAddr(row.dataset.from);
+  if (byAddr) return byAddr;
+  const taskId = paRowTaskId(row);
+  if (!taskId) return null;
+  const task = paTaskById(taskId);
+  if (task && task.session) {
+    const w = paSessionById(task.session);
+    if (w) return w;
+  }
+  const it = paItemsOfTask(taskId)[0];
+  if (it && it.session_id) {
+    const w = paSessionById(it.session_id);
+    if (w) return w;
+  }
+  return task && task.worker ? paSessionByAddr(task.worker) : null;
+}
+
+// 某个 worker 的待办：优先按 session id 取；session 解析不出来时退到
+// 这条回报正文指向的卡自己的待办，这样显示名对不上也能出现「已入需要你」。
+function paRowNeedsItems(row) {
+  const w = paRowSession(row);
+  const items = w ? paItemsOfSession(w.id) : [];
+  if (items.length) return items;
+  const taskId = paRowTaskId(row);
+  return taskId ? paItemsOfTask(taskId) : [];
+}
+
 // 在这批待办里找同一张卡的条目，用于把右栏选中项落到对应队列条目。
 function paNeedsItemForTask(items, taskId) {
   if (!taskId) return null;
@@ -366,7 +403,7 @@ function paOpenCardForTask(taskId, item) {
 function paOpenNeedsRow(row, items, fallbackItem) {
   const taskId = paRowTaskId(row);
   if (paOpenCardForTask(taskId, paNeedsItemForTask(items, taskId))) return;
-  const w = row ? paSessionByAddr(row.dataset.from) : null;
+  const w = paRowSession(row);
   const current = w ? paTaskOfSession(w.id) : null;
   if (current && paOpenCardForTask(current.id, paNeedsItemForTask(items, current.id))) return;
   if (fallbackItem && typeof agentFocusItem === 'function') agentFocusItem(fallbackItem.id);
@@ -409,14 +446,24 @@ function paUpdateFold(fold) {
   reports.forEach((r) => lastOf.set(r.dataset.from, r));
   rows.forEach((r) => { const slot = r.querySelector('.lk-slot'); if (slot) slot.textContent = ''; });
   by.forEach((_, from) => {
-    const w = paSessionByAddr(from);
-    const items = w ? paItemsOfSession(w.id) : [];
+    const lastRow = lastOf.get(from);
+    const items = paRowNeedsItems(lastRow);
     if (!items.length) return;
     queued += items.length;
     allQueued.push(...items);
     if (!firstQueued) firstQueued = items[0];
-    const slot = lastOf.get(from).querySelector('.lk-slot');
-    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '已入「需要你」→', onclick: (e) => { e.stopPropagation(); paOpenNeedsRow(lastOf.get(from), items, items[0]); } }));
+    const slot = lastRow.querySelector('.lk-slot');
+    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '已入「需要你」→', onclick: (e) => { e.stopPropagation(); paOpenNeedsRow(lastRow, items, items[0]); } }));
+  });
+  // 行级卡片入口：正文能解析出 task_id 的行，即使这张卡不在「需要你」队列里，
+  // 也给一个明确的「查看卡片 →」；已有「已入需要你」链接的行不重复加。
+  reports.forEach((r) => {
+    const slot = r.querySelector('.lk-slot');
+    if (!slot || slot.childElementCount) return;
+    const taskId = paRowTaskId(r);
+    if (!taskId) return;
+    const item = paNeedsItemForTask(paItemsOfTask(taskId), taskId);
+    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '查看卡片 →', onclick: (e) => { e.stopPropagation(); paOpenCardForTask(taskId, item); } }));
   });
   // 组头状态：组里还有待办 / 回报本身标了受阻、需人工或需确认 → 黄色；
   // 否则普通 / 已完成回报 → 绿色。混合时以「需要你」为准。

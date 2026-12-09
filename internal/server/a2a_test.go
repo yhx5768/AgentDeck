@@ -42,7 +42,7 @@ func TestA2ASendDeliversAsPeerEvent(t *testing.T) {
 	})
 
 	raw, _ := json.Marshal(map[string]any{
-		"from": "worker-1", "to": "mainAgent", "message": "【回报】done",
+		"from": "worker-1", "from_session": "wsess", "to": "mainAgent", "message": "【回报】done",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/a2a/send", bytes.NewReader(raw))
 	w := httptest.NewRecorder()
@@ -71,6 +71,11 @@ func TestA2ASendDeliversAsPeerEvent(t *testing.T) {
 	}
 	if d["from"] != "worker-1" || d["body"] != "【回报】done" {
 		t.Fatalf("from/body = %q/%q", d["from"], d["body"])
+	}
+	// The UI resolves the sender by session id; the display address can be
+	// overridden at send time and is not a stable identity.
+	if d["from_session"] != "wsess" {
+		t.Fatalf("from_session = %q, want wsess", d["from_session"])
 	}
 	// The stored text must be the envelope: the engine echoes it verbatim and
 	// mergeStoredAndClaude dedups the echo by trimmed-text match.
@@ -149,6 +154,13 @@ func TestAgentdeckMCPEndpoint(t *testing.T) {
 	for _, e := range evs {
 		if e.Kind == "user" && strings.Contains(string(e.Data), "hi from mcp") {
 			found = true
+			var d map[string]string
+			if err := json.Unmarshal(e.Data, &d); err != nil {
+				t.Fatalf("unmarshal event: %v", err)
+			}
+			if d["from"] != "mainAgent" || d["from_session"] != "t1" {
+				t.Fatalf("mcp event from/from_session = %q/%q, want mainAgent/t1", d["from"], d["from_session"])
+			}
 		}
 	}
 	if !found {
