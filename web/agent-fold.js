@@ -337,12 +337,50 @@ function paMakeFold(kind) {
   fold.append(head, paEl('div', { class: 'pa-fold-b' }));
   return fold;
 }
-// 点回报组上的「已入需要你」：右栏直接打开对应的看板卡，留在主对话里；
-// 条目没绑定看板卡时退回队列定位（旧行为）。
+// 回报消息正文里的 task_id（worker 回报常写 task_id=…）。折叠行要按「这条
+// 消息指向的卡」打开，而不是按 worker 维度的当前任务——同一 worker 可能挂着
+// 一张已完成旧卡和一张正在做的新卡，后者才是这条回报的主题。
+const PA_TASK_ID_RE = /(?:^|[^\w])task[_-]?id\s*[=:：]\s*["'`]?([A-Za-z0-9][A-Za-z0-9._-]*)/i;
+function paRowTaskId(row) {
+  if (!row) return '';
+  const bubble = row.querySelector('.pa-rep-b .bubble') || row.querySelector('.pa-rep-b');
+  const text = bubble ? bubble.textContent : '';
+  const m = PA_TASK_ID_RE.exec(text);
+  return m ? m[1].replace(/\.+$/, '') : '';
+}
+
+// 在这批待办里找同一张卡的条目，用于把右栏选中项落到对应队列条目。
+function paNeedsItemForTask(items, taskId) {
+  if (!taskId) return null;
+  return (items || []).find((i) => i.task_id === taskId) || null;
+}
+
+function paOpenCardForTask(taskId, item) {
+  if (!taskId || typeof agentOpenCard !== 'function') return false;
+  agentOpenCard(taskId, item ? item.id : '');
+  return true;
+}
+
+// 点某条回报上的「已入需要你」：优先用该条消息正文里的 task_id；消息没写就
+// 回退这个 worker 当前在做的卡（未完成、最近更新）；再没有才退回队列定位。
+function paOpenNeedsRow(row, items, fallbackItem) {
+  const taskId = paRowTaskId(row);
+  if (paOpenCardForTask(taskId, paNeedsItemForTask(items, taskId))) return;
+  const w = row ? paSessionByAddr(row.dataset.from) : null;
+  const current = w ? paTaskOfSession(w.id) : null;
+  if (current && paOpenCardForTask(current.id, paNeedsItemForTask(items, current.id))) return;
+  if (fallbackItem && typeof agentFocusItem === 'function') agentFocusItem(fallbackItem.id);
+}
+
+// 组头的「N 项已入需要你」：按本组第一条回报解析卡片，与行链接同一规则。
+function paOpenNeedsHead(firstReport, allItems, fallbackItem) {
+  paOpenNeedsRow(firstReport, allItems, fallbackItem);
+}
+
+// 兼容旧入口：队列条目自带 task_id 时开卡，否则退回队列定位。
 function paOpenNeedsItem(item) {
   if (!item) return;
-  if (item.task_id && typeof agentOpenCard === 'function') agentOpenCard(item.task_id, item.id);
-  else if (typeof agentFocusItem === 'function') agentFocusItem(item.id);
+  if (!paOpenCardForTask(item.task_id, item) && typeof agentFocusItem === 'function') agentFocusItem(item.id);
 }
 // 重算一组的头部：去重、计数、worker chip、已入「需要你」。
 function paUpdateFold(fold) {
@@ -366,6 +404,7 @@ function paUpdateFold(fold) {
   // 最后一条回报上放链接——更早的回报未必是这些待办的起因。
   let queued = 0;
   let firstQueued = null;
+  const allQueued = [];
   const lastOf = new Map();
   reports.forEach((r) => lastOf.set(r.dataset.from, r));
   rows.forEach((r) => { const slot = r.querySelector('.lk-slot'); if (slot) slot.textContent = ''; });
@@ -374,9 +413,10 @@ function paUpdateFold(fold) {
     const items = w ? paItemsOfSession(w.id) : [];
     if (!items.length) return;
     queued += items.length;
+    allQueued.push(...items);
     if (!firstQueued) firstQueued = items[0];
     const slot = lastOf.get(from).querySelector('.lk-slot');
-    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '已入「需要你」→', onclick: (e) => { e.stopPropagation(); paOpenNeedsItem(items[0]); } }));
+    slot.append(paEl('span', { class: 'lk', role: 'link', tabindex: '0', text: '已入「需要你」→', onclick: (e) => { e.stopPropagation(); paOpenNeedsRow(lastOf.get(from), items, items[0]); } }));
   });
   // 组头状态：组里还有待办 / 回报本身标了受阻、需人工或需确认 → 黄色；
   // 否则普通 / 已完成回报 → 绿色。混合时以「需要你」为准。
@@ -407,7 +447,7 @@ function paUpdateFold(fold) {
   [...by.entries()].slice(0, 6).forEach(([from, n]) => chips.append(paEl('span', { class: 'pa-pill', title: from, text: paClip(from.replace(/^w[·.\-_ ]/i, ''), 12) + (n > 1 ? ' ×' + n : '') })));
   if (by.size > 6) chips.append(paEl('span', { class: 'pa-pill', text: '+' + (by.size - 6) }));
   if (sysError) chips.append(paEl('span', { class: 'pa-pill bad', text: '异常' }));
-  if (queued) chips.append(paEl('span', { class: 'pa-pill a lk', role: 'link', text: queued + ' 项已入「需要你」', onclick: (e) => { e.stopPropagation(); paOpenNeedsItem(firstQueued); } }));
+  if (queued) chips.append(paEl('span', { class: 'pa-pill a lk', role: 'link', text: queued + ' 项已入「需要你」', onclick: (e) => { e.stopPropagation(); paOpenNeedsHead(reports[0], allQueued, firstQueued); } }));
   head.append(paEl('span', { class: 'chev', html: paSvg('chevR', 's') }), titleEl, chips);
 }
 
