@@ -156,12 +156,32 @@ ${grabFn('wsDropStartTab')}
 ${grabFn('wsHomeTab')}
 ${grabFn('wsFindTab')}
 ${grabFn('wsActiveTabObj')}
+${grabFn('wsPaneTabs')}
+${grabFn('wsPaneActiveId')}
+${grabFn('wsSetPaneActiveId')}
+${grabFn('wsPaneRoot')}
+${grabFn('wsPaneVisible')}
+${grabFn('wsClampPane')}
+${grabFn('wsPaneOfTab')}
 ${grabFn('wsTabKey')}
 ${grabFn('wsTabIcon')}
 ${grabFn('wsTabLabel')}
 ${grabFn('wsRenderTabs')}
 ${grabFn('wsApplyTabFileState')}
 ${grabFn('wsSaveActiveFileState')}
+${grabFn('wsSaveSharedFileState')}
+${grabFn('wsToggleView')}
+${grabFn('wsSetSharedNote')}
+${grabFn('wsMoveSharedView')}
+${grabFn('wsShowSharedFile')}
+${grabFn('wsAttachPaneTerm')}
+${grabFn('wsLoadActivePaneFiles')}
+${grabFn('wsEnsurePane2StartView')}
+${grabFn('wsApplySplitLayout')}
+${grabFn('wsSetActivePane')}
+${grabFn('wsMergePane2')}
+${grabFn('wsToggleSplit')}
+${grabFn('wsToggleFullscreen')}
 ${grabFn('wsSyncViews')}
 ${grabFn('wsActivateTab')}
 ${grabFn('wsCloseTab')}
@@ -170,6 +190,10 @@ ${grabFn('wsShowStartPage')}
 ${grabFn('wsOpenBrowserTab')}
 ${grabFn('wsNewTerminalTab')}
 ${grabFn('wsEnsureTabs')}
+${grabFn('wsRenderAllTabs')}
+${grabFn('wsTabDescriptor')}
+${grabFn('wsPanePayload')}
+${grabFn('wsRestorePaneState')}
 ${grabFn('wsSaveTabs')}
 ${grabFn('wsRestoreTabsFromStorage')}
 ${grabFn('wsSwitchSessionTabs')}
@@ -192,7 +216,7 @@ ${grabFn('wsTreeCollapsed')}
 ${grabFn('wsDownloadURL')}
 ${grabFn('wsDownload')}
 ${grabFn('wsInitTips')}
-window.__ws = { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsToggle, wsTreeCollapsed, wsInitTips, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage };
+window.__ws = { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsToggle, wsTreeCollapsed, wsInitTips, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage, wsToggleSplit, wsToggleFullscreen };
 `;
 
 const dom = new JSDOM(
@@ -226,7 +250,7 @@ win.__treeRoot = TREE_ROOT;
 win.__treeDocs = TREE_DOCS;
 win.__search = SEARCH_HITS;
 win.eval(setup);
-const { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsTreeCollapsed, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage } = win.__ws;
+const { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsTreeCollapsed, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage, wsToggleSplit, wsToggleFullscreen } = win.__ws;
 const $ = (sel) => win.document.querySelector(sel);
 const rows = () => [...win.document.querySelectorAll('#ws-tree .ws-row')].map((r) => r.dataset.path);
 
@@ -523,6 +547,47 @@ test('只保存了文件标签（没有内容）时，按空态恢复成开始�
   assert.strictEqual(wsActiveTabObj().type, 'start',
     '只有文件树入口不算内容，默认应显示开始页');
   win.localStorage.removeItem(key);
+});
+
+test('分屏：右栏独立标签，合并后终端回到左栏', () => {
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.pane2 = { tabs: [], active: '' };
+  wsState.split = false;
+  wsState.splitRatio = 0.5;
+  wsState.activePane = 0;
+  wsState.open = true;
+  wsState.fileTab = null;
+  wsEnsureTabs(0);
+  assert.strictEqual(wsActiveTabObj(0).type, 'start');
+
+  wsToggleSplit(true);
+  assert.strictEqual(wsState.split, true, '分屏后应显示右栏');
+  assert.strictEqual(wsState.activePane, 1, '分屏后焦点在右栏');
+  assert.ok(wsState.pane2.tabs.length, '右栏应有自己的开始页标签');
+
+  wsNewTerminalTab(1);
+  assert.strictEqual(wsActiveTabObj(1).type, 'term', '右栏可独立建终端');
+  const term = wsState.pane2.tabs.find((t) => t.type === 'term');
+  assert.strictEqual(term.pane, 1);
+
+  wsToggleSplit(false);
+  assert.strictEqual(wsState.split, false, '合并后回到单栏');
+  assert.strictEqual(wsState.pane2.tabs.length, 0, '右栏标签应清空');
+  assert.ok(wsState.tabs.includes(term), '右栏终端应搬回左栏');
+  assert.strictEqual(term.pane, 0, '终端的窗格归属应更新为左栏');
+});
+
+test('全屏开关切面板 class', () => {
+  wsState.open = true;
+  wsState.fullscreen = false;
+  const panel = win.document.querySelector('#ws-panel');
+  wsToggleFullscreen(true);
+  assert.strictEqual(wsState.fullscreen, true);
+  assert.ok(panel.classList.contains('ws-fullscreen'), '面板应带全屏 class');
+  wsToggleFullscreen(false);
+  assert.strictEqual(wsState.fullscreen, false);
+  assert.ok(!panel.classList.contains('ws-fullscreen'));
 });
 
 // CommonJS 文件里不能混顶层 await：整个跑一遍包进 async main。

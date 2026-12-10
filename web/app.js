@@ -717,6 +717,8 @@ function renderIcons(root) {
     'sliders-horizontal',
     'scroll-text', // 角色提示编辑器入口（composer 左下）
     'compass', // 工作区开始页
+    'columns-2', // 工作区分屏
+    'maximize-2', 'minimize-2', // 工作区全屏切换
   ];
   // lucide 自动 kebab→Pascal，所以 icons map 的 key 也用 PascalCase
   const toPascal = (s) =>

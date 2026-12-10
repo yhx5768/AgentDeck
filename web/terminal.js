@@ -98,6 +98,10 @@ function termHost(tab) {
   return tab.node;
 }
 
+function termViewFor(tab) {
+  return document.getElementById(tab && tab.pane === 1 ? 'ws-term-view-2' : 'ws-term-view');
+}
+
 function termShowLoading(tab, text) {
   const host = termHost(tab);
   let el = host.querySelector('.ws-term-loading');
@@ -149,15 +153,15 @@ function termKillState(tab) {
 // termOpenTab creates the xterm instance for a tab (once) and attaches the
 // server PTY. For a restored tab (tab.termId already set) it reconnects instead
 // of spawning another shell.
-async function termOpenTab(tab) {
+async function termOpenTab(tab, focus) {
   if (!tab || tab.type !== 'term' || tab.opening) return;
   if (termRuntime.tabs.has(tab.id) && tab.node && tab.node.querySelector('.xterm')) {
-    termActivateTab(tab);
+    termActivateTab(tab, focus !== false);
     return;
   }
   tab.opening = true;
   const host = termHost(tab);
-  const view = document.getElementById('ws-term-view');
+  const view = termViewFor(tab);
   if (view && host.parentNode !== view) view.appendChild(host);
   host.innerHTML = '';
   termShowLoading(tab, '正在启动终端…');
@@ -205,7 +209,8 @@ async function termOpenTab(tab) {
       tab.termId = res.id;
       const base = res.title || '终端';
       if (typeof wsState !== 'undefined') {
-        const count = wsState.tabs.filter((t) => t.type === 'term').length;
+        const all = wsState.tabs.concat(wsState.pane2 && wsState.pane2.tabs ? wsState.pane2.tabs : []);
+        const count = all.filter((t) => t.type === 'term').length;
         tab.title = count > 1 ? base + ' ' + count : base;
       } else {
         tab.title = base;
@@ -217,7 +222,7 @@ async function termOpenTab(tab) {
         tab.opening = false;
         return;
       }
-      if (typeof wsRenderTabs === 'function') wsRenderTabs();
+      if (typeof wsRenderTabs === 'function') wsRenderTabs(tab.pane || 0);
       if (typeof wsSaveTabs === 'function') wsSaveTabs();
     } catch (err) {
       termShowDead(tab, '终端启动失败：' + (err.message || err));
@@ -257,7 +262,7 @@ async function termOpenTab(tab) {
   }
 
   termConnect(tab);
-  termActivateTab(tab);
+  termActivateTab(tab, focus !== false);
   tab.opening = false;
 }
 
@@ -325,9 +330,9 @@ function termFit(tab) {
   try { rt.fit.fit(); } catch (_) { /* xterm 在 DOM 变动瞬间可能算不出尺寸 */ }
 }
 
-function termActivateTab(tab) {
+function termActivateTab(tab, focus) {
   if (!tab || tab.type !== 'term') return;
-  const view = document.getElementById('ws-term-view');
+  const view = termViewFor(tab);
   if (view) {
     const host = termHost(tab);
     if (host.parentNode !== view) view.appendChild(host);
@@ -339,10 +344,20 @@ function termActivateTab(tab) {
   requestAnimationFrame(() => {
     termFit(tab);
     const rt = termRuntime.tabs.get(tab.id);
-    if (rt && rt.term && !tab.dead) {
+    if (focus !== false && rt && rt.term && !tab.dead) {
       try { rt.term.focus(); } catch (_) { /* 页面切后台时 focus 会失败 */ }
     }
   });
+}
+
+// termMoveTab 把终端节点搬到另一个窗格（合并分屏时用），不碰进程/屏幕。
+function termMoveTab(tab, pane) {
+  if (!tab) return;
+  tab.pane = pane;
+  if (!tab.node) return;
+  const view = document.getElementById(pane === 1 ? 'ws-term-view-2' : 'ws-term-view');
+  if (view && tab.node.parentNode !== view) view.appendChild(tab.node);
+  tab.node.classList.add('inactive');
 }
 
 function termDeactivateTab(tab) {
@@ -355,11 +370,13 @@ function termDeactivateTab(tab) {
 }
 
 function termDetachAll() {
-  const view = document.getElementById('ws-term-view');
-  if (!view) return;
   // Remove the nodes but keep them referenced by their tab objects: xterm
   // keeps its screen state while detached, and reattaching is enough.
-  while (view.firstChild) view.removeChild(view.firstChild);
+  for (const id of ['ws-term-view', 'ws-term-view-2']) {
+    const view = document.getElementById(id);
+    if (!view) continue;
+    while (view.firstChild) view.removeChild(view.firstChild);
+  }
 }
 
 async function termCloseTab(tab) {

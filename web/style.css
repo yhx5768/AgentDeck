@@ -4496,6 +4496,7 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
    面板内部：顶栏标签页 + 内容区；文件标签沿用「预览 + 文件树」两栏（树在最右），
    终端和浏览器标签各占满整块。 */
 #ws-panel {
+  position: relative;
   flex: 0 0 auto;
   width: 720px;
   min-width: 360px;
@@ -4515,9 +4516,80 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 }
 #ws-panel.ws-panel-closed .ws-splitter { display: none; }
 
+/* 工作区全屏：占满整个窗口，盖住侧栏与对话 */
+#ws-panel.ws-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw !important;
+  min-width: 0 !important;
+  max-width: none;
+  z-index: 130;
+  border-left: none;
+  transition: none;
+}
+#ws-panel.ws-fullscreen .ws-splitter { display: none; }
+body.ws-fullscreen-open { overflow: hidden; }
+
 #ws-shell { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-#ws-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#ws-panes { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.ws-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+#ws-pane-0 { flex: 1 1 auto; }
+#ws-panes.split #ws-pane-0 { flex: 0 0 calc(var(--ws-pane-ratio, 0.5) * 100%); }
+#ws-pane-1 { flex: 1 1 0; border-left: 1px solid var(--border); }
+#ws-pane-1.hidden { display: none; }
+.ws-pane-body { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.ws-shared-slot { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .ws-view { flex: 1; min-width: 0; min-height: 0; display: flex; }
+
+/* 两栏之间的拖拽条 */
+#ws-pane-splitter {
+  flex: 0 0 4px;
+  cursor: col-resize;
+  background: transparent;
+  position: relative;
+  z-index: 20;
+  transition: background var(--t-fast) var(--ease);
+}
+#ws-pane-splitter::after { content: ""; position: absolute; inset: -3px 0; }
+#ws-pane-splitter:hover,
+#ws-pane-splitter.dragging { background: var(--accent-dim); }
+#ws-pane-splitter.hidden { display: none; }
+
+/* 当前聚焦的窗格：标签栏底色稍亮，分屏时一眼看出键盘/操作落在哪栏 */
+.ws-pane.active .ws-pane-head { background: var(--bg); }
+.ws-pane:not(.active) .ws-pane-head { background: var(--bg2); }
+
+/* 文件/浏览器视图由两栏共享：同一时刻只在一个窗格里渲染，另一个窗格提示切回 */
+.ws-shared-note {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-5);
+  color: var(--dim);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.ws-shared-note:hover { color: var(--accent); }
+.ws-shared-note.hidden { display: none; }
+
+/* 面板右上角的全局操作：分屏 / 全屏 / 关闭（浮在最后一个窗格的标签栏上） */
+#ws-global-actions {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  right: 6px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--bg2) 88%, transparent);
+}
+#ws-global-actions .icon-btn { width: 26px; height: 26px; }
+#ws-global-actions .icon-btn.active { background: var(--accent-dim); color: var(--accent); }
+#ws-panes.split .ws-pane[data-pane="1"] .ws-tabbar { padding-right: 118px; }
+#ws-panes:not(.split) .ws-pane[data-pane="0"] .ws-tabbar { padding-right: 118px; }
 
 /* 主区与面板之间的拖拽条 */
 .ws-splitter {
@@ -4653,6 +4725,19 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .ws-start-card b { font-size: var(--fs-sm); font-weight: 600; }
 .ws-start-card small { color: var(--dim); font-size: var(--fs-xs); line-height: 1.35; }
 @media (max-width: 560px) {
+  .ws-start-grid { grid-template-columns: 1fr; }
+  .ws-start-card {
+    flex-direction: row;
+    text-align: left;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+  .ws-start-card small { margin-left: auto; text-align: right; }
+}
+
+/* 分屏时按“窗格宽度”而不是视口宽度收卡片：窄窗格里三列会把字挤成竖排 */
+.ws-start-view { container-type: inline-size; }
+@container (max-width: 560px) {
   .ws-start-grid { grid-template-columns: 1fr; }
   .ws-start-card {
     flex-direction: row;
@@ -4883,6 +4968,16 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
   #ws-tree-pane { flex-basis: 44%; }
 }
 
+/* 窄屏分屏改成上下两栏；全局操作仍然贴面板右上角（此时在上一栏的标签栏上） */
+@media (max-width: 700px) {
+  #ws-panes.split { flex-direction: column; }
+  #ws-panes.split #ws-pane-0 { flex: 1 1 50%; }
+  #ws-pane-1 { border-left: none; border-top: 1px solid var(--border); }
+  #ws-pane-splitter { display: none; }
+  #ws-panes.split .ws-pane[data-pane="1"] .ws-tabbar { padding-right: 6px; }
+  #ws-panes.split .ws-pane[data-pane="0"] .ws-tabbar { padding-right: 118px; }
+}
+
 /* 链接指向的行：在代码/纯文本视图上盖一条色带（内容不切行，靠行高定位） */
 .ws-code, .ws-plain { position: relative; }
 .ws-line-mark {
@@ -4929,7 +5024,8 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 /* ---------- 工作区标签页：终端 ----------
    每个终端标签一个 host，绝对定位铺满；非活动标签 display:none 让 xterm 的
    尺寸计算始终基于可见区域（fit 在隐藏元素上会算出 0 列）。 */
-#ws-term-view { position: relative; flex: 1; min-width: 0; min-height: 0; }
+#ws-term-view,
+#ws-term-view-2 { position: relative; flex: 1; min-width: 0; min-height: 0; }
 .ws-term-host {
   position: absolute;
   inset: 0;
