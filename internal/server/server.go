@@ -30,6 +30,7 @@ import (
 	"cc-webui/internal/claudehist"
 	"cc-webui/internal/codexhist"
 	"cc-webui/internal/config"
+	"cc-webui/internal/dshhist"
 	"cc-webui/internal/histindex"
 	"cc-webui/internal/mcodehist"
 	"cc-webui/internal/opencodehist"
@@ -113,6 +114,10 @@ func effortOKFor(kind, s string) bool {
 		// Per-model levels come from the CLI's own catalog (low..ultra today);
 		// only the shape is checked here, and validateEffort refines it.
 		return effortKeyShapeOK(s)
+	case config.KindDsh:
+		// dsh's deepseek adapter accepts exactly off/low/high/max; the values
+		// do not vary per model, so the set is fixed here and in the UI.
+		return validDshEffort(s)
 	}
 	return validEffort(s)
 }
@@ -150,6 +155,9 @@ type Server struct {
 	// codexCaches holds one incremental stats cache per codex home (ducx and
 	// native codex keep separate rollout trees).
 	codexCaches map[string]*codexhist.StatsCache
+	// dshCaches holds one incremental stats cache per dsh home (cli.home /
+	// $DSH_HOME / ~/.dsh).
+	dshCaches map[string]*dshhist.StatsCache
 
 	// replayCache memoizes the parsed engine transcript per session so a
 	// switch back and forth (or a "load more" page fetch) does not re-parse a
@@ -395,6 +403,8 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/codex-models", s.auth(s.handleCodexModels))
 	s.mux.Handle("GET /api/codex-sessions", s.auth(s.handleCodexSessions))
 	s.mux.Handle("GET /api/codex-sessions/preview", s.auth(s.handleCodexSessionPreview))
+	s.mux.Handle("GET /api/dsh-sessions", s.auth(s.handleDshSessions))
+	s.mux.Handle("GET /api/dsh-sessions/preview", s.auth(s.handleDshSessionPreview))
 	s.mux.Handle("GET /api/qoder-models", s.auth(s.handleQoderModels))
 	s.mux.Handle("GET /api/qoder-sessions", s.auth(s.handleQoderSessions))
 	s.mux.Handle("GET /api/qoder-sessions/preview", s.auth(s.handleQoderSessionPreview))
@@ -860,6 +870,26 @@ func (s *Server) resumeCommand(sess *store.Session) string {
 			cmd += " -s workspace-write"
 		}
 		return cmd + " resume " + sess.ClaudeSessionID
+	case config.KindDsh:
+		// dsh resumes with --session-id; model/effort live in the per-turn
+		// patch file, so the portable command only carries the sandbox preset
+		// (the same mode the web UI would use for this session).
+		if cliPath == "" {
+			cliPath = "dsh"
+		}
+		mode := sess.PermissionMode
+		if mode == "" && cli != nil {
+			mode = cli.PermissionMode
+		}
+		preset := "workspace-write"
+		switch mode {
+		case "bypassPermissions":
+			preset = "danger-full-access"
+		case "plan", "readOnly":
+			preset = "read-only"
+		}
+		return base + shellQuote(cliPath) + " --profile headless --session-id " +
+			shellQuote(sess.ClaudeSessionID) + " --permission-mode " + preset + " --approval-policy never -"
 	}
 	prov := s.cfg().ProviderByName(sess.Provider)
 	var settings string
@@ -1482,7 +1512,7 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	// whose prompt API takes file parts directly, so images travel on the
 	// real multimodal channel instead of degrading to a path mention.
 	if len(body.Images) > 0 {
-		if eng := s.engineOf(sess); eng == config.KindMcode || eng == config.KindCodex {
+		if eng := s.engineOf(sess); eng == config.KindMcode || eng == config.KindCodex || eng == config.KindDsh {
 			writeErr(w, http.StatusBadRequest, eng+" 引擎暂不支持内嵌图片消息（文件附件可用）")
 			return
 		}
@@ -2083,6 +2113,14 @@ func (s *Server) parseExternalEvents(sess *store.Session) []*store.Event {
 				log.Printf("codex replay %s: %v", sess.ClaudeSessionID, err)
 			}
 		}
+	case config.KindDsh:
+		if cli := s.cfg().CLIByName(sess.CLI); cli != nil {
+			if ds, err := dshhist.FetchSessionIn(dshHome(cli), sess.ClaudeSessionID); err == nil {
+				return ds.ToEvents()
+			} else {
+				log.Printf("dsh replay %s: %v", sess.ClaudeSessionID, err)
+			}
+		}
 	default:
 		// claude and qoder share the transcript reader, differing only in
 		// which home directory it reads.
@@ -2613,6 +2651,29 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		}
 		if cx.ModelID != "" && s.modelKnown(cli, prov, cx.ModelID) {
 			sess.ModelOverride = cx.ModelID
+		}
+		if err := s.st.Upsert(sess, nil); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.view(sess))
+		return
+	}
+	if cli.IsDsh() {
+		// dsh import: the session log lives in the cli's dsh home. Reading it
+		// doubles as the readability check (SSE re-parses on connect) and
+		// supplies the model the session last ran on.
+		if _, err := runner.ResolveCwd(body.Cwd); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ds, err := dshhist.FetchSessionIn(dshHome(cli), body.ClaudeSessionID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "dsh session not found: "+err.Error())
+			return
+		}
+		if m := ds.LastModel(); m != "" && s.modelKnown(cli, prov, m) {
+			sess.ModelOverride = m
 		}
 		if err := s.st.Upsert(sess, nil); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())

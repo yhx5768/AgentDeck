@@ -13,6 +13,7 @@ import (
 	"cc-webui/internal/claudehist"
 	"cc-webui/internal/codexhist"
 	"cc-webui/internal/config"
+	"cc-webui/internal/dshhist"
 	"cc-webui/internal/mcodehist"
 	"cc-webui/internal/opencodehist"
 	"cc-webui/internal/opencodev2"
@@ -60,6 +61,10 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	// ~/.codex），所以按 cli 声明的 home 去重后各扫一份。
 	for _, home := range s.codexStatsHomes() {
 		fas = append(fas, s.codexStatsCache(home).Refresh(fresh)...)
+	}
+	// dsh 同理：cli.home / $DSH_HOME / ~/.dsh，去重后每个 home 一份缓存。
+	for _, home := range s.dshStatsHomes() {
+		fas = append(fas, s.dshStatsCache(home).Refresh(fresh)...)
 	}
 	// qoder 的 home dir 是 per-installation（~/.qoder-cn），所以和 mcode 一样
 	// 按「有没有配 qoder cli」决定是否扫；模型名另有一层修正，见 qoderModelHints。
@@ -152,6 +157,39 @@ func (s *Server) codexStatsCache(home string) *codexhist.StatsCache {
 	}
 	c := codexhist.NewStatsCache(home)
 	s.codexCaches[home] = c
+	return c
+}
+
+// dshStatsHomes returns the distinct dsh homes of the configured clis.
+func (s *Server) dshStatsHomes() []string {
+	seen := map[string]bool{}
+	var homes []string
+	for i := range s.cfg().CLIs {
+		cli := &s.cfg().CLIs[i]
+		if !cli.IsDsh() {
+			continue
+		}
+		h := dshHome(cli)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		homes = append(homes, h)
+	}
+	return homes
+}
+
+// dshStatsCache returns the incremental cache for one dsh home, creating it on
+// first use. Callers hold statsMu.
+func (s *Server) dshStatsCache(home string) *dshhist.StatsCache {
+	if s.dshCaches == nil {
+		s.dshCaches = map[string]*dshhist.StatsCache{}
+	}
+	if c, ok := s.dshCaches[home]; ok {
+		return c
+	}
+	c := dshhist.NewStatsCache(home)
+	s.dshCaches[home] = c
 	return c
 }
 

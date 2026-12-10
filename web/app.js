@@ -2710,8 +2710,8 @@ async function openSession(id) {
   $('#session-name').value = s.name;
   $('#session-cwd').value = s.cwd || '';
   $('#session-cwd').title = s.cwd || '';
-  $('#session-perm').value = s.permission_mode || '';
   const engine = s.engine || 'claude';
+  applyPermOptions($('#session-perm'), engine, s.permission_mode || '');
   fillCLISelect($('#session-cli'), s.cli, engine);
   fillProviderSelect($('#session-provider'), s.provider, engine);
   fillModelSelect($('#session-model'), s.provider, s.model_override, s.cli);
@@ -6417,8 +6417,48 @@ function applyEffortOptions(sel, kind, keys, wrap, staticHTML) {
   show(true);
 }
 
-// 取模型 variants（服务端进程内缓存，前端缓存带 TTL）。缓存不能永久：
-// opencode 侧新模型上线后旧映射里没有对应条目，effort 下拉会凭空消失
+// ---- dsh 的推理档位 ----
+// dsh 的 deepseek 适配器只认 off/low/high/max，且与模型无关（不像 opencode 的
+// variants 或 codex 的逐模型档位），所以整个引擎共用一份固定集合。服务端
+// effortOKFor 用的是同一个集合，两边必须一致。
+const DSH_EFFORTS = ['off', 'low', 'high', 'max'];
+
+// ---- 权限下拉按引擎过滤 ----
+// dsh 的 headless 进程没有审批应答方（ask 等于直接拒绝），所以只开放两种：
+// 默认（workspace-write + 不审批，越界即失败）与 bypassPermissions
+// （danger-full-access）。其余引擎保持原来的完整列表。快照必须取页面初始
+// innerHTML：任何重建都发生在用户操作之后，与 EFFORT_STATIC 同理。
+const PERM_STATIC = {};
+for (const pid of ['session-perm', 'sheet-perm', 'ns-perm', 'new-perm']) {
+  const el = $('#' + pid);
+  if (el) PERM_STATIC[pid] = el.innerHTML;
+}
+
+function permStaticHTML(sel) {
+  if (!PERM_STATIC[sel.id]) PERM_STATIC[sel.id] = sel.innerHTML;
+  return PERM_STATIC[sel.id];
+}
+
+function applyPermOptions(sel, kind, value) {
+  if (!sel) return;
+  const want = value === undefined ? sel.value : value;
+  if (kind !== 'dsh') {
+    // 只有被 dsh 裁剪过的下拉才需要恢复；用 data-dsh 标记避免把别的引擎的
+    // 下拉无谓重建一遍（会丢掉用户刚选中但还没提交的值）。
+    if (sel.dataset.dsh === '1') {
+      sel.innerHTML = permStaticHTML(sel);
+      delete sel.dataset.dsh;
+    }
+    sel.value = want || '';
+    return;
+  }
+  sel.dataset.dsh = '1';
+  sel.innerHTML = '<option value="">默认权限</option>' +
+    '<option value="bypassPermissions">bypass</option>';
+  sel.value = want === 'bypassPermissions' ? 'bypassPermissions' : '';
+}
+
+// 取模型 variants（服务端进程内缓存，前端缓存带 TTL）。缓存不能永久：// opencode 侧新模型上线后旧映射里没有对应条目，effort 下拉会凭空消失
 // （选别的模型又正常），而用户不该为此硬刷新。客户端每次真拉都带 fresh=1
 // 绕开服务端同样 10 分钟的缓存（页面加载正好落在服务端旧缓存窗口内时，
 // 不带 fresh 会继续拿到旧映射）；config 热加载改了模型列表则立即作废
@@ -6682,6 +6722,12 @@ async function refreshSessionEffort() {
     applyEffortOptions(sheet, 'codex', keys, sheetWrap);
     return;
   }
+  if (engine === 'dsh') {
+    // dsh 的档位是固定集合（off/low/high/max），与模型无关。
+    applyEffortOptions(main, 'dsh', DSH_EFFORTS);
+    applyEffortOptions(sheet, 'dsh', DSH_EFFORTS, sheetWrap);
+    return;
+  }
   applyEffortOptions(main, 'claude');
   applyEffortOptions(sheet, 'claude', null, sheetWrap);
 }
@@ -6710,6 +6756,10 @@ async function refreshNsEffort() {
     applyEffortOptions(sel, 'codex', codexEffortsFor(cat, $('#ns-model').value));
     return;
   }
+  if (kind === 'dsh') {
+    applyEffortOptions(sel, 'dsh', DSH_EFFORTS);
+    return;
+  }
   applyEffortOptions(sel, 'claude');
 }
 
@@ -6735,6 +6785,10 @@ async function refreshNewEffort() {
   if (kind === 'codex') {
     const cat = await codexCatalogFor(cliName, $('#new-provider').value);
     applyEffortOptions(sel, 'codex', codexEffortsFor(cat, $('#new-model').value), wrap);
+    return;
+  }
+  if (kind === 'dsh') {
+    applyEffortOptions(sel, 'dsh', DSH_EFFORTS, wrap);
     return;
   }
   applyEffortOptions(sel, 'claude', null, wrap);
@@ -11691,6 +11745,8 @@ async function refreshMaWorkerEffort(value) {
     keys = qoderEfforts(await qoderCatalogFor(cliName, providerName));
   } else if (kind === 'codex' && cliName && providerName) {
     keys = codexEffortsFor(await codexCatalogFor(cliName, providerName), modelName);
+  } else if (kind === 'dsh') {
+    keys = DSH_EFFORTS;
   } else if (kind === 'claude') {
     keys = ['low', 'medium', 'high', 'xhigh', 'max'];
   }
@@ -12039,6 +12095,7 @@ function renderStats(stats) {
   if (engines.mcode) scopeParts.push(`mcode ${fmtInt(engines.mcode)} 个`);
   if (engines.qoder) scopeParts.push(`qoder ${fmtInt(engines.qoder)} 个（~/.qoder-cn/projects）`);
   if (engines.codex) scopeParts.push(`codex ${fmtInt(engines.codex)} 个`);
+  if (engines.dsh) scopeParts.push(`dsh ${fmtInt(engines.dsh)} 个（~/.dsh/sessions）`);
   $('#stats-scope').textContent = scopeParts.join(' + ') || (stats.total_sessions ? '本机全部会话' : '无');
   const daily = stats.daily_activity || [];
   const totalTokens = (stats.daily_model_tokens || []).reduce(
@@ -12225,6 +12282,7 @@ $('#btn-new').onclick = async () => {
 // 引擎支持，其余隐藏（后端对其它 kind 的 resident/peer_name 直接 400）。
 function applyNewEngineUI(kind) {
   refreshNewEffort();
+  applyPermOptions($('#new-perm'), kind || 'claude', $('#new-perm').value);
   const claude = (kind || 'claude') === 'claude';
   $('#new-resident-wrap').classList.toggle('hidden', !claude);
   if (!claude) {
@@ -12287,6 +12345,7 @@ const IMPORT_HINTS = {
   mcode: 'mcode 会话存于它自己的运行时数据目录（<code>~/.minimax/v2/sessions/</code>，每个会话一个日期目录，session id 是 <code>mvs_</code> 开头的串）。导入时按 transcript 里的模型对齐到所选 provider；工作区需在下一步自行填写。',
   qoder: 'qoder 会话存于 <code>~/.qoder-cn/projects/&lt;cwd-slug&gt;/&lt;session-id&gt;.jsonl</code>（与 Claude Code 同构，只是 home 不同）。也可以 <code>qoderclicn --list-sessions</code> 看当前项目的会话。',
   codex: 'codex 会话存于 <code>$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-&lt;session-id&gt;.jsonl</code>（ducx 的 home 是 <code>~/.baidu-cx</code>）。导入时按 transcript 里的模型对齐到所选 provider。',
+  dsh: 'dsh 会话存于 <code>$DSH_HOME/sessions/&lt;cwd-slug&gt;/&lt;session-id&gt;/session.vN.jsonl.zstd</code>（默认 home 是 <code>~/.dsh</code>）。导入时按 transcript 里的模型对齐到所选 provider。',
 };
 
 function syncImportTabs(kind) {
@@ -12348,19 +12407,20 @@ async function scanImport() {
     ? '工作目录（mcode 不记录会话目录，导入时按此设置）'
     : (kind === 'opencode' ? '工作目录过滤（留空 = 全部项目）' : '工作目录过滤');
   const params = new URLSearchParams();
-  if (kind === 'opencode' || kind === 'mcode' || kind === 'codex') {
-    // opencode / mcode / codex 的会话源在各自 CLI 自己的存储里，按 cli 查询
+  if (kind === 'opencode' || kind === 'mcode' || kind === 'codex' || kind === 'dsh') {
+    // opencode / mcode / codex / dsh 的会话源在各自 CLI 自己的存储里，按 cli 查询
     params.set('cli', cliSel.value);
   }
-  // claude / qoder / opencode / codex 都记录会话目录，cwd 是过滤条件；
+  // claude / qoder / opencode / codex / dsh 都记录会话目录，cwd 是过滤条件；
   // 留空时服务端列全部项目。
-  if (cwd && (kind === 'claude' || kind === 'qoder' || kind === 'opencode' || kind === 'codex')) params.set('cwd', cwd);
+  if (cwd && (kind === 'claude' || kind === 'qoder' || kind === 'opencode' || kind === 'codex' || kind === 'dsh')) params.set('cwd', cwd);
   if (prefix) params.set('prefix', prefix);
   const url = (kind === 'claude'
       ? '/api/claude-sessions'
       : (kind === 'mcode' ? '/api/mcode-sessions'
         : (kind === 'qoder' ? '/api/qoder-sessions'
-          : (kind === 'codex' ? '/api/codex-sessions' : '/api/opencode-sessions'))))
+          : (kind === 'codex' ? '/api/codex-sessions'
+            : (kind === 'dsh' ? '/api/dsh-sessions' : '/api/opencode-sessions')))))
     + '?' + params.toString();
   try {
     state.importList = await api(url);
@@ -12453,7 +12513,7 @@ async function selectImportPreview(item, row) {
     pane.innerHTML = '<div class="ip-empty">加载中…</div>';
     const params = new URLSearchParams({ id: item.session_id });
     const kind = state.importKind;
-    if (kind === 'opencode' || kind === 'mcode' || kind === 'codex') {
+    if (kind === 'opencode' || kind === 'mcode' || kind === 'codex' || kind === 'dsh') {
       params.set('cli', $('#import-cli').value);
     } else if (item.cwd) {
       params.set('cwd', item.cwd);
@@ -12462,7 +12522,8 @@ async function selectImportPreview(item, row) {
       const base = kind === 'claude' ? 'claude-sessions'
         : (kind === 'mcode' ? 'mcode-sessions'
           : (kind === 'qoder' ? 'qoder-sessions'
-            : (kind === 'codex' ? 'codex-sessions' : 'opencode-sessions')));
+            : (kind === 'codex' ? 'codex-sessions'
+              : (kind === 'dsh' ? 'dsh-sessions' : 'opencode-sessions'))));
       p = await api('/api/' + base + '/preview?' + params.toString());
     } catch (e) {
       pane.innerHTML = '<div class="ip-empty">加载失败：' + e.message + '</div>';
@@ -12565,6 +12626,7 @@ function renderProviderOptions(sel, kind) {
 // claude 引擎支持（后端对其它 kind 的 resident/peer_name 直接 400），其余隐藏。
 function applyNsEngineUI(kind) {
   refreshNsEffort();
+  applyPermOptions($('#ns-perm'), kind || 'claude', $('#ns-perm').value);
   const claude = (kind || 'claude') === 'claude';
   $('#ns-resident-wrap').classList.toggle('hidden', !claude);
   if (!claude) {
@@ -12830,7 +12892,7 @@ function syncSheetFromCurrent() {
   fillProviderSelect($('#sheet-provider'), state.current.provider, engine);
   fillModelSelect($('#sheet-model'), state.current.provider, state.current.model_override, state.current.cli);
   $('#sheet-effort').value = state.current.effort_override || '';
-  $('#sheet-perm').value = state.current.permission_mode || '';
+  applyPermOptions($('#sheet-perm'), engine, state.current.permission_mode || '');
   const cwd = state.current.cwd || '';
   $('#sheet-cwd').value = cwd;
   $('#sheet-cwd').title = cwd;
@@ -12912,7 +12974,7 @@ function patchSheetIfOpen(s) {
   fillProviderSelect($('#sheet-provider'), s.provider, engine);
   fillModelSelect($('#sheet-model'), s.provider, s.model_override, s.cli);
   $('#sheet-effort').value = s.effort_override || '';
-  $('#sheet-perm').value = s.permission_mode || '';
+  applyPermOptions($('#sheet-perm'), engine, s.permission_mode || '');
   $('#sheet-cwd').value = s.cwd || '';
   $('#sheet-cwd').title = s.cwd || '';
 }
@@ -13470,6 +13532,10 @@ async function refreshNgEffort(row, wrap) {
   }
   if (kind === 'codex') {
     apply('codex', codexEffortsFor(await codexCatalogFor(cliName, provName), model.value));
+    return;
+  }
+  if (kind === 'dsh') {
+    apply('dsh', DSH_EFFORTS);
     return;
   }
   apply('claude');

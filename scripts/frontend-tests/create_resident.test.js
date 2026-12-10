@@ -45,19 +45,44 @@ const HTML = `<!doctype html><html><body>
     <input type="checkbox" id="ns-resident-check"><span>常驻</span>
   </label>
   <input id="ns-resident-name" class="ns-name-input hidden">
+  <select id="ns-perm">
+    <option value="">默认权限</option>
+    <option value="bypassPermissions">bypass</option>
+    <option value="acceptEdits">acceptEdits</option>
+    <option value="plan">plan</option>
+    <option value="default">default</option>
+    <option value="auto">auto</option>
+    <option value="dontAsk">dontAsk</option>
+  </select>
   <label id="new-resident-wrap" class="modal-check hidden">
     <span>常驻进程</span><input type="checkbox" id="new-resident">
   </label>
   <label id="new-peer-wrap" class="hidden">地址名 <input id="new-peer-name"></label>
+  <select id="new-perm">
+    <option value="">profile 默认</option>
+    <option value="bypassPermissions">bypassPermissions</option>
+    <option value="acceptEdits">acceptEdits</option>
+    <option value="plan">plan</option>
+    <option value="default">default</option>
+    <option value="auto">auto</option>
+    <option value="dontAsk">dontAsk</option>
+  </select>
 </body></html>`;
 
 const setup = `
 ${dollarLine}
 function refreshNsEffort() {}
 function refreshNewEffort() {}
+const PERM_STATIC = {};
+${grabFn('permStaticHTML')}
+for (const pid of ['ns-perm', 'new-perm']) {
+  const el = document.getElementById(pid);
+  if (el) PERM_STATIC[pid] = el.innerHTML;
+}
+${grabFn('applyPermOptions')}
 ${grabFn('applyNsEngineUI')}
 ${grabFn('applyNewEngineUI')}
-window.__x = { applyNsEngineUI, applyNewEngineUI };
+window.__x = { applyNsEngineUI, applyNewEngineUI, applyPermOptions };
 `;
 
 const dom = new JSDOM(HTML, { runScripts: 'outside-only' });
@@ -106,6 +131,16 @@ w.__x.applyNewEngineUI('codex');
 check('弹窗: 切走取消勾选', !$('#new-resident').checked);
 check('弹窗: 切走清空地址名', $('#new-peer-name').value === '');
 check('弹窗: 切走藏地址名输入', hidden('#new-peer-wrap'));
+
+// ④ dsh 的权限下拉只有两项（headless 没有审批应答方：ask 等于直接拒绝）
+w.__x.applyPermOptions($('#ns-perm'), 'dsh', 'acceptEdits');
+const dshOpts = Array.from($('#ns-perm').options).map((o) => o.value);
+check('dsh: 权限只有默认与 bypass', dshOpts.length === 2 && dshOpts[0] === '' && dshOpts[1] === 'bypassPermissions');
+check('dsh: 不支持的模式被清成默认', $('#ns-perm').value === '');
+w.__x.applyPermOptions($('#ns-perm'), 'dsh', 'bypassPermissions');
+check('dsh: bypass 保留', $('#ns-perm').value === 'bypassPermissions');
+w.__x.applyPermOptions($('#ns-perm'), 'claude', 'acceptEdits');
+check('切回 claude: 完整列表恢复', $('#ns-perm').options.length === 7 && $('#ns-perm').value === 'acceptEdits');
 
 console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
 process.exit(failed ? 1 : 0);

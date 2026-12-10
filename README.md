@@ -50,11 +50,11 @@ AgentDeck 是一个跑在本机或远程服务器上的单文件 Go 服务：它
 
 典型用法：在远程开发机、跳板机或容器里跑 AgentDeck，笔记本和手机打开浏览器继续跟进；同一台机器上并行维护多个项目的会话；或者让一个主 Agent 统一派工、worker 各自干活并回报验收。
 
-### 五个引擎，一套界面
+### 六个引擎，一套界面
 
-`config.yaml` 里 cli / provider 的 `kind` 决定会话用哪个引擎：`claude`（缺省，Claude Code 及同协议的厂商封装）、`opencode`、`mcode`（MiniMax Code）、`qoder`（Qoder CLI CN）、`codex`（Codex CLI 及同协议的厂商封装）。会话绑定单一引擎，创建时 cli 与 provider 的 kind 必须一致；之后换模型、档位、权限模式都不丢上下文，只是不跨引擎迁移。
+`config.yaml` 里 cli / provider 的 `kind` 决定会话用哪个引擎：`claude`（缺省，Claude Code 及同协议的厂商封装）、`opencode`、`mcode`（MiniMax Code）、`qoder`（Qoder CLI CN）、`codex`（Codex CLI 及同协议的厂商封装）、`dsh`（DeepSeek Harness）。会话绑定单一引擎，创建时 cli 与 provider 的 kind 必须一致；之后换模型、档位、权限模式都不丢上下文，只是不跨引擎迁移。
 
-四个非 claude 引擎的模型清单由各 CLI 自己提供，配置里留空才是对的：opencode 读 `opencode models`（登录过的 provider 还会被自动发现），mcode 读它自己的运行时配置，qoder 读 `qoderclicn --list-models`，codex 读 `debug models --bundled`，封装版则读它自己的 wrapper 模型目录。写死模型名一定会过期。
+opencode / mcode / qoder / codex 四个引擎的模型清单由各 CLI 自己提供，配置里留空才是对的：opencode 读 `opencode models`（登录过的 provider 还会被自动发现），mcode 读它自己的运行时配置，qoder 读 `qoderclicn --list-models`，codex 读 `debug models --bundled`，封装版则读它自己的 wrapper 模型目录。写死模型名一定会过期。**dsh 例外**：它没有列模型的 CLI 面，`models` 在 config 里静态声明（DeepSeek 官方目录：`deepseek-v4-pro` / `deepseek-v4-flash` / `deepseek-flash`）。
 
 各引擎的实况通道与历史来源见 [工作原理](#工作原理)。
 
@@ -110,13 +110,13 @@ flowchart TB
 - **工具卡片**：Bash 终端视图、Read/Write/Edit 的 diff、TodoWrite 检查清单、thinking 折叠块、子代理折叠卡片。
 - **轨迹视图**：把同一份事件流投影成按轮分组的台账，按角色筛选、关键词搜索，点开单条看 summary / preview / raw 三档。
 - **工作区面板（多标签页）**：右侧统一面板，右上角只留「搜索 / 工作区」两个图标（浏览器入口收进面板）。默认空态是开始页（工作区文件 / 新建终端 / 浏览器三个入口），**点 `+` 也回到同一个开始页**，选卡片后开始页被对应标签替换；文件树入口本身不算内容（关掉它或只剩它时回到开始页），文件 / 终端 / 浏览器标签都可新建、切换、关闭；文件标签各自记住预览位置，终端在刷新和切会话后能接回同一个 shell。路径严格限制在**当前会话的工作区**内。
-- **使用统计**：五个引擎的会话合并计数，8 个指标 + GitHub 式热力图，增量缓存。
+- **使用统计**：六个引擎的会话合并计数，8 个指标 + GitHub 式热力图，增量缓存。
 
 ### 回滚、分叉、回到 TUI
 
 每条带文件 checkpoint 的用户消息都能 ⏪ 回滚。claude 先 `--rewind-files` 恢复文件、删除期间新建的文件，再截断 transcript 与事件日志，消息文本回填输入框；opencode 走它自己的 `revert/stage` + `commit`。Bash 改的文件不在 checkpoint 内——这一点不打算假装能兜住。
 
-claude / qoder 还能把当前 transcript 复制成新会话，从同一上下文另开一条分支。每个会话都保留引擎自己的 session id，点「resume」复制命令就能回到 TUI 继续，Web 里做的一切状态都在：claude/qoder 带 `--model` 与档位，opencode 是 `-s <sid>`，mcode 是 `--session <mvs_…>`，codex 是 `resume <sid>`。
+claude / qoder 还能把当前 transcript 复制成新会话，从同一上下文另开一条分支。每个会话都保留引擎自己的 session id，点「resume」复制命令就能回到 TUI 继续，Web 里做的一切状态都在：claude/qoder 带 `--model` 与档位，opencode 是 `-s <sid>`，mcode 是 `--session <mvs_…>`，codex 是 `resume <sid>`，dsh 是 `--session-id <sid>`。
 
 ### 输出：HTML 图表、Mermaid 与产物
 
@@ -180,8 +180,8 @@ claude / qoder 还能把当前 transcript 复制成新会话，从同一上下�
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="docs/screenshots/readme-stats.png"><img src="docs/screenshots/readme-stats.png" alt="五引擎合并的使用统计"></a><br>
-      <sub><b>统计</b> · 五引擎合并计数，按日按模型看 tokens</sub>
+      <a href="docs/screenshots/readme-stats.png"><img src="docs/screenshots/readme-stats.png" alt="六引擎合并的使用统计"></a><br>
+      <sub><b>统计</b> · 六引擎合并计数，按日按模型看 tokens</sub>
     </td>
     <td width="50%" align="center">
       <a href="docs/screenshots/readme-trajectory.png"><img src="docs/screenshots/readme-trajectory.png" alt="轨迹视图按轮分组的台账"></a><br>
@@ -302,7 +302,7 @@ providers:
 其余引擎的 cli 片段：
 
 <details>
-<summary>展开 mcode / qoder / codex</summary>
+<summary>展开 mcode / qoder / codex / dsh</summary>
 
 ```yaml
 clis:
@@ -335,6 +335,13 @@ clis:
     permission_mode: "default"   # default → workspace-write 沙箱；bypassPermissions 才放行
     args: []
     env: {}
+
+  - name: "dsh"
+    kind: "dsh"                  # DeepSeek Harness（headless --json）
+    path: "/abs/path/to/dsh"     # 0.2.x 需要 node >= 24.9；建议写绝对路径
+    permission_mode: "default"   # default → workspace-write；bypassPermissions → danger-full-access
+    args: []
+    env: {}
 ```
 
 ```yaml
@@ -343,6 +350,21 @@ providers:
     kind: "codex"
     env: {}
     models: []                   # 留空：来自 CLI 自己的模型目录
+
+  # dsh：provider 名必须等于 dsh 自己的 provider id（内置的官方路由是
+  # deepseek-official）。headless 模式**禁用凭据库**，key 必须由 env 传进去。
+  - name: "deepseek-official"
+    kind: "dsh"
+    env:
+      DEEPSEEK_API_KEY: "sk-…"
+      # DEEPSEEK_BASE_URL: "https://api.deepseek.com"
+    models:
+      - name: "deepseek-v4-pro"
+        input: [text]
+      - name: "deepseek-v4-flash"
+        input: [text]
+      - name: "deepseek-flash"
+        input: [text]
 ```
 
 </details>

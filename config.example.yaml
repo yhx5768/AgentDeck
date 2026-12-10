@@ -124,6 +124,10 @@ main_agent:
 #                 kind: codex = Codex CLI 引擎（`codex exec --json` +
 #                 $CODEX_HOME/sessions rollout；二次封装的 wrapper 用 home
 #                 指向它自己的目录、model_provider 钉住它注入的 provider）
+#                 kind: dsh = DeepSeek Harness 引擎（`dsh --profile headless
+#                 --json` 一次性进程 + $DSH_HOME/sessions 的 zstd 会话日志）。
+#                 只支持 default / bypassPermissions 两档权限；不支持 fork /
+#                 rewind / 常驻 / 内嵌图片（图片降级为文件附件）
 #                 models_command = ["models"]：launcher 型 CLI 自己列网关模型时，
 #                 用它打印的清单替代 provider.models 的静态列表
 #   providers[] - 一个模型后端（kind: claude 的共享 env 是 BASE_URL/TOKEN；
@@ -193,6 +197,17 @@ clis:
     path: "codex"                 # 原生 codex 的 CODEX_HOME 默认 ~/.codex
     permission_mode: "bypassPermissions"  # default → --sandbox workspace-write；
                                    # bypassPermissions → 完全跳过沙箱与审批
+    args: []
+    env: {}
+
+  - name: "dsh"
+    kind: "dsh"                   # DeepSeek Harness；每轮 `dsh --profile headless --json`
+    path: "/abs/path/to/dsh"      # 0.2.x 要求 node >= 24.9；建议写绝对路径，
+                                   # 别依赖 PATH（nvm 多版本时尤其容易指错）
+    home: ""                      # 可选：DSH_HOME（缺省 $DSH_HOME 或 ~/.dsh）
+    permission_mode: "default"    # default → workspace-write（越界直接拒绝，
+                                   # headless 没有审批应答方）；bypassPermissions
+                                   # → danger-full-access。只有这两档。
     args: []
     env: {}
 
@@ -277,6 +292,26 @@ providers:
     kind: "codex"
     env: {}
     models: []
+
+  # dsh 引擎示例：provider 名**必须等于 dsh 自己的 provider id**——内置的官方
+  # 路由叫 deepseek-official，写别的名字 dsh 会报 unknown provider。
+  # headless 模式禁用了 dsh 的凭据库（base patch 里 credentials: disabled），
+  # 所以 key 必须放在 provider.env 里，用 ~/.dsh/.credentials.yaml 是读不到的。
+  # models 不能留空：dsh 没有列模型的 CLI 面，静态声明是当前唯一的来源
+  # （DeepSeek 官方目录实测三个：deepseek-v4-pro / deepseek-v4-flash /
+  # deepseek-flash）。档位固定 off/low/high/max。
+  - name: "deepseek-official"
+    kind: "dsh"
+    env:
+      DEEPSEEK_API_KEY: "sk-..."         # 必填；也可用网关 key
+      # DEEPSEEK_BASE_URL: "https://api.deepseek.com"
+    models:
+      - name: "deepseek-v4-pro"
+        input: [text]
+      - name: "deepseek-v4-flash"
+        input: [text]
+      - name: "deepseek-flash"
+        input: [text]
 
   - name: "sensenova"                # 商汤日日新（SenseNova），见 https://platform.sensenova.cn/docs
     env:

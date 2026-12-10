@@ -407,6 +407,10 @@ func scheduleAIPermissionMode(kind string) string {
 	case config.KindCodex:
 		// codex maps plan -> --sandbox read-only.
 		return "plan"
+	case config.KindDsh:
+		// dsh maps plan -> --permission-mode read-only (fail-closed sandbox):
+		// the parser may read the tracking files but cannot write.
+		return "plan"
 	default:
 		// opencode/mcode have no reliable read-only mode in this path; the
 		// strict role prompt carries the read-only requirement.

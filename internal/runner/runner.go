@@ -916,7 +916,8 @@ func ResolveCwd(dir string) (string, error) {
 // (runStreamJSONTurn, one argv dialect each), opencode-kind CLIs drive a
 // shared `opencode serve` process over HTTP+SSE (runOpenCodeTurn), mcode-kind
 // CLIs spawn `mcode exec` (runMcodeTurn), codex-kind CLIs spawn
-// `codex exec --json` (runCodexTurn).
+// `codex exec --json` (runCodexTurn), and dsh-kind CLIs spawn
+// `dsh --profile headless --json` (runDshTurn).
 func (m *Manager) runTurn(sessionID string, msg Message) {
 	sess := m.st.Get(sessionID)
 	if sess == nil {
@@ -954,6 +955,10 @@ func (m *Manager) runTurn(sessionID string, msg Message) {
 	}
 	if cli.IsCodex() {
 		m.runCodexTurn(sessionID, msg, sess, cli, prov, resolvedCwd)
+		return
+	}
+	if cli.IsDsh() {
+		m.runDshTurn(sessionID, msg, sess, cli, prov, resolvedCwd)
 		return
 	}
 	// claude-kind and qoder-kind CLIs share one spawn path: Qoder CLI CN is a

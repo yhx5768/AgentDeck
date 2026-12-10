@@ -472,6 +472,9 @@ def engine_efforts(ctx: Ctx, cli: dict, prov: dict, model: str):
             return [], "opencode --variant：需要 --model 才能查该模型的 variants"
         r = api(ctx, "GET", f"/api/opencode-model-variants?cli={urllib.parse.quote(cli['name'])}&provider={urllib.parse.quote(prov['name'])}")
         return ((r or {}).get("models") or {}).get(model) or [], "opencode --variant"
+    if kind == "dsh":
+        # dsh 的档位是固定集合（deepseek 适配器只认这四档），与模型无关。
+        return ["off", "low", "high", "max"], "dsh reasoningEffort（off/low/high/max）"
     models = engine_models(ctx, cli, prov)
     for m in models:
         if m["id"] == model or m["name"] == model:
@@ -1132,6 +1135,7 @@ HISTORY_PATHS = {
     "opencode": "/api/opencode-sessions",
     "mcode": "/api/mcode-sessions",
     "codex": "/api/codex-sessions",
+    "dsh": "/api/dsh-sessions",
 }
 
 
@@ -1145,7 +1149,7 @@ def cmd_history(ctx: Ctx, a) -> int:
         q["cwd"] = a.cwd
     if a.prefix:
         q["prefix"] = a.prefix
-    if engine in ("opencode", "mcode", "codex"):
+    if engine in ("opencode", "mcode", "codex", "dsh"):
         if a.cli:
             q["cli"] = a.cli
         else:
@@ -1475,7 +1479,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("prompt", nargs="*", help="消息文本；用 - 从 stdin 读")
     sp.add_argument("--text", help="消息文本（与位置参数二选一）")
     sp.add_argument("--file", action="append", help="作为附件上传的文件（可重复）")
-    sp.add_argument("--image", action="append", help="内嵌图片（可重复；mcode/codex 不支持）")
+    sp.add_argument("--image", action="append", help="内嵌图片（可重复；mcode/codex/dsh 不支持）")
     sp.add_argument("--allow-main-agent", action="store_true",
                     help="允许给主 Agent 会话发消息（默认禁止，避免与 SendMessage 重复）")
 

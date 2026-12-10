@@ -22,13 +22,15 @@ import (
 // Claude Code fork that speaks the same stream-json protocol and writes the
 // same transcript layout under ~/.qoder-cn; kind "codex" is the Codex CLI
 // (codex exec --json stdout + $CODEX_HOME/sessions rollout files), which also
-// covers wrappers such as Baidu's ducx.
+// covers wrappers such as Baidu's ducx; kind "dsh" is DeepSeek Harness
+// (`dsh --profile headless --json` stdout + $DSH_HOME/sessions/*.jsonl.zstd).
 const (
 	KindClaude   = "claude"
 	KindOpenCode = "opencode"
 	KindMcode    = "mcode"
 	KindQoder    = "qoder"
 	KindCodex    = "codex"
+	KindDsh      = "dsh"
 )
 
 // CLI describes one chat CLI binary.
@@ -45,7 +47,8 @@ type CLI struct {
 	// Home relocates a per-installation CLI home for engines that read their own
 	// transcript from a fixed directory. Codex uses it as CODEX_HOME (Baidu's
 	// ducx wrapper writes to ~/.baidu-cx and ignores the env var, so it must be
-	// declared here); other engines ignore it.
+	// declared here); dsh uses it as DSH_HOME (default ~/.dsh). Other engines
+	// ignore it.
 	Home string `yaml:"home" json:"home,omitempty"`
 	// ModelProvider is the codex `model_provider` id to pin when a config
 	// override is passed. It matters for launcher wrappers: any `-c` flag makes
@@ -114,6 +117,12 @@ func (c *CLI) IsCodex() bool { return c.Kind == KindCodex }
 
 // IsCodex mirrors CLI.IsCodex for providers.
 func (p *Provider) IsCodex() bool { return p.Kind == KindCodex }
+
+// IsDsh reports whether this cli speaks the DeepSeek Harness protocol.
+func (c *CLI) IsDsh() bool { return c.Kind == KindDsh }
+
+// IsDsh mirrors CLI.IsDsh for providers.
+func (p *Provider) IsDsh() bool { return p.Kind == KindDsh }
 
 // ModelByName returns the model with the given name, or nil.
 func (p *Provider) ModelByName(name string) *Model {
@@ -474,7 +483,16 @@ func Load(path string) (*Config, error) {
 			cfg.CLIs[i].Kind = KindClaude
 		}
 		if cfg.CLIs[i].PermissionMode == "" {
-			cfg.CLIs[i].PermissionMode = "bypassPermissions"
+			// dsh's headless app has no approval answerer: "ask" fails closed
+			// and "bypassPermissions" means danger-full-access. The safe
+			// default is therefore the workspace-write preset (writes inside
+			// the workspace allowed, everything else refused) rather than the
+			// full-access default the other engines get.
+			if cfg.CLIs[i].Kind == KindDsh {
+				cfg.CLIs[i].PermissionMode = "default"
+			} else {
+				cfg.CLIs[i].PermissionMode = "bypassPermissions"
+			}
 		}
 	}
 	for i := range cfg.Providers {
