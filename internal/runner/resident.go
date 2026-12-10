@@ -578,7 +578,7 @@ func (m *Manager) procReadLoop(sessionID string, proc *residentProc, stdout io.R
 		// proc.mu: setIdle takes the runtime lock, and GetStatus takes them in
 		// the opposite order).
 		m.emit(sessionID, "status", map[string]string{"state": "interrupted"})
-		m.setIdle(sessionID, "interrupted")
+		m.setIdlePeer(sessionID, "interrupted")
 	}
 	if !stopping {
 		log.Printf("resident %s (pid %d) died: %s", sessionID, proc.pid, deadErr)
@@ -843,11 +843,10 @@ func (m *Manager) procOnResult(sessionID string, proc *residentProc) {
 	proc.busy = false
 	proc.turnKind = ""
 	proc.interrupted = false
-	close(proc.idleCh)
-	proc.idleCh = make(chan struct{})
-	proc.mu.Unlock()
-
 	if kind == "ours" {
+		close(proc.idleCh)
+		proc.idleCh = make(chan struct{})
+		proc.mu.Unlock()
 		state := "ok"
 		if interrupted {
 			state = "interrupted"
@@ -858,15 +857,26 @@ func (m *Manager) procOnResult(sessionID string, proc *residentProc) {
 		}
 		return
 	}
+	proc.mu.Unlock()
 	// Peer-injected turn: no checkpoint capture (the user event isn't ours),
-	// just status lifecycle.
+	// just status lifecycle. That lifecycle must not touch the board reply
+	// capture (setIdlePeer): a board message may be queued behind this peer
+	// turn, and the peer's text is not its reply.
 	if interrupted {
 		m.emit(sessionID, "status", map[string]string{"state": "interrupted"})
-		m.setIdle(sessionID, "interrupted")
+		m.setIdlePeer(sessionID, "interrupted")
 	} else {
 		m.emit(sessionID, "status", map[string]string{"state": "turn_end"})
-		m.setIdle(sessionID, "")
+		m.setIdlePeer(sessionID, "")
 	}
+	// Wake a queued user turn only after the peer turn is fully finalized.
+	// Signalling earlier let runResidentTurn claim the process and install its
+	// capture before this function's setIdlePeer ran, which clobbered the
+	// running state (setIdle clears cancel after setRunning installed it).
+	proc.mu.Lock()
+	close(proc.idleCh)
+	proc.idleCh = make(chan struct{})
+	proc.mu.Unlock()
 }
 
 // runResidentTurn runs one queued user message on the resident process:
