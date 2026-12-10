@@ -490,6 +490,20 @@ func (m *Manager) setRunning(sessionID string, cancel context.CancelFunc) {
 }
 
 func (m *Manager) setIdle(sessionID string, lastErr string) {
+	m.setIdleTurn(sessionID, lastErr, true)
+}
+
+// setIdlePeer ends a turn the resident process started on its own (an inbound
+// peer message claimed from a content frame). Such a turn is not bound to any
+// board card, so it must never flush the board reply capture: a board message
+// can be queued while the peer turn is still running, and finishing the peer
+// turn used to write that peer's assistant text to the card the queued message
+// belonged to. The queued turn installs its own capture when it actually starts.
+func (m *Manager) setIdlePeer(sessionID string, lastErr string) {
+	m.setIdleTurn(sessionID, lastErr, false)
+}
+
+func (m *Manager) setIdleTurn(sessionID string, lastErr string, finishBoard bool) {
 	r := m.rt(sessionID)
 	r.mu.Lock()
 	r.cancel = nil
@@ -498,8 +512,10 @@ func (m *Manager) setIdle(sessionID string, lastErr string) {
 	r.mu.Unlock()
 	// A clean turn that came from the board drawer hands its final assistant
 	// text to the server for writeback. Error/interrupt turns are discarded:
-	// partial output is not a "final reply".
-	m.finishBoardTurn(sessionID, lastErr)
+	// partial output is not a "final reply". Peer turns skip this entirely.
+	if finishBoard {
+		m.finishBoardTurn(sessionID, lastErr)
+	}
 	// A turn that ended (clean or error) produced output the user hasn't seen
 	// yet — mark it unread so the sidebar shows a blue dot on every client
 	// until one of them opens it. An interrupt produced no fresh result, so
@@ -638,15 +654,20 @@ func (m *Manager) work(sessionID string) {
 		r.notifyStatus()
 		r.mu.Unlock()
 		m.resetGoalTurn(sessionID)
-		// Start (or clear) board reply capture for exactly this turn. Queued
-		// turns are sequential, so the previous capture has already been
-		// flushed by setIdle before the worker pops the next message.
-		m.beginBoardTurn(sessionID, msg)
 		// Resident sessions run turns on their long-lived streaming-input
 		// process; everyone else spawns a one-shot process per turn.
 		if sess := m.st.Get(sessionID); sess != nil && sess.Resident {
+			// Do NOT install the board capture here. A resident process can be
+			// mid-peer-turn while this message sits in the queue; runResidentTurn
+			// waits for that turn to drain and installs the capture itself once
+			// the process is idle, so the peer's assistant text is never captured
+			// as this queued board turn's reply (see resident.go).
 			m.runResidentTurn(sessionID, msg)
 		} else {
+			// One-shot turns are serialized by this worker, so popping the
+			// message is the true turn start: bind the board capture now (or
+			// clear the previous one). It is flushed by setIdle.
+			m.beginBoardTurn(sessionID, msg)
 			m.runTurn(sessionID, msg)
 		}
 	}
