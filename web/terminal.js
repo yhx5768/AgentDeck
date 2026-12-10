@@ -102,6 +102,243 @@ function termViewFor(tab) {
   return document.getElementById(tab && tab.pane === 1 ? 'ws-term-view-2' : 'ws-term-view');
 }
 
+// ---------- 触屏特殊键（Termux 风格） ----------
+//
+// 手机/平板的软键盘没有 Esc / Tab / Ctrl / 方向键，终端里很多操作做不了。
+// 这里在终端底部加一排特殊键：是否显示由输入能力判断（粗指针 + 触屏，
+// 或移动 UA；iPadOS 的 UA 是 MacIntel，靠 maxTouchPoints 认），不是另做
+// 一套移动版布局——桌面端完全不受影响，平板上外接键盘也照样能用。
+//
+// Ctrl / Alt 是粘滞修饰键：点亮后，下一次按键（包括软键盘上敲的字母）
+// 会带上修饰再发出去，比如 Ctrl 点亮后敲 c 就是 0x03（SIGINT）。
+
+const TERM_KEY_SPECS = [
+  { k: 'Esc', label: 'Esc' },
+  { k: 'Tab', label: 'Tab' },
+  { k: 'Ctrl', label: 'Ctrl', mod: 'ctrl' },
+  { k: 'Alt', label: 'Alt', mod: 'alt' },
+  { k: 'Left', label: '←' },
+  { k: 'Down', label: '↓' },
+  { k: 'Up', label: '↑' },
+  { k: 'Right', label: '→' },
+  { k: 'Home', label: 'Home' },
+  { k: 'End', label: 'End' },
+  { k: 'PgUp', label: 'PgUp' },
+  { k: 'PgDn', label: 'PgDn' },
+  { k: '/', label: '/' },
+  { k: '-', label: '-' },
+  { k: '|', label: '|' },
+  { k: '~', label: '~' },
+];
+
+// termTouchMode 判断要不要显示特殊键条。env 只为测试注入，生产不传。
+function termTouchMode(env) {
+  const e = env || {};
+  const nav = e.navigator || (typeof navigator !== 'undefined' ? navigator : {});
+  const win = e.window || (typeof window !== 'undefined' ? window : {});
+  if (e.force != null) return !!e.force;
+  const ua = nav.userAgent || '';
+  const uaMobile = /Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle/i.test(ua);
+  const ipadOs = /Macintosh|MacIntel/i.test(nav.platform || '') &&
+    (nav.maxTouchPoints || 0) > 1;
+  if (uaMobile || ipadOs) return true;
+  const touch = (nav.maxTouchPoints || 0) > 0;
+  let coarse = false;
+  try {
+    coarse = !!(win.matchMedia && win.matchMedia('(pointer: coarse)').matches);
+  } catch (_) { /* 老浏览器没有 matchMedia */ }
+  // 触屏笔记本的精确指针（鼠标/触控板）不弹这排键，避免干扰桌面。
+  return touch && coarse;
+}
+
+// termCtrlChar 把字符映射成控制码（Ctrl+A → 0x01）；不支持的返回 null。
+function termCtrlChar(ch) {
+  if (!ch || ch.length !== 1) return null;
+  const lower = ch.toLowerCase();
+  if (lower >= 'a' && lower <= 'z') {
+    return String.fromCharCode(lower.charCodeAt(0) - 96);
+  }
+  const map = {
+    '@': 0, '[': 27, '\\': 28, ']': 29, '^': 30, '_': 31,
+    '/': 31, '-': 31, '?': 127,
+  };
+  if (Object.prototype.hasOwnProperty.call(map, ch)) {
+    return String.fromCharCode(map[ch]);
+  }
+  return null;
+}
+
+// termKeySequence 把特殊键 + 粘滞修饰键拼成要发给 PTY 的字节。
+// 带修饰的方向键/Home/End/PgUp/PgDn 用 xterm 的 CSI 1;<mod> 形式
+// （mod = 1 + Alt(2) + Ctrl(4)），和真实终端一致。
+function termKeySequence(key, mods) {
+  const ctrl = !!(mods && mods.ctrl);
+  const alt = !!(mods && mods.alt);
+  const code = 1 + (alt ? 2 : 0) + (ctrl ? 4 : 0);
+  const mod = (letter) => (code === 1 ? '\x1b[' + letter : '\x1b[1;' + code + letter);
+  const tilde = (n) => (code === 1 ? '\x1b[' + n + '~' : '\x1b[' + n + ';' + code + '~');
+  switch (key) {
+    case 'Esc': return '\x1b';
+    case 'Tab': return '\t';
+    case 'Home': return mod('H');
+    case 'End': return mod('F');
+    case 'PgUp': return tilde(5);
+    case 'PgDn': return tilde(6);
+    case 'Left': return mod('D');
+    case 'Right': return mod('C');
+    case 'Up': return mod('A');
+    case 'Down': return mod('B');
+    case '/': case '-': case '|': case '~': case '\\': {
+      let ch = key;
+      if (ctrl) {
+        const c = termCtrlChar(ch);
+        if (c != null) ch = c;
+      }
+      return alt ? '\x1b' + ch : ch;
+    }
+    default: return '';
+  }
+}
+
+function termClearMods(tab) {
+  if (!tab || !tab.termMods) return;
+  if (!tab.termMods.ctrl && !tab.termMods.alt) return;
+  tab.termMods = {};
+  termSyncMods(tab);
+}
+
+function termSyncMods(tab) {
+  if (!tab || !tab.node) return;
+  const mods = tab.termMods || {};
+  for (const btn of tab.node.querySelectorAll('.term-key.mod')) {
+    const name = btn.dataset.k === 'Ctrl' ? 'ctrl' : 'alt';
+    const on = !!mods[name];
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+}
+
+// termApplyMods 把粘滞修饰键作用到软键盘/硬件键盘输入的字符上；
+// 多字符（粘贴、IME 上屏、方向键）不加工，避免把整段文本加上 ESC。
+function termApplyMods(tab, data) {
+  if (!data || !tab) return data || '';
+  const mods = tab.termMods || {};
+  if (!mods.ctrl && !mods.alt) return data;
+  if (data.length !== 1) {
+    termClearMods(tab);
+    return data;
+  }
+  let out = data;
+  if (mods.ctrl) {
+    const c = termCtrlChar(data);
+    if (c != null) out = c;
+  }
+  if (mods.alt) out = '\x1b' + out;
+  termClearMods(tab);
+  return out;
+}
+
+// termSendInput 串行发送按键：并发 POST 可能乱序，打快一点就会看到字符重排。
+function termSendInput(tab, data) {
+  if (!data || !tab || tab.dead) return;
+  if (typeof wsState === 'undefined' || !wsState.sid || !tab.termId) return;
+  const rt = termRuntime.tabs.get(tab.id);
+  if (!rt) return;
+  const sid = encodeURIComponent(wsState.sid);
+  const tid = encodeURIComponent(tab.termId);
+  rt.inputQueue = rt.inputQueue
+    .then(() => fetch(`/api/sessions/${sid}/terminal/${tid}/input`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data }),
+    }))
+    .then((res) => {
+      if (res.status === 409) termMarkDead(tab, '终端已退出');
+    })
+    .catch(() => { /* 网络抖动：下一键还会继续尝试 */ });
+}
+
+function termKeyPress(tab, key) {
+  if (!tab || tab.dead) return;
+  if (key === 'Ctrl' || key === 'Alt') {
+    const name = key === 'Ctrl' ? 'ctrl' : 'alt';
+    tab.termMods = tab.termMods || {};
+    tab.termMods[name] = !tab.termMods[name];
+    termSyncMods(tab);
+    return;
+  }
+  const seq = termKeySequence(key, tab.termMods || {});
+  termClearMods(tab);
+  termSendInput(tab, seq);
+}
+
+// termBuildKeys 给一个终端标签挂上特殊键条。只在触屏环境调用一次；
+// pointerdown 里 preventDefault 是为了不让焦点离开 xterm 的 textarea，
+// 否则点一下键软键盘就收起、要重新点终端。
+function termBuildKeys(tab) {
+  const host = termHost(tab);
+  if (!host || host.querySelector('.term-keys')) return;
+  const bar = document.createElement('div');
+  bar.className = 'term-keys';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', '终端特殊键');
+  for (const spec of TERM_KEY_SPECS) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'term-key' + (spec.mod ? ' mod' : '');
+    btn.dataset.k = spec.k;
+    btn.textContent = spec.label;
+    btn.setAttribute('aria-pressed', 'false');
+    bar.appendChild(btn);
+  }
+  bar.addEventListener('pointerdown', (ev) => {
+    const btn = ev.target.closest('.term-key');
+    if (!btn || !bar.contains(btn)) return;
+    ev.preventDefault();
+    termKeyPress(tab, btn.dataset.k);
+  });
+  host.appendChild(bar);
+  host.classList.add('has-keys');
+  termSyncMods(tab);
+  termWatchViewport();
+}
+
+// termWatchViewport 处理软键盘遮挡：Chrome Android 已经按
+// interactive-widget=resizes-content 缩小布局视口；iOS Safari / 部分浏览器
+// 只缩 visualViewport。终端输入聚焦且可见高度明显缩小时，把工作区面板
+// 对齐到 visualViewport（CSS 见 style.css 的 body.ws-kb-open），特殊键条
+// 就始终贴在键盘上沿。
+function termWatchViewport() {
+  if (termRuntime.viewportWatched) return;
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  if (!vv) return;
+  termRuntime.viewportWatched = true;
+  let scheduled = false;
+  const update = () => {
+    scheduled = false;
+    const active = document.activeElement;
+    const inTerm = !!(active && active.closest && active.closest('.ws-term-host'));
+    const shrunk = vv.height < window.innerHeight - 80;
+    const open = inTerm && shrunk;
+    document.body.classList.toggle('ws-kb-open', open);
+    if (open) {
+      document.documentElement.style.setProperty('--ws-vv-top', vv.offsetTop + 'px');
+      document.documentElement.style.setProperty('--ws-vv-h', vv.height + 'px');
+    }
+  };
+  const schedule = () => {
+    if (scheduled) return;
+    scheduled = true;
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(update);
+    else setTimeout(update, 16);
+  };
+  vv.addEventListener('resize', schedule);
+  vv.addEventListener('scroll', schedule);
+  document.addEventListener('focusin', schedule, true);
+  document.addEventListener('focusout', () => setTimeout(schedule, 60), true);
+  update();
+}
+
 function termShowLoading(tab, text) {
   const host = termHost(tab);
   let el = host.querySelector('.ws-term-loading');
@@ -147,6 +384,7 @@ function termKillState(tab) {
   tab.term = null;
   tab.fit = null;
   tab.es = null;
+  tab.termMods = {};
   tab.dead = false;
 }
 
@@ -194,13 +432,24 @@ async function termOpenTab(tab, focus) {
   });
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.open(host);
+  // xterm 挂在一个只包含它自己的容器里：FitAddon 按 xterm 的父元素量尺寸，
+  // 父元素如果同时装着特殊键条，算出来的行数会把键条高度也算进去。
+  let screen = host.querySelector('.ws-term-main');
+  if (!screen) {
+    screen = document.createElement('div');
+    screen.className = 'ws-term-main';
+    host.appendChild(screen);
+  }
+  term.open(screen);
   termHideLoading(tab);
 
   const rt = { term, fit, es: null, ro: null, resizeTimer: 0, inputQueue: Promise.resolve() };
   termRuntime.tabs.set(tab.id, rt);
   tab.term = term;
   tab.fit = fit;
+
+  // 触屏设备上挂一排特殊键（桌面不挂）。
+  if (termTouchMode()) termBuildKeys(tab);
 
   const sid = encodeURIComponent(wsState.sid);
   if (!tab.termId) {
@@ -234,17 +483,7 @@ async function termOpenTab(tab, focus) {
   const tid = encodeURIComponent(tab.termId);
   term.onData((data) => {
     if (tab.dead) return;
-    // Serialize keystrokes: parallel POSTs can arrive out of order.
-    rt.inputQueue = rt.inputQueue
-      .then(() => fetch(`/api/sessions/${sid}/terminal/${tid}/input`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data }),
-      }))
-      .then((res) => {
-        if (res.status === 409) termMarkDead(tab, '终端已退出');
-      })
-      .catch(() => { /* 网络抖动：下一键还会继续尝试 */ });
+    termSendInput(tab, termApplyMods(tab, data));
   });
 
   term.onResize(({ cols, rows }) => {

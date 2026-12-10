@@ -5032,9 +5032,13 @@ body.ws-fullscreen-open { overflow: hidden; }
   padding: 8px 6px 4px 10px;
   background: var(--bg);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .ws-term-host.inactive { display: none; }
-.ws-term-host .xterm { height: 100%; }
+/* xterm 的容器只放 xterm：FitAddon 按父元素量尺寸，键条不能算进去。 */
+.ws-term-main { flex: 1 1 auto; min-width: 0; min-height: 0; position: relative; }
+.ws-term-main .xterm { height: 100%; }
 .ws-term-host .xterm-viewport { background: transparent !important; }
 .ws-term-dead {
   position: absolute;
@@ -5068,6 +5072,63 @@ body.ws-fullscreen-open { overflow: hidden; }
   color: var(--dim); font-size: var(--fs-sm);
 }
 .ws-term-error { color: var(--red); }
+
+/* 触屏特殊键条（Termux 风格）：只在移动 UA / 粗指针 + 触屏时由 JS 挂上。
+   横向滚动，窄屏一排放不下可以滑；Ctrl / Alt 是粘滞修饰键（点亮后下一次
+   按键带修饰）。 */
+.ws-term-host.has-keys { padding-bottom: 0; }
+.term-keys {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--bg2);
+  border-top: 1px solid var(--border);
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.term-keys::-webkit-scrollbar { display: none; }
+.term-key {
+  flex: none;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.term-key:active { background: var(--bg3); }
+.term-key.mod.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(9, 105, 218, .14);
+}
+
+/* 软键盘遮挡：Chrome Android 用 interactive-widget=resizes-content，布局视口
+   自己会缩，这条不触发；iOS Safari 只缩 visualViewport，于是把移动端的
+   工作区浮层对齐到可见区域（变量由 terminal.js 的 termWatchViewport 维护）。 */
+@media (max-width: 900px) {
+  body.ws-kb-open #ws-panel,
+  body.ws-kb-open #ws-panel.ws-fullscreen {
+    top: var(--ws-vv-top, 0px);
+    height: var(--ws-vv-h, 100dvh);
+    bottom: auto;
+  }
+  body.ws-kb-open .term-keys { padding-bottom: 5px; }
+}
 
 /* ---------- 工作区标签页：浏览器实时画面 ----------
    不占会话事件流；画面由 /browser/stream 的 JPEG 帧驱动。 */
