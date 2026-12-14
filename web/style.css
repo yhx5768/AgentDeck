@@ -5757,103 +5757,68 @@ body.board-drawer-resizing * { cursor: col-resize !important; }
   cursor: pointer;
 }
 .board-mock-busy input { accent-color: var(--orange); }
-/* ---------- 「发往」收件人选择器（抽屉 / PA 右栏共用） ----------
-   输入框上方常驻一枚 chip，显示这条消息发给谁；点开是主 Agent / 直接问 worker
-   的小菜单。直投态用暖橙（与看板气泡同色系），未选择时保持中性；worker 不可
-   用时菜单项置灰并在副标题说明原因。 */
+/* ---------- 「发往」收件人切换（抽屉 / PA 右栏共用） ----------
+   卡片只绑定一个 worker，所以是二选一：两个选项常驻可见，单击直达。
+   选中主 Agent 用中性强调，选中 worker 用暖橙（与看板气泡同色系）；worker
+   不可用时右段置灰并保留在行内（title 写原因），不隐藏。 */
 .board-recipient-row { margin: 0 0 6px; }
-.board-recipient { position: relative; display: flex; align-items: center; min-width: 0; }
-.board-recipient-btn {
+.board-recipient {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+.br-lead { flex: none; color: var(--dim); }
+.br-seg {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 1px;
   max-width: 100%;
-  appearance: none;
+  padding: 1px;
   border: 1px solid var(--border);
+  border-radius: var(--r-full);
   background: var(--bg2);
+}
+.br-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  appearance: none;
+  border: 0;
+  background: none;
   color: var(--dim);
   border-radius: var(--r-full);
   padding: 2px 9px;
+  font: inherit;
   font-size: var(--fs-xs);
-  line-height: 1.7;
+  line-height: 1.6;
   cursor: pointer;
   white-space: nowrap;
 }
-.board-recipient-btn:hover {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+.br-choice:hover:not(:disabled):not(.on) { color: var(--fg); }
+.br-choice.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--fg);
+  font-weight: 600;
 }
-.board-recipient-btn .br-dot {
+.br-choice.direct.on {
+  background: color-mix(in srgb, var(--todo) 14%, transparent);
+  color: var(--todo);
+}
+.br-choice:disabled { opacity: .5; cursor: not-allowed; }
+.br-choice .br-worker-name { overflow: hidden; text-overflow: ellipsis; }
+.br-choice .br-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--dot-off);
   flex: none;
 }
-.board-recipient-btn .br-dot.ok { background: var(--green); }
-.board-recipient-btn .br-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.board-recipient-btn b { color: var(--fg); font-weight: 600; }
-.board-recipient-btn .br-caret { color: var(--dim); font-size: 10px; }
-.board-recipient-btn.direct {
-  color: var(--todo);
-  border-color: color-mix(in srgb, var(--todo) 55%, var(--border));
-  background: color-mix(in srgb, var(--todo) 8%, var(--bg2));
-}
-.board-recipient-btn.direct b,
-.board-recipient-btn.direct .br-caret { color: var(--todo); }
-.board-recipient-btn.direct .br-dot { background: var(--todo); }
-.br-tag {
-  margin-left: 2px;
-  padding: 0 5px;
-  border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--todo) 14%, transparent);
-  color: var(--todo);
-  font-size: 10px;
-  line-height: 1.5;
-}
-/* 菜单向上展开：composer 固定在抽屉/右栏底部，向下会溢出视口。 */
-.board-recipient-menu {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 6px);
-  z-index: 60;
-  min-width: 250px;
-  max-width: min(320px, calc(100vw - 48px));
-  padding: 5px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--r-xl);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, .18);
-}
-.br-opt {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  width: 100%;
-  appearance: none;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  text-align: left;
-  padding: 7px 8px;
-  border-radius: var(--r-md);
-  cursor: pointer;
-}
-.br-opt:hover:not(:disabled) { background: var(--bg2); }
-.br-opt.on { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.br-opt:disabled { opacity: .5; cursor: not-allowed; }
-.br-check {
-  width: 12px;
-  flex: none;
-  color: var(--accent);
-  font-weight: 700;
-}
-.br-opt-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.br-opt-title { font-size: var(--fs-sm); font-weight: 600; word-break: break-word; }
-.br-opt-sub { font-size: var(--fs-xs); color: var(--dim); line-height: 1.45; word-break: break-word; }
+.br-choice .br-dot.ok { background: var(--green); }
+.br-choice.direct.on .br-dot { background: var(--todo); }
 .board-composer-link {
   border: 0;
   background: transparent;

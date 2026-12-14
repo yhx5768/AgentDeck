@@ -5799,126 +5799,69 @@ function boardComposerSync(task) {
   boardQueueStatus();
 }
 
-// ---------- 「发往」收件人选择器 ----------
-// 抽屉 / Personal Agent 右栏共用：输入框上方常驻 chip 显示这条消息会发给谁
-// （默认主 Agent）。点开是小菜单——主 Agent（协调/决策）或直接问绑定 worker
-// （不经过主 Agent）。worker 不可用时该项置灰并写原因；选择按卡保持、换卡复位。
-// 相比勾选框：收件人始终可见，避免"勾选被遗忘后发错对象"；也不和测试用的
-// 「模拟忙碌」开关挤在提示行里。
+// ---------- 「发往」收件人切换 ----------
+// 抽屉 / Personal Agent 右栏共用：输入框上方常驻一枚两段式切换「发往 [主
+// Agent | <worker>]」。卡片只绑定一个 worker（assignee / session_id 是单列，
+// BindWorker 覆盖式绑定），所以收件人就是二选一：两个选项都常驻可见、单击直
+// 达（比"点开菜单再选"少一步），也避免勾选框只显示开关、不显示收件人的问题。
+// worker 不可用时那段置灰并写原因；选择按卡保持、换卡复位。
 function boardRecipientRow(task, direct, onChange, opts) {
   const o = opts || {};
   const worker = boardTaskWorker(task);
   const useDirect = !!(direct && worker);
   const mainName = o.mainName || '主 Agent';
+
   const row = document.createElement('div');
   row.className = 'board-recipient';
+  row.setAttribute('role', 'radiogroup');
+  row.setAttribute('aria-label', '发往');
 
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'board-recipient-btn' + (useDirect ? ' direct' : '');
-  btn.setAttribute('aria-haspopup', 'menu');
-  btn.setAttribute('aria-expanded', 'false');
-  const dot = document.createElement('span');
-  dot.className = 'br-dot' + (worker ? ' ok' : '');
-  const label = document.createElement('span');
-  label.className = 'br-label';
-  label.append('发往 ');
-  const name = document.createElement('b');
-  name.textContent = useDirect ? boardWorkerName(worker) : mainName;
-  label.append(name);
-  if (useDirect) {
-    const tag = document.createElement('span');
-    tag.className = 'br-tag';
-    tag.textContent = '直投';
-    label.append(tag);
-  }
-  const caret = document.createElement('span');
-  caret.className = 'br-caret';
-  caret.textContent = '▾';
-  btn.append(dot, label, caret);
-  btn.title = useDirect
-    ? `直接发送给 worker「${boardWorkerName(worker)}」，不经过主 Agent；失败会自动转交主 Agent`
-    : (worker
-      ? `当前发给主 Agent「${mainName}」；点此可改为直接问 worker`
-      : '当前发给主 Agent；该卡没有可用的 worker 会话（未派工、已归档或不存在）');
-  row.appendChild(btn);
+  const lead = document.createElement('span');
+  lead.className = 'br-lead';
+  lead.textContent = '发往';
+  const seg = document.createElement('div');
+  seg.className = 'br-seg';
 
-  let menu = null;
-  const onDocClick = (ev) => { if (!row.contains(ev.target)) closeMenu(); };
-  const closeMenu = () => {
-    if (!menu) return;
-    menu.remove();
-    menu = null;
-    btn.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('click', onDocClick, true);
+  const choice = (active, disabled, title, value, cls, ...kids) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'br-choice' + (active ? ' on' : '') + (cls ? ' ' + cls : '');
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', active ? 'true' : 'false');
+    b.disabled = !!disabled;
+    b.title = title;
+    b.append(...kids);
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      if (!disabled && value !== useDirect) onChange(value);
+    };
+    return b;
   };
-  const choose = (value) => {
-    closeMenu();
-    if (value !== useDirect) onChange(value);
-  };
-  const option = (title, sub, checked, disabled, value) => {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'br-opt' + (checked ? ' on' : '');
-    item.setAttribute('role', 'menuitemradio');
-    item.setAttribute('aria-checked', checked ? 'true' : 'false');
-    item.disabled = !!disabled;
-    const mark = document.createElement('span');
-    mark.className = 'br-check';
-    mark.textContent = checked ? '✓' : '';
-    const text = document.createElement('span');
-    text.className = 'br-opt-text';
-    const t = document.createElement('span');
-    t.className = 'br-opt-title';
-    t.textContent = title;
-    const s = document.createElement('span');
-    s.className = 'br-opt-sub';
-    s.textContent = sub;
-    text.append(t, s);
-    item.append(mark, text);
-    item.onclick = (ev) => { ev.stopPropagation(); if (!disabled) choose(value); };
-    return item;
-  };
-  const openMenu = () => {
-    if (menu) return;
-    menu = document.createElement('div');
-    menu.className = 'board-recipient-menu';
-    menu.setAttribute('role', 'menu');
-    menu.appendChild(option(
-      '主 Agent',
-      `协调 / 决策 · 自动派工、结单与状态流转（${mainName}）`,
-      !useDirect, false, false,
-    ));
-    let sub = '不可用：未派工 / 会话已归档或不存在';
-    if (worker) {
-      const running = worker.status && worker.status.running;
-      sub = '不经过主 Agent' + (running ? ' · 会话运行中（消息排队）' : ' · 会话空闲');
-    }
-    menu.appendChild(option(
-      worker ? `直接问 worker：${boardWorkerName(worker)}` : '直接问 worker',
-      sub, useDirect, !worker, true,
-    ));
-    row.appendChild(menu);
-    btn.setAttribute('aria-expanded', 'true');
-    document.addEventListener('click', onDocClick, true);
-  };
-  btn.onclick = (ev) => {
-    ev.stopPropagation();
-    if (menu) closeMenu(); else openMenu();
-  };
-  row.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape' && menu) {
-      ev.preventDefault();
-      closeMenu();
-      btn.focus();
-    }
-  });
+
+  const mainBtn = choice(!useDirect, false,
+    `发给主 Agent「${mainName}」：协调 / 决策，自动派工、结单与状态流转`,
+    false, '', document.createTextNode('主 Agent'));
+
+  const workerDot = document.createElement('span');
+  workerDot.className = 'br-dot' + (worker ? ' ok' : '');
+  const workerText = document.createElement('span');
+  workerText.className = 'br-worker-name';
+  workerText.textContent = worker ? boardWorkerName(worker) : '直接问 worker';
+  const workerBtn = choice(useDirect, !worker,
+    worker
+      ? `直接发给 worker「${boardWorkerName(worker)}」，不经过主 Agent；失败会自动转交主 Agent`
+      : '该卡没有可用的 worker 会话（未派工、已归档或不存在）',
+    true, 'direct', workerDot, workerText);
+
+  seg.append(mainBtn, workerBtn);
+  row.append(lead, seg);
   return row;
 }
 
-// 渲染/更新抽屉输入框上方的收件人 chip，并切换输入框占位文案。worker 会话
-// 不存在/已归档（或卡未派工）时菜单里那一项置灰并写原因；主 Agent 会话之外
-// 整条隐藏。用签名避免看板 SSE 的高频重绘把打开中的菜单关掉。
+// 渲染/更新抽屉输入框上方的收件人切换，并切换输入框占位文案。卡只绑定一个
+// worker，所以是两个常驻选项（主 Agent / 该 worker）——单击直达，不需要先
+// 点开菜单。worker 不存在/已归档（或卡未派工）时右段置灰并写原因；主 Agent
+// 会话之外整条隐藏。用签名避免看板 SSE 的高频重绘反复重建。
 function boardComposerApplyDirect(task) {
   const host = $('#board-recipient-row');
   const input = $('#board-composer-input');

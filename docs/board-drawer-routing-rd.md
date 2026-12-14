@@ -3,7 +3,7 @@
 > 相关实现：§15 看板（`web/app.js` 抽屉 composer / `internal/server/boardreply.go` / `internal/runner/boardreply.go`）、
 > §16 主 Agent 协调运行时、`a2a-rd.md`（A2A 总线）。
 > 本文是研究结论。**显式「直接问 worker」通道已按混合方案第一阶段落地（2026-12-14）**：
-> 抽屉与 Personal Agent 右栏的「发往」收件人 chip（主 Agent / 直接问 worker）+ `POST /api/agent-board/tasks/{id}/messages` + `worker 回复` 回写；
+> 抽屉与 Personal Agent 右栏的「发往」两段式切换（主 Agent / 直接问 worker）+ `POST /api/agent-board/tasks/{id}/messages` + `worker 回复` 回写；
 > 自动分类、无显式选择的直投、主 Agent 抄送均未实现（见 §5 / §7）。
 
 ## TL;DR
@@ -120,10 +120,10 @@
 
 **第一阶段（低风险、可观测）——已实现**
 
-- 入口做成输入框上方的「发往」chip + 两选一菜单（而不是勾选框）：收件人始终可见、不与测试用的「模拟忙碌」开关挤在提示行，避免勾选态被遗忘后发错对象；选中按卡保持，连续追问不用每条重选。
-- 抽屉 composer 在有可用 worker 时显示收件人选择：
-  - `主 Agent（协调/决策）`——默认，现状行为；
-  - `直接问 worker: <名字>`——显式直投。
+- 入口做成输入框上方的两段式切换「发往 [主 Agent | <worker>]」：一张卡只绑定一个 worker，收件人本质是二选一，两个选项常驻可见、单击直达（比"点开菜单再选"少一步，也比勾选框多显示收件人是谁）；不与测试用的「模拟忙碌」开关挤在提示行；选中按卡保持，连续追问不用每条重选。
+- 抽屉 composer 在有可用 worker 时显示收件人切换：
+  - `主 Agent`——默认，现状行为；
+  - `直接问 worker: <名字>`——单击直达（worker 不可用时置灰 + title 原因）。
 - 直投路径建议新增服务端入口（复用 A2A 内核，不要在客户端拼两次请求）：
   - `POST /api/agent-board/tasks/{id}/messages`（已实现，`internal/server/agentboard_message.go`）；
   - 服务端解析卡 → 优先 `task.session`（会话 id 直投，`resolveAddress` 已支持），其次 `task.worker` 地址；排除主 Agent、归档、无 cwd 的会话；
@@ -134,7 +134,7 @@
   - 附件：图片按 worker 会话重新落盘，文件从发送方（主 Agent）uploads 校验前缀后复制到 worker uploads；时间线链接指向 worker 的 uploads 接口。
 - 主 Agent 感知：直投不再开主 Agent 回合；卡时间线里的 `路由事件` + 看板 SSE 已经能让主 Agent 下次 `board_list/board_get` 时看到。
 - 已实现的默认保持 B 场景（明确规则，不做模型分类）：卡上没有存活 worker 时菜单里的直投项置灰并写原因；`待人工` 卡、结单/验收/改派/新建卡等仍可按用户选择走主 Agent（当前 UI 未做意图拦截，靠用户显式选择）。
-- Personal Agent 右栏留言框提供同款 chip + 菜单；由于右栏可能没有「打开中的会话」，直投用主 Agent 会话 id 作为 `source_session`。
+- Personal Agent 右栏留言框提供同款两段式切换；由于右栏可能没有「打开中的会话」，直投用主 Agent 会话 id 作为 `source_session`。
 
 **第二阶段（可选，自动化）**
 
@@ -148,9 +148,9 @@
 | `internal/server` | 新增 `POST /api/agent-board/tasks/{id}/messages`（已实现 `agentboard_message.go`）；解析目标会话；投递带 `BoardTaskID` + `Source:"board"`；卡时间线原子记账；附件从发送方 uploads 复制到 worker uploads（已实现） |
 | `internal/server/boardreply.go` | 回复 kind 区分 worker/主 Agent（已实现：`TurnFinal.Source=="board"` → `worker 回复`）；幂等键沿用 turn 绑定（`a6bc1d2`） |
 | `internal/runner` | `Message.BoardTaskID` 已有；`TurnFinal` 增加 `Source` 透传（已实现） |
-| `web/app.js` / `web/agent-aside.js` | 抽屉 + PA 右栏的「发往」chip + 菜单（可用性/置灰/换卡复位）、直投状态行与失败回退、`boardReplyKind` 同时认两种回复（已实现） |
+| `web/app.js` / `web/agent-aside.js` | 抽屉 + PA 右栏的「发往」两段式切换（可用性/置灰/换卡复位）、直投状态行与失败回退、`boardReplyKind` 同时认两种回复（已实现） |
 | `internal/server/mainagent.go` | 默认提示补一条路由约定（直投消息也会在卡时间线留痕；不要重复派工）——**未实现**，第一阶段靠卡时间线 + SSE 旁路感知 |
-| 测试 | `agentboard_message_test.go`（目标解析/409/附件/回写 kind）、`board_direct_worker.test.js`、`needs_aside.test.js`（收件人选择/直投/回退）、`board_reply_sync.test.js` 回归 |
+| 测试 | `agentboard_message_test.go`（目标解析/409/附件/回写 kind）、`board_direct_worker.test.js`、`needs_aside.test.js`（收件人切换/直投/回退）、`board_reply_sync.test.js` 回归 |
 
 ## 7. 明确不做
 
@@ -160,8 +160,9 @@
 
 ## 8. UI 入口方案对比（2026-12-14）
 
-「直接问 worker」的入口不放在 composer 提示行的勾选框里（初版实现），改为输入框上方的
-「发往」收件人 chip + 两选一菜单。对比（✅ 好 / ⚠️ 中 / ❌ 差）：
+「直接问 worker」的入口经历过两版：初版是 composer 提示行的勾选框；第二版改成输入框上方的
+「发往」chip + 菜单；用户指出卡片只绑一个 worker、二选一不该要两步，最终定为两段式切换。
+对比（✅ 好 / ⚠️ 中 / ❌ 差）：
 
 | 方案 | 可发现性 | 误触风险 | 状态感知 | 连续追问 | 与现有入口一致性 | 实现成本 |
 |---|---|---|---|---|---|---|
@@ -170,9 +171,10 @@
 | C 头部「问 worker」按钮 + 独立输入框 | ✅ | ✅ | ✅ 可置灰 | ❌ 每次重开、打断连续追问，两个输入入口 | ⚠️ 消息入口分裂 | ⚠️ |
 | D 气泡「改投给 worker」 | ❌ 事后才出现 | ✅ | ⚠️ | ❌ 不是入口 | ❌ 无先例 | ❌ 主 Agent 回合已启动，改投/停止/幂等语义复杂 |
 | E Ctrl/Cmd+Enter 直投 | ❌ 不可发现 | ❌ 易发错对象 | ❌ | ✅ 学会后 | ❌ Enter/Shift+Enter 已占两档 | ✅ |
-| **G「发往」chip + 菜单（已实现）** | ✅ 输入框上方常驻 | ✅ 显式菜单 + chip 明显变色 | ✅ chip 显示收件人；菜单写 worker 空闲/运行中/不可用原因 | ✅ 按卡保持、换卡复位 | ✅ 邮件/IM 的收件人隐喻，与「在对话查看」同层 | ⚠️ 中低（一个 chip + 小菜单） |
+| **G「发往」两段式切换（最终实现）** | ✅ 两个选项常驻可见 | ✅ 单击即选、选中态明显 | ✅ 两段直接标出收件人与 worker；不可用段置灰 + title | ✅ 按卡保持、换卡复位 | ✅ 邮件/IM 的收件人隐喻，与「在对话查看」同层 | ✅ 低（两个按钮） |
 
-选择 G 的理由：收件人是「每条消息都成立」的状态，放在输入框正上方最贴近决策点；常驻显示
-避免勾选模式被遗忘后发错对象；菜单项能自解释主 Agent 的职责与 worker 在线状态（新用户第一次
-就懂），而 toggle/长按/快捷键都做不到。D 可作为后续安全网（需明确「主 Agent 回合已开始」的
-语义），不纳入本阶段。
+选择 G 的理由：收件人是「每条消息都成立」的状态，放在输入框正上方最贴近决策点。**一张卡只绑定
+一个 worker（`assignee` / `session_id` 单列，`BindWorker` 覆盖式绑定），所以收件人是二选一**——
+最初实现的 chip + 菜单被用户指出"多一步"：既然只有两个选项，直接把两段都摆出来一键切换更快，
+也避免菜单/勾选框隐藏另一侧语义。菜单只在未来一张卡绑定多个 worker 时才需要。D 可作为后续
+安全网（需明确「主 Agent 回合已开始」的语义），不纳入本阶段。

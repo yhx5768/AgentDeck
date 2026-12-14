@@ -68,24 +68,17 @@ async function main() {
   ev("agentSelectItem('review:nobind')");
   check('条目指向的卡不在看板快照里：明确说找不到，而不是空白', /找不到这张卡/.test(doc.querySelector('.pa-ab').textContent));
 
-  console.log('右栏 · 发往选择器（直接问 worker）');
+  console.log('右栏 · 发往切换（直接问 worker）');
   ev("agentSelectItem('blocked:shard'); agentRenderAside(true)");
   const recipientRow = () => doc.querySelector('#pa-acmp .board-recipient');
-  const recipientChip = () => doc.querySelector('#pa-acmp .board-recipient-btn');
-  const pickRecipient = (workerItem) => {
-    recipientChip().click();
-    const opts = [...doc.querySelectorAll('#pa-acmp .board-recipient-menu .br-opt')];
-    opts[workerItem ? 1 : 0].click();
-  };
-  check('选中有 worker 的卡：chip 默认「发往 mainAgent」',
-    !!recipientRow() && /发往\s*mainAgent/.test(recipientChip().textContent) && !recipientChip().classList.contains('direct'));
-  recipientChip().click();
-  let paOpts = [...doc.querySelectorAll('#pa-acmp .board-recipient-menu .br-opt')];
-  check('菜单两项：主 Agent / 直接问 w·数据迁移，worker 项可用',
-    paOpts.length === 2 && /主 Agent/.test(paOpts[0].textContent) && /直接问 worker：w·数据迁移/.test(paOpts[1].textContent) && paOpts[1].disabled === false);
-  paOpts[1].click();
-  check('选中 worker：chip 暖橙直投态，占位文案切换为「直接给 worker 留言」',
-    recipientChip().classList.contains('direct') && /w·数据迁移/.test(recipientChip().textContent)
+  const recipientChoices = () => [...doc.querySelectorAll('#pa-acmp .br-choice')];
+  check('选中有 worker 的卡：两段常驻、默认主 Agent 选中、worker 段可用',
+    !!recipientRow() && recipientChoices().length === 2
+    && recipientChoices()[0].classList.contains('on') && !recipientChoices()[0].classList.contains('direct')
+    && /w·数据迁移/.test(recipientChoices()[1].textContent) && recipientChoices()[1].disabled === false);
+  recipientChoices()[1].click();
+  check('单击 worker 段即直投，占位文案切换为「直接给 worker 留言」',
+    recipientChoices()[1].classList.contains('on') && recipientChoices()[1].classList.contains('direct')
     && /直接给 w·数据迁移 留言/.test(doc.querySelector('#pa-cnote').placeholder));
   w.__api['/api/agent-board/tasks/shard/messages'] = () => ({ ok: true, delivered_to: { id: 's-mig', name: 'w·数据迁移' } });
   const noteBox = doc.querySelector('#pa-cnote');
@@ -102,7 +95,7 @@ async function main() {
 
   // 失败回退：worker 离线/不存在时立刻转给主 Agent，并把收件人复位。
   ev("agentSelectItem('review:login'); agentRenderAside(true)");
-  pickRecipient(true);
+  recipientChoices()[1].click();
   w.__api['/api/agent-board/tasks/login/messages'] = () => { throw new Error('该卡没有可用的 worker 会话'); };
   const note2 = doc.querySelector('#pa-cnote');
   note2.value = '验收要点补充';
@@ -114,7 +107,7 @@ async function main() {
     fallbackCalls.length >= 1 && fallbackCalls[fallbackCalls.length - 1].body.board_task_id === 'login'
     && fallbackCalls[fallbackCalls.length - 1].body.text.includes('验收要点补充'));
   check('回退后收件人复位为主 Agent，并在状态行提示原因',
-    !recipientChip().classList.contains('direct') && /发往\s*mainAgent/.test(recipientChip().textContent)
+    recipientChoices()[0].classList.contains('on') && !recipientChoices()[0].classList.contains('direct')
     && /worker 直投失败，已转交主 Agent/.test(doc.querySelector('#pa-acmp .pa-cstatus').textContent));
 
   console.log('主 Agent 显示名（内联编辑）');
