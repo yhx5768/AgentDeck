@@ -22,6 +22,13 @@ function parseFileLink(href) {
   // 应用内接口 URL（上传附件、图片接口等）不是工作区文件路径，别让 md()
   // 把它们改写成 file-link —— 否则看板时间线里的附件链接点不动。
   if (p.startsWith('/api/')) return null;
+  // 站内深链不是工作区文件：`/?view=board&task=…`（历史系统回执里的看板
+  // 链接就是这个形态）、`/#…`、`/index.html?…` / `/login.html?…` 等。
+  // 以 `/` 开头但 path 为空（根）或指向应用页面时交还给浏览器导航，否则
+  // 会被文件预览接管并报「文件不存在」。
+  const pathOnly = p.split(/[?#]/, 1)[0];
+  if (pathOnly === '/' || pathOnly === '') return null;
+  if (/^\/(?:index|login)(?:\.html)?$/.test(pathOnly)) return null;
   if (p.startsWith('/')) return { path: p, line }; // 绝对路径
   // 相对路径：基于当前会话 cwd 解析
   const cwd = state.current && state.current.cwd;

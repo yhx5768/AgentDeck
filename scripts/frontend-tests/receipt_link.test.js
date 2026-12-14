@@ -99,11 +99,22 @@ test('绝对 http(s) 卡片深链渲染成普通外链（新标签打开，不�
   assert.strictEqual(a.classList.contains('file-link'), false);
 });
 
-test('旧的站点相对形态会被 md() 误判成文件链接（修复动机）', () => {
+test('历史旧形态的相对深链由前端兜底为站内导航（不打开文件预览）', () => {
+  // 旧回执正文不会被回写，md() 必须自己识别站内深链：path 为根（/?...）
+  // 或应用页面（/index.html?…）时不当工作区文件，保留 href 交给浏览器导航。
   const a = renderLink('- 卡片：[打开任务卡](/?view=board&task=T-1)');
   assert.ok(a, '应有链接');
-  assert.ok(a.hasAttribute('data-file-path'), '以 / 开头的 href 会进 parseFileLink');
-  assert.strictEqual(a.getAttribute('href'), '#', '被改成占位 href，点击交给文件预览');
+  assert.strictEqual(a.hasAttribute('data-file-path'), false, '不能被当成工作区文件');
+  assert.strictEqual(a.getAttribute('href'), '/?view=board&task=T-1', 'href 不能被改成 #');
+  assert.strictEqual(a.getAttribute('target'), '_blank');
+  assert.strictEqual(a.classList.contains('file-link'), false);
+});
+
+test('旧形态的 /index.html 深链同样不打开文件预览', () => {
+  const a = renderLink('[打开任务卡](/index.html?view=board&task=T-1)');
+  assert.ok(a);
+  assert.strictEqual(a.hasAttribute('data-file-path'), false);
+  assert.strictEqual(a.getAttribute('href'), '/index.html?view=board&task=T-1');
 });
 
 test('绝对深链的 query 与现有看板深链消费格式一致', () => {
