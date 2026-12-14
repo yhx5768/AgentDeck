@@ -1,0 +1,159 @@
+# 看板抽屉消息的路由方式研究（2026-12-14）
+
+> 相关实现：§15 看板（`web/app.js` 抽屉 composer / `internal/server/boardreply.go` / `internal/runner/boardreply.go`）、
+> §16 主 Agent 协调运行时、`a2a-rd.md`（A2A 总线）。
+> 本文是研究结论，**路由改动尚未实现**；需求 1（抽屉消息特殊气泡）已在渲染层落地。
+
+## TL;DR
+
+- **现状（B：一律进主 Agent 对话）不是多余的转发层**：主 Agent 在 78% 的转发里改写了用户原话，补全任务上下文、当前进度、派工要求；它还承担结单/验收、状态流转、改派、新建 worker 等**只有主 Agent 能做**的看板操作。
+- 历史 370 条抽屉消息（146 张卡，2026-11-03 → 12-14）的实际走向：
+  **51% 转给绑定 worker、39% 主 Agent 自己处理、5% 改派到其他会话、4% 新建 worker、0.8% 无输出**。
+- **直接投给绑定 worker（A）会误路由近一半场景**：结单/验收（53 条里 43 条由主 Agent 消化）、待人工决策、改派、开新单、无 worker/worker 已删。A 还会绕开主 Agent 的上下文与改写能力，并需要额外解决回写、附件、worker 离线等工程问题。
+- **建议：保留 B 为默认，增加「直接问 worker」的显式通道（混合方案）**。第一阶段只做显式选择 + 失败回退，不做自动分类；`待人工` 卡、结单/验收/改派/建卡类消息仍走主 Agent。
+
+## 1. 现状机制（代码事实）
+
+1. 抽屉 composer（`boardSendToMain`）把 `boardTaskContext(task)` + 用户正文拼成一条消息，`POST /api/sessions/{mainAgent}/messages`，并带结构化 `board_task_id`。
+2. 服务端只允许**主 Agent 会话**携带 `board_task_id`（`boardTaskForMessage`），校验卡存在后把 `BoardTaskID` 写进 runner.Message；`runner.Enqueue` 把它持久化到 user 事件（`data.board_task_id`）。
+3. 主 Agent 是一个常驻 claude 会话；抽屉消息就是它的一个普通用户回合。主 Agent 通过 agentdeck MCP 的 `send_message` 转给 worker，或用 `board_comment` / `board_update` / `board_create` / `new_session` 做协调。
+4. 回合干净结束后，`internal/runner/boardreply.go` 捕获最终 assistant 文本，`internal/server/boardreply.go` 以 `kind=主 Agent 回复`、`source=turn` 自动写回卡时间线（幂等键 `turn-reply:<turn_id>`）。默认提示词第 9 条要求主 Agent 不要重复 `board_comment` 同一段回复。
+5. 抽屉附件上传到**主 Agent 会话**的 `data/uploads/<sid>/`，worker 会话的消息校验不接受这个目录（`handlePostMessage` 要求文件路径在该会话 uploads 下）。
+6. 看板工具（`board_*`）只对 `main_agent` 会话暴露；worker 没有改卡能力。worker 的注入规则要求它完成任务/卡住时 `send_message` 回报主 Agent。
+7. A2A 直投技术上可行：`deliverA2A` → `resolveAddress` 支持会话 id / 地址名 → `runner.Enqueue`；目标会话不在线也可排队一轮（引擎中立）。
+
+## 2. 研究方法与口径
+
+- 数据源：当前主 Agent 会话 transcript（cc-webui session `a2e0bbba…` → claude session `d4c1d982…`，cwd `/home/soar/Projects/reading`），2026-11-03 起至 2026-12-14。同一份数据也经 AgentDeck 的 `search_session_history` / `read_session_messages` 交叉验证（FTS 命中上限 100 条，只能验证样本一致性，总计数以 transcript 扫描为准）。
+- 提取：`type=user`、非 `isMeta`、正文以 `【来自看板任务抽屉】` / `【来自 worker 卡片详情】` 开头的记录，共 **370 条**（364 抽屉 + 6 worker 卡片详情），覆盖 **146 张卡**。
+- 回合窗口：从该用户记录到下一条真实用户/peer 记录；窗口内收集 assistant 的 `tool_use`（`send_message` / `SendMessage` / `new_session` / `board_*` / 相关 Bash）和最终文本。
+- 分类：
+  - `转发给绑定 worker`：`send_message` 的收件人命中卡上的 worker 名或会话 id；
+  - `转发给其他会话`：只发给了别的会话（没命中卡上 worker）；
+  - `派新 worker`：窗口内调用 `new_session`（通常同时 `board_create` + `board_update`）；
+  - `主 Agent 自己处理`：没有转发，有工具动作或最终文本（接受结单、回答问题、改项目/状态等）；
+  - `无输出`：窗口内没有任何 assistant 产出（实际多为中断/边界伪影）。
+- 意图关键词是启发式（结单、询问、指令、其他），只用于看趋势，不当精确标签。
+- 局限：只有一个主 Agent 会话的历史；worker 在线状态无法回溯，用当前 store 的会话存在性近似；`send_message` 后的实际执行结果不在本分析范围内。
+
+## 3. 统计结果
+
+### 3.1 走向分布
+
+| 走向 | 条数 | 占比 |
+|---|---:|---:|
+| 转发给绑定 worker | 189 | 51.1% |
+| 主 Agent 自己处理 | 143 | 38.6% |
+| 转发给其他会话（改派） | 19 | 5.1% |
+| 派新 worker | 16 | 4.3% |
+| 无输出（中断/边界伪影） | 3 | 0.8% |
+
+- 362/370（97.8%）的消息来自**有 worker 的卡**；真正无 worker 的只有 8 条（其中 2 条卡上 worker 就是「主Agent」本身）。
+- 平均每卡 **2.5 条**消息，最多的卡收到 **31 条**（`20261208-evolution-15.88-94classify`）；15 条与同卡上一条间隔 ≤120 秒（连续追问/补充）。
+
+### 3.2 卡片状态与意图
+
+| 状态 | 条数 | 主 Agent 自处理 | 转发绑定 worker |
+|---|---:|---:|---:|
+| 待验收 | 247 | 82 (33%) | 136 (55%) |
+| 待人工 | 66 | 35 (53%) | 27 (41%) |
+| 进行中 | 52 | 23 (44%) | 25 (48%) |
+| 已完成 | 5 | 3 | 1 |
+
+| 意图（启发式） | 条数 | 主 Agent 自处理 | 转发绑定 worker |
+|---|---:|---:|---:|
+| 询问/进度 | 114 | 37 | 61 |
+| 指令/决策 | 103 | 30 | 62 |
+| 其他 | 100 | 33 | 60 |
+| 结单/验收 | 53 | **43 (81%)** | 6 |
+
+### 3.3 关键结论
+
+1. **主 Agent 是路由器，不是复读机。** 189 条转发里，只有 41 条（22%）的 `send_message` 正文包含用户原话；其余 148 条（78%）被改写成结构化派工：任务号、worker 会话 id、当前状态、用户原话引用、具体动作清单。典型：
+   - 用户「我们如果要做优化, 怎么做验证」→ 派工：「基于现有 239 任务/阶段数据，写一份验证方案…」
+   - 用户「这么快就100%了？应该有几百个子仓库吧?」→ 派工·复核：「用户质疑…进度页显示 31…请核实分母和扫描范围」
+   - 用户「合回master」→ 派工·合并：「请在 `/home/soar/Projects/cc-webui` 本地把 `f…` 合回…」
+   直接投递原始正文会丢掉这层上下文与动作拆解。
+2. **结单/验收几乎全是主 Agent 的活。** 53 条结单类消息里 43 条主 Agent 自处理（另有 6 条转 worker 做收尾核对）；这些动作包含 `board_update` 状态、iCafe 同步、项目迁移、关联卡归拢——worker 没有看板工具，A 方案要么把这些权限下放（违背 §15 的设计），要么把抽屉消息拆成「一部分给 worker、一部分给主 Agent」，复杂度高于收益。
+3. **改派与新建 worker 是真实需求。** 19 条被主 Agent 转给了**不是卡上绑定 worker**的会话（如把 case 快照类的追问转给「AIQA-server-case数据」、把设计沉淀转给「进化设计补章」；3 条卡上绑定的还是「风险识别-后端上线」但实际转给「AgentDeck-卡片自动化」）。16 条由主 Agent 新建 worker 并 `board_create` 新卡（「再开个单子」「用 minimax m4 重新设计」）。A 的「绑定 worker 直投」在这 35 条（9.5%）上从定义上就不成立。
+4. **待人工卡更需要主 Agent。** 66 条待人工消息里 53% 主 Agent 自处理（拍板、解释、状态流转），41% 转 worker 执行；A 会把拍板类消息发给一个不能改卡、也不掌握全局面貌的 worker。
+5. **无 worker 场景很少但不为零。** 8 条；其中 2 条主 Agent 主动改派给其他会话，6 条自己处理。A 必须为这 8 条准备回退。
+6. **worker 会死。** 370 条里 8 条卡上的 worker 会话 id 在当前 store 已找不到（被删/归档），历史时点可能更多；A 必须把「worker 不在线/已删除」当常规分支而不是异常。
+7. **批量与节奏。** 同一张卡连发 31 条、15 次 ≤2 分钟的连续追问。主 Agent 串行处理天然合并上下文；直投 worker 会把每条都排成一个独立回合（向一个可能正忙的 worker 反复排队），需要额外的合并/去重策略。
+
+## 4. 方案 A / B 对比
+
+### A) 抽屉消息直接投给卡片绑定的 worker（主 Agent 只记录/旁路）
+
+优点：
+- 少一跳：省掉主 Agent 的转发回合，延迟与 token 成本下降；worker 拿到的是用户原话，不存在转述失真。
+- 主 Agent 忙时（长回合、多卡协调）不阻塞 worker 的追问。
+- worker 本来就是执行者，指令直达符合直觉。
+
+缺点/风险：
+- **上下文缺失**：worker 只看得到自己的会话；用户消息常引用主 Agent 的跨卡结论、历史决策、其他 worker 的进展（样本里大量「这个图里怎么还在用…」「转 X 卡继续跟进」「从定时巡检里刨掉」）。直投会让 worker 答非所问或重复劳动。
+- **不能改卡**：worker 没有 `board_*` 工具，结单/验收/改项目/建新卡/改派都做不了；抽屉当前「已回复」判定只认 `主 Agent 回复`，worker 回复需要新 kind + UI 改造。
+- **绑定可能过期**：9.5% 的实际走向是改派或新建 worker；卡上的 `worker/session` 不是权威路由目标。
+- **worker 不在线/已删除**：`resolveAddress` 找不到就 404；需要常规回退，回退时还要避免重复投递（幂等）。
+- **附件走不通**：抽屉附件落在主 Agent 的 uploads 目录，worker 会话的 `handlePostMessage` 路径校验会拒绝；需要服务端搬运/复制或放开边界（后者不能随便做，§安全边界）。
+- **回报噪声**：worker 的注入规则要求完成任务后 `send_message` 回报主 Agent——直投后主 Agent 仍会被唤醒一次，省不掉整条链路。
+- **回合绑定/回写**：`board_task_id` 目前只允许主 Agent 会话携带；要让 worker 回合自动回写，需要内部投递路径设置 `BoardTaskID`（`deliverA2A` 不经过 `boardTaskForMessage`，技术可行）并区分回复 kind（`onBoardTurnFinal` 目前硬编码 `主 Agent 回复`）。
+- **多消息合并**：同卡 31 条消息会变成 31 个 worker 回合；主 Agent 当前的串行回合天然做了节流与合并。
+
+### B) 仍走主 Agent 对话（现状）
+
+优点：
+- 主 Agent 掌握全局：看板、所有 worker、用户历史、角色提示；能判断「这该转给谁 / 该不该结单 / 是否要新建卡」。
+- 派工消息被改写成高质量任务简报（含任务号、会话 id、当前状态、动作清单），这是实际效果的一部分。
+- 结单/验收/状态/改派/建卡/无 worker 全部有着落；worker 挂了也有人兜底。
+- 自动回写、已回复判定、附件、幂等、`send_message{task_id}` 记账全部现成。
+- 不需要改 worker 权限边界。
+
+缺点：
+- 多一跳：每条抽屉消息都消耗一次主 Agent 回合（含长上下文），延迟与成本高；主 Agent 忙时抽屉消息会排队（前端还会 hold 到轮次结束）。
+- 主 Agent 可能把消息「吞」进自己的回合或与并行 peer 回合交错（最近 `a6bc1d2` 才修了看板回复串卡）。
+- 用户想直接指挥某个 worker 时，意图要经过一次自然语言转述。
+
+## 5. 推荐：混合方案（B 为默认，显式直投为补充）
+
+**第一阶段（低风险、可观测）**
+
+- 抽屉 composer 在有可用 worker 时显示收件人选择：
+  - `主 Agent（协调/决策）`——默认，现状行为；
+  - `直接问 worker: <名字>`——显式直投。
+- 直投路径建议新增服务端入口（复用 A2A 内核，不要在客户端拼两次请求）：
+  - `POST /api/agent-board/tasks/{id}/message {text, images?, files?}`；
+  - 服务端解析卡 → 优先 `task.session`（会话 id 直投，`resolveAddress` 已支持），其次 `task.worker` 地址；
+  - 投递时给 `runner.Message` 带上 `BoardTaskID` 与 `Source:"board"`，消息正文用紧凑卡片信封（task_id/标题/状态/最近事件 + 用户正文），**不**注入 `board_task_id` 到普通 HTTP 路径；
+  - 卡时间线由服务端原子追加 `用户消息`（source=drawer）+ `路由事件`（drawer → worker），不依赖客户端第二步（当前客户端 `boardAppendUserEvent` 在发送失败时会漏记）；
+  - worker 回合干净结束后由现有 `onBoardTurnFinal` 自动回写，但 kind 改为可区分的 `worker 回复`（或在 data 里标 `role:"worker"`），前端「已回复」判定同时认两种 kind；
+  - 投递失败/会话不存在/已归档 → 立即回退到当前主 Agent 路径，并在抽屉状态行明示「worker 不在线，已交给主 Agent」；
+  - 幂等：沿用 `send_id`（`board-worker:<task>:<client_msg_id>`）防止重试双投。
+- 主 Agent 感知：直投不再开主 Agent 回合；卡时间线里的 `路由事件` + 看板 SSE 已经能让主 Agent 下次 `board_list/board_get` 时看到。若担心遗漏，可在主 Agent 会话追加一条**非回合**的 transient 提示（不进 transcript、不唤醒模型），UI 角标呈现即可。
+- 默认保持 B 的场景（明确规则，不做模型分类）：
+  - 卡上没有存活 worker；
+  - 卡状态是 `待人工`（需要拍板/决策）；
+  - 消息含结单/验收/改派/新建卡/项目迁移意图（可在 UI 上教育用户选主 Agent；直投模式下这些动词仍可用，但由主 Agent 兜底处理）；
+  - 带附件（第一阶段附件仍走主 Agent，避免跨会话 uploads 边界问题）。
+
+**第二阶段（可选，自动化）**
+
+- 只在「明确指令/追问 + worker 在线 + 主 Agent 当前忙」时自动直投，其余仍走主 Agent；自动直投仍抄送卡时间线，并保留一键「转给主 Agent」。
+- 不建议做全量自动分类：本数据的意图与归属交叉严重（指令类 41% 由主 Agent 自处理），错分的代价（worker 乱动、卡状态不一致）高于省下的一跳。
+
+## 6. 若落地 A/混合，需要的代码改动点
+
+| 层 | 改动 |
+|---|---|
+| `internal/server` | 新增 `POST /api/agent-board/tasks/{id}/message`（或扩展现有 A2A send 带 `task_id`）；解析目标会话；`deliverA2A` 支持 `BoardTaskID` 与来源标记；卡时间线原子记账；附件跨会话策略 |
+| `internal/server/boardreply.go` | 回复 kind 可区分 worker/主 Agent；幂等键已按 turn 绑定（`a6bc1d2`），直投回合同样适用 |
+| `internal/runner` | 无需大改：`Message.BoardTaskID` 已有，`Enqueue` 会持久化；worker 回合的 `TurnFinal` 已回调 |
+| `web/app.js` | composer 收件人选择；直投状态行与失败回退；`boardReplyEvents` 同时认 worker 回复；附件在直投模式下暂时禁用/提示 |
+| `internal/server/mainagent.go` | 默认提示补一条路由约定（直投消息也会在卡时间线留痕；不要重复派工） |
+| 测试 | server：目标解析/回退/幂等/记账；前端：收件人切换、已回复判定；回归 `boardreply_test.go` |
+
+## 7. 明确不做
+
+- 不给 worker 开放 `board_*` 工具（权限边界不放宽）。
+- 不做「所有抽屉消息一律直投」：数据不支持，且会破坏结单/验收/改派/建卡链路。
+- 不改消息存储格式：直投只是给同一条 user 事件多带一个 `board_task_id`（已有字段）。

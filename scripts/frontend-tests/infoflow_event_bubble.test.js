@@ -230,6 +230,8 @@ ${grabFn('infoflowMessageLabel')}
 ${grabFn('parseInfoflowMessage')}
 ${grabFn('renderInfoflowMessage')}
 ${grabFn('addMsg')}
+${src.match(/const BOARD_MSG_LABELS = .*;/)[0]}
+${grabFn('boardMsgParse')}
 ${grabFn('renderEvent')}
 window.__x = {
   infoflowEventName, parseInfoflowEventTask, renderInfoflowEventTask,
