@@ -5757,6 +5757,27 @@ body.board-drawer-resizing * { cursor: col-resize !important; }
   cursor: pointer;
 }
 .board-mock-busy input { accent-color: var(--orange); }
+/* 「直接问 worker」勾选：默认中性，勾选后暖橙高亮（与看板气泡同色系）；
+   worker 不可用时置灰并保留在页面上说明原因，不能直接消失。 */
+.board-direct-worker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.board-direct-worker input { accent-color: var(--todo); margin: 0; }
+.board-direct-worker.on {
+  color: var(--todo);
+  font-weight: 600;
+}
+.board-direct-worker.disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+.board-direct-worker.disabled input { cursor: not-allowed; }
 .board-composer-link {
   border: 0;
   background: transparent;

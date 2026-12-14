@@ -1017,7 +1017,12 @@ function paRenderComposer() {
   const c = pa.cmp;
   const key = paCmpKey();
   const st = paCmpStatusOf(key);
-  const sig = [main && main.id, task && task.id, c.att.map((a) => a.name).join(','), c.busy, st ? st.text : '', st ? st.kind : ''].join('|');
+  // 「直接问 worker」：与看板抽屉同一个判定（boardTaskWorker）；选中卡切换后
+  // 自动失效（c.direct 记的是勾选时那张卡的 id）。
+  const worker = task ? boardTaskWorker(task) : null;
+  const directWorker = worker && c.direct === task.id ? worker : null;
+  const sig = [main && main.id, task && task.id, worker && worker.id, c.direct && task ? task.id : '',
+    c.att.map((a) => a.name).join(','), c.busy, st ? st.text : '', st ? st.kind : ''].join('|');
   if (box.dataset.sig === sig && box.childElementCount) return;
   const old = box.querySelector('textarea');
   const foc = !!old && document.activeElement === old;
@@ -1027,10 +1032,17 @@ function paRenderComposer() {
   box.textContent = '';
   const off = !main;
   // 与 worker 卡片详情回复框共用同一套 composer 结构与 .pa-c* 样式。
+  const placeholder = off
+    ? '还没有主 Agent，先在中间选择 CLI 和模型创建'
+    : (task
+      ? (directWorker
+        ? '直接给 ' + boardWorkerName(directWorker) + ' 留言（不经过主 Agent）'
+        : '给 ' + paMainName(main) + ' 留言（带上这张卡的上下文）')
+      : '给 ' + paMainName(main) + ' 留言');
   const composer = noteComposerBox({
     inputId: 'pa-cnote',
     sendId: 'pa-csend',
-    placeholder: off ? '还没有主 Agent，先在中间选择 CLI 和模型创建' : (task ? '给 ' + paMainName(main) + ' 留言（带上这张卡的上下文）' : '给 ' + paMainName(main) + ' 留言'),
+    placeholder: placeholder,
     value: c.drafts[key] || '',
     disabled: off,
     sendDisabled: c.busy,
@@ -1056,11 +1068,30 @@ function paRenderComposer() {
   renderAttachmentThumbs(attBox, c.att, () => { paCmpSetStatus(paCmpKey(), ''); paRenderComposer(); });
   box.ondragover = (e) => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) e.preventDefault(); };
   box.ondrop = (e) => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); paAddFiles([...e.dataTransfer.files]); } };
+  const directToggle = task
+    ? paEl('label', {
+      class: 'board-direct-worker' + (worker ? '' : ' disabled') + (directWorker ? ' on' : ''),
+      title: worker
+        ? '直接发送给 worker「' + boardWorkerName(worker) + '」，不经过主 Agent；失败会自动转交主 Agent'
+        : '该卡没有可用的 worker 会话（未派工、已归档或不存在）',
+    },
+    paEl('input', {
+      type: 'checkbox',
+      checked: directWorker ? true : null,
+      disabled: worker ? null : true,
+      onchange: (e) => {
+        if (!worker) { e.target.checked = false; return; }
+        c.direct = e.target.checked ? task.id : '';
+        paRenderComposer();
+      },
+    }),
+    paEl('span', { text: worker ? '直接问 ' + boardWorkerName(worker) : '直接问 worker' }))
+    : null;
   paAppend(box,
     st ? paEl('div', { class: 'pa-cstatus ' + st.kind, role: 'status', text: st.text }) : null,
     attBox,
     composer.box,
-    paEl('div', { class: 'pa-cmeta' }, paEl('span', { text: 'Enter 发送 · Shift+Enter 换行' }), paEl('span', { class: 'pa-sp' }),
+    paEl('div', { class: 'pa-cmeta' }, directToggle, paEl('span', { text: 'Enter 发送 · Shift+Enter 换行' }), paEl('span', { class: 'pa-sp' }),
       paEl('button', { type: 'button', class: 'pa-link', text: '在对话查看 ↗', onclick: () => paGoChat() })));
   grow();
   if (foc) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
@@ -1106,11 +1137,35 @@ async function paSendNote() {
   const links = boardAttachmentLinks(c.att, main.id);
   const baseline = task ? boardReplyKeys(task) : [];
   const body = text || '（见附件）';
+  const directWorker = task && c.direct === task.id ? boardTaskWorker(task) : null;
   // 发送期间用户可能切卡：状态 / 草稿都记在发起时那张卡上，别写到当前卡。
   const key = paCmpKey();
   c.busy = true;
-  paCmpStatus('发送中…', 'queued', key);
+  paCmpStatus(directWorker ? '发送给 worker…' : '发送中…', 'queued', key);
+  let directFail = '';
   try {
+    if (directWorker) {
+      const sent = await boardPostToWorker(task, {
+        text: boardTaskContext(task) + '\n' + body,
+        body,
+        images,
+        files,
+      }, main.id);
+      if (sent.ok) {
+        c.att = [];
+        delete c.drafts[key];
+        const cur = $('#pa-cnote');
+        if (cur && box.dataset.card === key) cur.value = '';
+        if (!c.wait || typeof c.wait !== 'object') c.wait = {};
+        c.wait[task.id] = { baseline };
+        c.busy = false;
+        paCmpStatus('已发送给 ' + boardWorkerName(directWorker) + ' · 回复中…', 'queued', key);
+        return;
+      }
+      // 失败回退：取消勾选，改走主 Agent，状态行说明原因。
+      c.direct = '';
+      directFail = sent.error;
+    }
     await paPost('/api/sessions/' + paEnc(main.id) + '/messages', {
       text: task ? boardTaskContext(task) + '\n' + body : body, images, files, board_task_id: task ? task.id : undefined,
     });
@@ -1125,7 +1180,9 @@ async function paSendNote() {
       if (!c.wait || typeof c.wait !== 'object') c.wait = {};
       c.wait[task.id] = { baseline };
       c.busy = false;
-      paCmpStatus('已发送 · 回复中…', 'queued', key);
+      paCmpStatus(directFail
+        ? 'worker 直投失败，已转交主 Agent（' + directFail + '）'
+        : '已发送 · 回复中…', 'queued', key);
     } else { c.busy = false; paCmpStatus('已发送给 ' + paMainName(main), 'ok', key); }
   } catch (e) {
     // 只清这一条提示，不动这张卡之前仍在等待的那一轮回复。
@@ -1134,7 +1191,8 @@ async function paSendNote() {
   }
 }
 
-// 看板快照刷新后看有没有出现新的「主 Agent 回复」：服务端在 board 来源的 turn 结束后自动回写。
+// 看板快照刷新后看有没有出现新的回复：主 Agent 回合与直投 worker 回合都由
+// 服务端在 turn 结束后自动回写（kind 主 Agent 回复 / worker 回复）。
 // 等待状态按 taskId 分开查——两张卡可以同时在等，不能只认最后发送的那张。
 function paCheckReply() {
   const waits = pa.cmp.wait && typeof pa.cmp.wait === 'object' ? pa.cmp.wait : {};
@@ -1158,7 +1216,8 @@ function paCheckReply() {
   pa.ui.tfId = cur.task.id;
   agentRenderAside(true);
   // 和抽屉的 boardReplyReveal 一样：定位到这条新回复并闪一下
-  const rows = [...document.querySelectorAll('#agent-aside .board-drawer-event[data-kind="主 Agent 回复"]')];
+  const rows = [...document.querySelectorAll('#agent-aside .board-drawer-event')]
+    .filter((r) => boardReplyKind(r.dataset.kind));
   const row = rows.find((r) => r.dataset.replyKey === cur.replyKey) || rows[rows.length - 1];
   if (row) { row.classList.add('board-event-fresh'); if (row.scrollIntoView) row.scrollIntoView({ block: 'nearest' }); }
 }

@@ -3310,8 +3310,8 @@ function wcTimelineEvent(event) {
   const row = document.createElement('div');
   row.className = 'wc-event'
     + (event.kind === '用户消息' ? ' wc-event-user' : '')
-    + (event.kind === '主 Agent 回复' ? ' wc-event-reply' : '');
-  if (event.kind === '主 Agent 回复' && state.wcReply.freshKey
+    + (boardReplyKind(event.kind) ? ' wc-event-reply' : '');
+  if (boardReplyKind(event.kind) && state.wcReply.freshKey
     && boardReplyKey(event) === state.wcReply.freshKey) {
     row.classList.add('wc-event-fresh');
   }
@@ -4177,10 +4177,10 @@ function boardRenderOverview(task) {
   const stats = $('#board-drawer-stats');
   if (stats) {
     const events = boardTaskEvents(task);
-    const replies = events.filter((e) => e.kind === '主 Agent 回复').length;
+    const replies = events.filter((e) => boardReplyKind(e.kind)).length;
     const users = events.filter((e) => e.kind === '用户消息').length;
     stats.innerHTML = '';
-    [['事件', events.length], ['主 Agent 回复', replies], ['用户消息', users],
+    [['事件', events.length], ['回复', replies], ['用户消息', users],
      ['存续', boardTaskAge(events)]].forEach(([label, value]) => {
       const box = document.createElement('div');
       box.className = 'board-stat';
@@ -5145,6 +5145,7 @@ function boardEventAvatar(kind) {
   const map = {
     '用户消息': ['你', 'ev-user'],
     '主 Agent 回复': ['主', 'ev-agent'],
+    'worker 回复': ['工', 'ev-report'],
     '最近回报': ['报', 'ev-report'],
     '路由事件': ['路', 'ev-route'],
     '建卡': ['建', 'ev-create'],
@@ -5167,7 +5168,7 @@ function boardTimelineRow(event) {
   const row = document.createElement('div');
   row.className = 'board-drawer-event' + (isUser ? ' board-event-user' : '');
   row.dataset.kind = event.kind || '事件';
-  if (event.kind === '主 Agent 回复') row.dataset.replyKey = boardReplyKey(event);
+  if (boardReplyKind(event.kind)) row.dataset.replyKey = boardReplyKey(event);
   const at = document.createElement('span');
   at.className = 'board-drawer-event-at';
   at.textContent = event.at || '';
@@ -5197,7 +5198,7 @@ function boardRenderTimeline(task, opts) {
     timeline.append(boardMuted('暂无时间线'));
     return;
   }
-  const order = ['主 Agent 回复', '用户消息', 'A2A 发', 'A2A 收', '最近回报', '路由事件', '原始任务', '建卡', '最近进度'];
+  const order = ['主 Agent 回复', 'worker 回复', '用户消息', 'A2A 发', 'A2A 收', '最近回报', '路由事件', '原始任务', '建卡', '最近进度'];
   const present = order.filter((kind) => events.some((e) => e.kind === kind));
   const extra = events.map((e) => e.kind).filter((k) => k && !order.includes(k));
   const kinds = present.concat([...new Set(extra)]);
@@ -5389,6 +5390,8 @@ function boardOpenDrawer(task, opts) {
 // 的乐观气泡 + SSE；忙碌时用主对话同一套 holdPending，轮次结束后自动提交。
 let boardComposerTaskId = null;
 let boardDrawerTask = null;
+// 「直接问 worker」勾选状态：只在当前这张卡上有效，换卡/worker 不可用自动复位。
+let boardDirectOn = false;
 // 抽屉提问的回复等待：taskId -> { baseline, sid }。服务端在 board 来源的 turn
 // 结束后自动回写最终回复；前端不比对时钟（客户端可能和服务端不同步），而是记
 // 下发送前已有回复的 key 集合，看板刷新后出现新 key = 已回复。
@@ -5410,6 +5413,49 @@ function boardTaskContext(task, label) {
     lines.splice(4, 0, `标签: ${task.tags.join(' / ')}`);
   }
   return lines.join('\n');
+}
+
+// ---------- 抽屉「直接问 worker」----------
+// 卡片绑定的 worker 会话：先按 session id，再按地址名（peer_name / name）匹配，
+// 与服务端 boardWorkerTarget 同口径。归档会话不在 state.sessions 里；主 Agent
+// 自己不能当直投目标。
+function boardTaskWorker(task) {
+  if (!task) return null;
+  const list = state.sessions || [];
+  const sid = String(task.session || '').trim();
+  if (sid) {
+    const hit = list.find((s) => s.id === sid && !s.main_agent && !s.archived);
+    if (hit) return hit;
+  }
+  const addr = String(task.worker || '').trim().toLowerCase();
+  if (!addr) return null;
+  return list.find((s) => {
+    if (s.main_agent || s.archived) return false;
+    return [s.peer_name, s.name].some((n) => n && String(n).trim().toLowerCase() === addr);
+  }) || null;
+}
+
+function boardWorkerName(worker) {
+  if (!worker) return '';
+  return worker.name || worker.peer_name || worker.id || '';
+}
+
+// 把抽屉消息直投给卡片绑定的 worker。任何失败（409 无可用 worker、网络错误）
+// 都返回 {ok:false}，调用方回退到主 Agent 链路并把原因显示在状态行。
+// sourceSession 显式给出时优先（Personal Agent 右栏可能没有打开中的会话），
+// 否则取当前会话——服务端要求它是主 Agent（抽屉附件也锚在它的上传目录）。
+async function boardPostToWorker(task, payload, sourceSession) {
+  const sid = sourceSession || (state.current && state.current.id);
+  if (!task || !task.id || !sid) return { ok: false, error: '没有可发送的主 Agent 会话' };
+  try {
+    const res = await api(`/api/agent-board/tasks/${encodeURIComponent(task.id)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify(Object.assign({ source_session: sid }, payload)),
+    });
+    return { ok: true, res };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || String(e) };
+  }
 }
 
 // ---------- 看板来源用户消息的气泡 ----------
@@ -5641,8 +5687,14 @@ function boardMsgBubble(box, ts, info, images, opts) {
   return bubble;
 }
 
+// 看板「回复」类事件：主 Agent 回合的自动回写，以及直投 worker 回合的回写。
+// 「已回复 / 回复中」判定、时间线高亮、统计都按同一集合处理。
+function boardReplyKind(kind) {
+  return kind === '主 Agent 回复' || kind === 'worker 回复';
+}
+
 function boardReplyEvents(task) {
-  return boardTaskEvents(task).filter((event) => event.kind === '主 Agent 回复');
+  return boardTaskEvents(task).filter((event) => boardReplyKind(event.kind));
 }
 
 function boardReplyKey(event) {
@@ -5699,7 +5751,7 @@ function boardReplyReveal(task, replyKey) {
   const rows = timeline.querySelectorAll('.board-drawer-event');
   let target = null;
   for (const row of rows) {
-    if (row.dataset.kind !== '主 Agent 回复') continue;
+    if (!boardReplyKind(row.dataset.kind)) continue;
     if (!target) target = row;
     if (replyKey && row.dataset.replyKey === replyKey) {
       target = row;
@@ -5731,9 +5783,6 @@ function boardComposerSync(task) {
   input.disabled = !allowed;
   send.disabled = !allowed;
   if (attach) attach.disabled = !allowed;
-  input.placeholder = allowed
-    ? `发送消息到主 Agent（${state.current.peer_name || 'mainAgent'}）…`
-    : '当前会话不是主 Agent，不能发送';
   if (boardComposerTaskId !== (task.id || '')) {
     boardComposerTaskId = task.id || '';
     input.value = '';
@@ -5743,8 +5792,41 @@ function boardComposerSync(task) {
     boardAttached = [];
     boardRenderAttachedThumbs();
     boardComposerStatus('');
+    // 直投目标属于上一张卡，换卡必须复位，不能把消息发错 worker。
+    boardDirectOn = false;
   }
+  boardComposerApplyDirect(task);
   boardQueueStatus();
+}
+
+// 勾选 / 置灰「直接问 worker」并切换输入框占位文案。worker 会话不存在/已归档
+// （或卡未派工）时保持可见但禁用，title 说明原因；主 Agent 会话之外整条隐藏。
+function boardComposerApplyDirect(task) {
+  const wrap = $('#board-direct-worker-wrap');
+  const box = $('#board-direct-worker');
+  const label = $('#board-direct-worker-label');
+  const input = $('#board-composer-input');
+  if (!wrap || !box) return;
+  const allowed = !!(state.current && state.current.main_agent);
+  const worker = boardTaskWorker(task);
+  if (!worker) boardDirectOn = false;
+  wrap.classList.toggle('hidden', !allowed);
+  box.disabled = !worker;
+  box.checked = !!(boardDirectOn && worker);
+  wrap.classList.toggle('disabled', !worker);
+  wrap.classList.toggle('on', !!(boardDirectOn && worker));
+  wrap.title = worker
+    ? `直接发送给 worker「${boardWorkerName(worker)}」，不经过主 Agent；失败会自动转交主 Agent`
+    : '该卡没有可用的 worker 会话（未派工、已归档或不存在）';
+  if (label) label.textContent = worker ? `直接问 ${boardWorkerName(worker)}` : '直接问 worker';
+  if (input) {
+    const mainName = (state.current && (state.current.peer_name || state.current.name)) || '主 Agent';
+    input.placeholder = !allowed
+      ? '当前会话不是主 Agent，不能发送'
+      : (boardDirectOn && worker
+        ? `直接给 ${boardWorkerName(worker)} 留言（不经过主 Agent）…`
+        : `发送消息到主 Agent（${mainName}）…`);
+  }
 }
 
 // ---------- 抽屉输入框附件 ----------
@@ -5923,7 +6005,31 @@ async function boardSendToMain() {
     ? `${boardTaskContext(boardDrawerTask)}\n${text}`
     : text;
   const eventText = boardEventText(text, att.links);
+  // 「直接问 worker」：显式勾选且有可用 worker 时跳过主 Agent，直投 worker 会话。
+  // 任何失败（worker 被删/归档、投递错误）立即回退到下面的主 Agent 链路，
+  // 状态行写明原因，绝不吞消息。
+  const directWorker = boardDirectOn && boardDrawerTask ? boardTaskWorker(boardDrawerTask) : null;
+  let directFail = '';
   try {
+    if (directWorker) {
+      boardComposerStatus('发送给 worker…');
+      const sent = await boardPostToWorker(boardDrawerTask, {
+        text: message,
+        body: text,
+        images: att.images,
+        files: att.files,
+      });
+      if (sent.ok) {
+        boardClearComposer();
+        boardReplyMarkWait(boardTaskId, replyBaseline);
+        boardComposerStatus(`已发送给 ${boardWorkerName(directWorker)} · 回复中…`, 'queued');
+        return;
+      }
+      directFail = sent.error;
+      // 回退状态要能被用户看见：取消勾选，避免下一条继续撞同一个坏 worker。
+      boardDirectOn = false;
+      boardComposerApplyDirect(boardDrawerTask);
+    }
     if (isRunning() || state.boardMockBusy || pendingItems(sid).length) {
       holdPending(message, att.images, att.files, {
         taskId: boardTaskId,
@@ -5934,7 +6040,8 @@ async function boardSendToMain() {
       });
       boardReplyMarkWait(boardTaskId, replyBaseline);
       boardClearComposer();
-      boardComposerStatus(`已排队 · 队列 ${pendingItems(sid).length} 条`, 'queued');
+      boardComposerStatus(`已排队 · 队列 ${pendingItems(sid).length} 条`
+        + (directFail ? '（worker 直投失败，已转交主 Agent）' : ''), 'queued');
       return;
     }
     boardComposerStatus('发送中…');
@@ -5949,7 +6056,9 @@ async function boardSendToMain() {
     await boardAppendUserEvent(boardTaskId, eventText);
     boardClearComposer();
     boardReplyMarkWait(boardTaskId, replyBaseline);
-    boardComposerStatus('已发送 · 回复中…', 'queued');
+    boardComposerStatus(directFail
+      ? `worker 直投失败，已转交主 Agent（${directFail}）`
+      : '已发送 · 回复中…', 'queued');
   } catch (e) {
     boardReplyClearWait(boardTaskId);
     boardComposerStatus('发送失败：' + (e && e.message ? e.message : e), 'error');
@@ -6001,7 +6110,22 @@ async function boardSendToMain() {
       if (!state.boardMockBusy && !isRunning()) flushPending();
     });
   }
+  const directBox = $('#board-direct-worker');
+  if (directBox) {
+    directBox.addEventListener('change', () => boardOnDirectToggle());
+  }
 })();
+
+// 勾选/取消「直接问 worker」。抽成命名函数便于前端测试直接驱动（jsdom 不跑
+// 页面初始化 IIFE），真实交互仍由上面的 change 监听触发。
+function boardOnDirectToggle() {
+  const directBox = $('#board-direct-worker');
+  const worker = boardTaskWorker(boardDrawerTask);
+  boardDirectOn = !!(directBox && directBox.checked && worker);
+  boardComposerApplyDirect(boardDrawerTask);
+  const input = $('#board-composer-input');
+  if (input) input.focus();
+}
 
 // 产物预览：全屏遮罩 + sandboxed iframe / Markdown 渲染。
 (() => {

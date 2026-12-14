@@ -28,9 +28,14 @@ import (
 type TurnFinal struct {
 	SessionID   string
 	BoardTaskID string
-	TurnID      string
-	UserSeq     int64
-	Text        string
+	// Source is the originating user message's Source ("" for the ordinary
+	// drawer->main path, "board" for a drawer message routed straight to a
+	// worker). The server uses it to label the timeline writeback: main agent
+	// reply vs worker reply.
+	Source  string
+	TurnID  string
+	UserSeq int64
+	Text    string
 }
 
 // SetTurnObserver installs the final-turn callback. Safe to call while turns
@@ -50,6 +55,7 @@ func (m *Manager) turnObserverFor() func(TurnFinal) {
 
 type boardTurnCapture struct {
 	taskID  string
+	source  string
 	userSeq int64
 	turnID  string
 	// messages keeps assistant messages in arrival order; each message keeps
@@ -72,6 +78,7 @@ type boardTurnMessage struct {
 func newBoardTurnCapture(msg Message) *boardTurnCapture {
 	return &boardTurnCapture{
 		taskID:   msg.BoardTaskID,
+		source:   msg.Source,
 		userSeq:  msg.userSeq,
 		messages: map[string]*boardTurnMessage{},
 	}
@@ -131,6 +138,7 @@ func (m *Manager) finishBoardTurn(sessionID, turnErr string) {
 	final := TurnFinal{
 		SessionID:   sessionID,
 		BoardTaskID: capture.taskID,
+		Source:      capture.source,
 		TurnID:      capture.turnID,
 		UserSeq:     capture.userSeq,
 		Text:        text,

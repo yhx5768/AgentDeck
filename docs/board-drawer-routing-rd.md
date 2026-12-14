@@ -2,7 +2,9 @@
 
 > 相关实现：§15 看板（`web/app.js` 抽屉 composer / `internal/server/boardreply.go` / `internal/runner/boardreply.go`）、
 > §16 主 Agent 协调运行时、`a2a-rd.md`（A2A 总线）。
-> 本文是研究结论，**路由改动尚未实现**；需求 1（抽屉消息特殊气泡）已在渲染层落地。
+> 本文是研究结论。**显式「直接问 worker」通道已按混合方案第一阶段落地（2026-12-14）**：
+> 抽屉与 Personal Agent 右栏的勾选 + `POST /api/agent-board/tasks/{id}/messages` + `worker 回复` 回写；
+> 自动分类、无显式选择的直投、主 Agent 抄送均未实现（见 §5 / §7）。
 
 ## TL;DR
 
@@ -116,25 +118,22 @@
 
 ## 5. 推荐：混合方案（B 为默认，显式直投为补充）
 
-**第一阶段（低风险、可观测）**
+**第一阶段（低风险、可观测）——已实现**
 
 - 抽屉 composer 在有可用 worker 时显示收件人选择：
   - `主 Agent（协调/决策）`——默认，现状行为；
   - `直接问 worker: <名字>`——显式直投。
 - 直投路径建议新增服务端入口（复用 A2A 内核，不要在客户端拼两次请求）：
-  - `POST /api/agent-board/tasks/{id}/message {text, images?, files?}`；
-  - 服务端解析卡 → 优先 `task.session`（会话 id 直投，`resolveAddress` 已支持），其次 `task.worker` 地址；
-  - 投递时给 `runner.Message` 带上 `BoardTaskID` 与 `Source:"board"`，消息正文用紧凑卡片信封（task_id/标题/状态/最近事件 + 用户正文），**不**注入 `board_task_id` 到普通 HTTP 路径；
-  - 卡时间线由服务端原子追加 `用户消息`（source=drawer）+ `路由事件`（drawer → worker），不依赖客户端第二步（当前客户端 `boardAppendUserEvent` 在发送失败时会漏记）；
-  - worker 回合干净结束后由现有 `onBoardTurnFinal` 自动回写，但 kind 改为可区分的 `worker 回复`（或在 data 里标 `role:"worker"`），前端「已回复」判定同时认两种 kind；
-  - 投递失败/会话不存在/已归档 → 立即回退到当前主 Agent 路径，并在抽屉状态行明示「worker 不在线，已交给主 Agent」；
-  - 幂等：沿用 `send_id`（`board-worker:<task>:<client_msg_id>`）防止重试双投。
-- 主 Agent 感知：直投不再开主 Agent 回合；卡时间线里的 `路由事件` + 看板 SSE 已经能让主 Agent 下次 `board_list/board_get` 时看到。若担心遗漏，可在主 Agent 会话追加一条**非回合**的 transient 提示（不进 transcript、不唤醒模型），UI 角标呈现即可。
-- 默认保持 B 的场景（明确规则，不做模型分类）：
-  - 卡上没有存活 worker；
-  - 卡状态是 `待人工`（需要拍板/决策）；
-  - 消息含结单/验收/改派/新建卡/项目迁移意图（可在 UI 上教育用户选主 Agent；直投模式下这些动词仍可用，但由主 Agent 兜底处理）；
-  - 带附件（第一阶段附件仍走主 Agent，避免跨会话 uploads 边界问题）。
+  - `POST /api/agent-board/tasks/{id}/messages`（已实现，`internal/server/agentboard_message.go`）；
+  - 服务端解析卡 → 优先 `task.session`（会话 id 直投，`resolveAddress` 已支持），其次 `task.worker` 地址；排除主 Agent、归档、无 cwd 的会话；
+  - 投递时给 `runner.Message` 带上 `BoardTaskID`、`Source:"board"`、`From:"看板任务抽屉"`，正文用 `boardTaskContext()` 同款上下文块（前端拼，与服务端同口径），**不**注入 `board_task_id` 到普通 HTTP 路径；
+  - 卡时间线由服务端原子追加 `用户消息`（source=drawer）+ `路由事件`（抽屉 → worker），不依赖客户端第二步（当前客户端 `boardAppendUserEvent` 在发送失败时会漏记）；
+  - worker 回合干净结束后由现有 `onBoardTurnFinal` 自动回写，kind 为 **`worker 回复`**（`TurnFinal.Source=="board"`；data 带 `sender:"worker"`），前端「已回复」判定与时间线高亮同时认 `主 Agent 回复` / `worker 回复`；
+  - 投递失败/会话不存在/已归档/无 cwd → 返回 409，前端取消勾选并立即回退到当前主 Agent 路径，状态行明示「worker 直投失败，已转交主 Agent（原因）」；
+  - 附件：图片按 worker 会话重新落盘，文件从发送方（主 Agent）uploads 校验前缀后复制到 worker uploads；时间线链接指向 worker 的 uploads 接口。
+- 主 Agent 感知：直投不再开主 Agent 回合；卡时间线里的 `路由事件` + 看板 SSE 已经能让主 Agent 下次 `board_list/board_get` 时看到。
+- 已实现的默认保持 B 场景（明确规则，不做模型分类）：卡上没有存活 worker 时勾选置灰；`待人工` 卡、结单/验收/改派/新建卡等仍可按用户选择走主 Agent（当前 UI 未做意图拦截，靠用户显式选择）。
+- Personal Agent 右栏留言框提供同款勾选；由于右栏可能没有「打开中的会话」，直投用主 Agent 会话 id 作为 `source_session`。
 
 **第二阶段（可选，自动化）**
 
@@ -145,12 +144,12 @@
 
 | 层 | 改动 |
 |---|---|
-| `internal/server` | 新增 `POST /api/agent-board/tasks/{id}/message`（或扩展现有 A2A send 带 `task_id`）；解析目标会话；`deliverA2A` 支持 `BoardTaskID` 与来源标记；卡时间线原子记账；附件跨会话策略 |
-| `internal/server/boardreply.go` | 回复 kind 可区分 worker/主 Agent；幂等键已按 turn 绑定（`a6bc1d2`），直投回合同样适用 |
-| `internal/runner` | 无需大改：`Message.BoardTaskID` 已有，`Enqueue` 会持久化；worker 回合的 `TurnFinal` 已回调 |
-| `web/app.js` | composer 收件人选择；直投状态行与失败回退；`boardReplyEvents` 同时认 worker 回复；附件在直投模式下暂时禁用/提示 |
-| `internal/server/mainagent.go` | 默认提示补一条路由约定（直投消息也会在卡时间线留痕；不要重复派工） |
-| 测试 | server：目标解析/回退/幂等/记账；前端：收件人切换、已回复判定；回归 `boardreply_test.go` |
+| `internal/server` | 新增 `POST /api/agent-board/tasks/{id}/messages`（已实现 `agentboard_message.go`）；解析目标会话；投递带 `BoardTaskID` + `Source:"board"`；卡时间线原子记账；附件从发送方 uploads 复制到 worker uploads（已实现） |
+| `internal/server/boardreply.go` | 回复 kind 区分 worker/主 Agent（已实现：`TurnFinal.Source=="board"` → `worker 回复`）；幂等键沿用 turn 绑定（`a6bc1d2`） |
+| `internal/runner` | `Message.BoardTaskID` 已有；`TurnFinal` 增加 `Source` 透传（已实现） |
+| `web/app.js` / `web/agent-aside.js` | 抽屉 + PA 右栏的勾选（可用性/置灰/换卡复位）、直投状态行与失败回退、`boardReplyKind` 同时认两种回复（已实现） |
+| `internal/server/mainagent.go` | 默认提示补一条路由约定（直投消息也会在卡时间线留痕；不要重复派工）——**未实现**，第一阶段靠卡时间线 + SSE 旁路感知 |
+| 测试 | `agentboard_message_test.go`（目标解析/409/附件/回写 kind）、`board_direct_worker.test.js`、`needs_aside.test.js`（勾选/直投/回退）、`board_reply_sync.test.js` 回归 |
 
 ## 7. 明确不做
 

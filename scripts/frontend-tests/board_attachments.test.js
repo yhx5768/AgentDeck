@@ -58,6 +58,11 @@ const state = {
 let boardComposerTaskId = null;
 let boardDrawerTask = null;
 let boardAttached = [];
+let boardDirectOn = false;
+function boardTaskWorker() { return null; }
+function boardWorkerName() { return ''; }
+async function boardPostToWorker() { return { ok: false, error: 'not in this harness' }; }
+function boardComposerApplyDirect() {}
 const ALLOWED_MIME = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const MAX_IMAGES = 4;
 const MAX_FILES = 8;

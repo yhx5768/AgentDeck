@@ -342,6 +342,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/agent-board/events", s.auth(s.handleAgentBoardEvents))
 	s.mux.Handle("POST /api/agent-board/tasks/{id}/events", s.auth(s.handleAgentBoardAppendEventDB))
 	s.mux.Handle("GET /api/agent-board/tasks/{id}", s.auth(s.handleAgentBoardGetTask))
+	s.mux.Handle("POST /api/agent-board/tasks/{id}/messages", s.auth(s.handleAgentBoardTaskMessage))
 	s.mux.Handle("GET /api/agent-board/tasks/{id}/artifacts", s.auth(s.handleAgentBoardTaskArtifacts))
 	s.mux.Handle("POST /api/agent-board/tasks/{id}/artifacts", s.auth(s.handleAgentBoardCreateArtifact))
 	s.mux.Handle("GET /api/agent-board/artifacts/{id}", s.auth(s.handleAgentBoardArtifact))
