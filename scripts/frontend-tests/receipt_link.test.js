@@ -61,7 +61,7 @@ function grabLine(needle) {
 }
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>',
-  { runScripts: 'outside-only', pretendToBeVisual: true });
+  { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://ccview.xpsl.soarx.cn/' });
 const w = dom.window;
 w.eval(fs.readFileSync(path.join(WEB, 'vendor', 'marked.min.js'), 'utf8'));
 w.eval(fs.readFileSync(path.join(WEB, 'vendor', 'purify.min.js'), 'utf8'));
@@ -72,6 +72,7 @@ function guardSingleTilde(t) { return String(t || ''); } // 回执正文无孤�
 ${grabFn('fixCjkAutolink')}
 ${grabFn('fixLocalImages')}
 ${grabFn('parseFileLink')}
+${grabFn('boardTaskLinkTarget')}
 const CODE_COPY_ICON = '';
 const HTML_FS_ICON = '';
 function buildCodeBlockNode(pre) { return pre; }
@@ -90,31 +91,45 @@ function renderLink(mdText) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
-test('绝对 http(s) 卡片深链渲染成普通外链（新标签打开，不走文件预览）', () => {
+test('绝对 http(s) 同源卡片深链被标记为“当前页开卡”，不新标签打开', () => {
   const a = renderLink('回执\n- 卡片：[打开任务卡](https://ccview.xpsl.soarx.cn/?view=board&task=T-1)');
   assert.ok(a, '应有链接');
   assert.strictEqual(a.getAttribute('href'), 'https://ccview.xpsl.soarx.cn/?view=board&task=T-1');
-  assert.strictEqual(a.getAttribute('target'), '_blank');
+  assert.strictEqual(a.dataset.boardTask, 'T-1', '要打上 data-board-task 交给委托拦截');
+  assert.strictEqual(a.hasAttribute('target'), false, '不能再新标签打开整页看板');
   assert.strictEqual(a.hasAttribute('data-file-path'), false, '不能被当成工作区文件');
-  assert.strictEqual(a.classList.contains('file-link'), false);
+  assert.ok(a.classList.contains('board-task-link'));
 });
 
-test('历史旧形态的相对深链由前端兜底为站内导航（不打开文件预览）', () => {
-  // 旧回执正文不会被回写，md() 必须自己识别站内深链：path 为根（/?...）
-  // 或应用页面（/index.html?…）时不当工作区文件，保留 href 交给浏览器导航。
+test('历史旧形态的相对深链同样被标记为“当前页开卡”', () => {
+  // 旧回执正文不会被回写，md() 必须自己识别站内深链并交给点击委托。
   const a = renderLink('- 卡片：[打开任务卡](/?view=board&task=T-1)');
   assert.ok(a, '应有链接');
+  assert.strictEqual(a.dataset.boardTask, 'T-1');
   assert.strictEqual(a.hasAttribute('data-file-path'), false, '不能被当成工作区文件');
   assert.strictEqual(a.getAttribute('href'), '/?view=board&task=T-1', 'href 不能被改成 #');
-  assert.strictEqual(a.getAttribute('target'), '_blank');
-  assert.strictEqual(a.classList.contains('file-link'), false);
+  assert.strictEqual(a.hasAttribute('target'), false);
+  assert.ok(a.classList.contains('board-task-link'));
 });
 
-test('旧形态的 /index.html 深链同样不打开文件预览', () => {
+test('旧形态的 /index.html 深链同样被标记为“当前页开卡”', () => {
   const a = renderLink('[打开任务卡](/index.html?view=board&task=T-1)');
   assert.ok(a);
+  assert.strictEqual(a.dataset.boardTask, 'T-1');
   assert.strictEqual(a.hasAttribute('data-file-path'), false);
   assert.strictEqual(a.getAttribute('href'), '/index.html?view=board&task=T-1');
+});
+
+test('外部链接 / 非看板 query 不拦截，仍新标签打开', () => {
+  const ext = renderLink('[外部](https://example.com/?view=board&task=T-1)');
+  assert.ok(ext && !ext.dataset.boardTask && ext.getAttribute('target') === '_blank', '外部站点不拦');
+
+  const other = renderLink('[统计](/?view=stats&task=T-1)');
+  assert.ok(other && !other.dataset.boardTask, 'view 不是 board 不拦');
+  const noTask = renderLink('[看板](/?view=board)');
+  assert.ok(noTask && !noTask.dataset.boardTask, '没有 task 参数不拦');
+  const file = renderLink('[文件](/ws/project/docs/a.md)');
+  assert.ok(file && file.hasAttribute('data-file-path'), '本地文件仍走文件预览');
 });
 
 test('绝对深链的 query 与现有看板深链消费格式一致', () => {
