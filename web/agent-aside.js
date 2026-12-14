@@ -1068,30 +1068,20 @@ function paRenderComposer() {
   renderAttachmentThumbs(attBox, c.att, () => { paCmpSetStatus(paCmpKey(), ''); paRenderComposer(); });
   box.ondragover = (e) => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) e.preventDefault(); };
   box.ondrop = (e) => { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); paAddFiles([...e.dataTransfer.files]); } };
-  const directToggle = task
-    ? paEl('label', {
-      class: 'board-direct-worker' + (worker ? '' : ' disabled') + (directWorker ? ' on' : ''),
-      title: worker
-        ? '直接发送给 worker「' + boardWorkerName(worker) + '」，不经过主 Agent；失败会自动转交主 Agent'
-        : '该卡没有可用的 worker 会话（未派工、已归档或不存在）',
-    },
-    paEl('input', {
-      type: 'checkbox',
-      checked: directWorker ? true : null,
-      disabled: worker ? null : true,
-      onchange: (e) => {
-        if (!worker) { e.target.checked = false; return; }
-        c.direct = e.target.checked ? task.id : '';
-        paRenderComposer();
-      },
-    }),
-    paEl('span', { text: worker ? '直接问 ' + boardWorkerName(worker) : '直接问 worker' }))
+  // 「发往」收件人 chip（与看板抽屉共用 boardRecipientRow）：主 Agent / 直接问
+  // 绑定 worker。选中状态按卡记在 c.direct，换卡自动失效（比较 task.id）。
+  const recipient = task
+    ? paEl('div', { class: 'board-recipient-row' }, boardRecipientRow(task, !!directWorker, (direct) => {
+      c.direct = direct ? task.id : '';
+      paRenderComposer();
+    }, { mainName: paMainName(main) }))
     : null;
   paAppend(box,
     st ? paEl('div', { class: 'pa-cstatus ' + st.kind, role: 'status', text: st.text }) : null,
     attBox,
+    recipient,
     composer.box,
-    paEl('div', { class: 'pa-cmeta' }, directToggle, paEl('span', { text: 'Enter 发送 · Shift+Enter 换行' }), paEl('span', { class: 'pa-sp' }),
+    paEl('div', { class: 'pa-cmeta' }, paEl('span', { text: 'Enter 发送 · Shift+Enter 换行' }), paEl('span', { class: 'pa-sp' }),
       paEl('button', { type: 'button', class: 'pa-link', text: '在对话查看 ↗', onclick: () => paGoChat() })));
   grow();
   if (foc) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }

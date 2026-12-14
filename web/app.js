@@ -5799,28 +5799,151 @@ function boardComposerSync(task) {
   boardQueueStatus();
 }
 
-// 勾选 / 置灰「直接问 worker」并切换输入框占位文案。worker 会话不存在/已归档
-// （或卡未派工）时保持可见但禁用，title 说明原因；主 Agent 会话之外整条隐藏。
+// ---------- 「发往」收件人选择器 ----------
+// 抽屉 / Personal Agent 右栏共用：输入框上方常驻 chip 显示这条消息会发给谁
+// （默认主 Agent）。点开是小菜单——主 Agent（协调/决策）或直接问绑定 worker
+// （不经过主 Agent）。worker 不可用时该项置灰并写原因；选择按卡保持、换卡复位。
+// 相比勾选框：收件人始终可见，避免"勾选被遗忘后发错对象"；也不和测试用的
+// 「模拟忙碌」开关挤在提示行里。
+function boardRecipientRow(task, direct, onChange, opts) {
+  const o = opts || {};
+  const worker = boardTaskWorker(task);
+  const useDirect = !!(direct && worker);
+  const mainName = o.mainName || '主 Agent';
+  const row = document.createElement('div');
+  row.className = 'board-recipient';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'board-recipient-btn' + (useDirect ? ' direct' : '');
+  btn.setAttribute('aria-haspopup', 'menu');
+  btn.setAttribute('aria-expanded', 'false');
+  const dot = document.createElement('span');
+  dot.className = 'br-dot' + (worker ? ' ok' : '');
+  const label = document.createElement('span');
+  label.className = 'br-label';
+  label.append('发往 ');
+  const name = document.createElement('b');
+  name.textContent = useDirect ? boardWorkerName(worker) : mainName;
+  label.append(name);
+  if (useDirect) {
+    const tag = document.createElement('span');
+    tag.className = 'br-tag';
+    tag.textContent = '直投';
+    label.append(tag);
+  }
+  const caret = document.createElement('span');
+  caret.className = 'br-caret';
+  caret.textContent = '▾';
+  btn.append(dot, label, caret);
+  btn.title = useDirect
+    ? `直接发送给 worker「${boardWorkerName(worker)}」，不经过主 Agent；失败会自动转交主 Agent`
+    : (worker
+      ? `当前发给主 Agent「${mainName}」；点此可改为直接问 worker`
+      : '当前发给主 Agent；该卡没有可用的 worker 会话（未派工、已归档或不存在）');
+  row.appendChild(btn);
+
+  let menu = null;
+  const onDocClick = (ev) => { if (!row.contains(ev.target)) closeMenu(); };
+  const closeMenu = () => {
+    if (!menu) return;
+    menu.remove();
+    menu = null;
+    btn.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('click', onDocClick, true);
+  };
+  const choose = (value) => {
+    closeMenu();
+    if (value !== useDirect) onChange(value);
+  };
+  const option = (title, sub, checked, disabled, value) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'br-opt' + (checked ? ' on' : '');
+    item.setAttribute('role', 'menuitemradio');
+    item.setAttribute('aria-checked', checked ? 'true' : 'false');
+    item.disabled = !!disabled;
+    const mark = document.createElement('span');
+    mark.className = 'br-check';
+    mark.textContent = checked ? '✓' : '';
+    const text = document.createElement('span');
+    text.className = 'br-opt-text';
+    const t = document.createElement('span');
+    t.className = 'br-opt-title';
+    t.textContent = title;
+    const s = document.createElement('span');
+    s.className = 'br-opt-sub';
+    s.textContent = sub;
+    text.append(t, s);
+    item.append(mark, text);
+    item.onclick = (ev) => { ev.stopPropagation(); if (!disabled) choose(value); };
+    return item;
+  };
+  const openMenu = () => {
+    if (menu) return;
+    menu = document.createElement('div');
+    menu.className = 'board-recipient-menu';
+    menu.setAttribute('role', 'menu');
+    menu.appendChild(option(
+      '主 Agent',
+      `协调 / 决策 · 自动派工、结单与状态流转（${mainName}）`,
+      !useDirect, false, false,
+    ));
+    let sub = '不可用：未派工 / 会话已归档或不存在';
+    if (worker) {
+      const running = worker.status && worker.status.running;
+      sub = '不经过主 Agent' + (running ? ' · 会话运行中（消息排队）' : ' · 会话空闲');
+    }
+    menu.appendChild(option(
+      worker ? `直接问 worker：${boardWorkerName(worker)}` : '直接问 worker',
+      sub, useDirect, !worker, true,
+    ));
+    row.appendChild(menu);
+    btn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('click', onDocClick, true);
+  };
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    if (menu) closeMenu(); else openMenu();
+  };
+  row.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && menu) {
+      ev.preventDefault();
+      closeMenu();
+      btn.focus();
+    }
+  });
+  return row;
+}
+
+// 渲染/更新抽屉输入框上方的收件人 chip，并切换输入框占位文案。worker 会话
+// 不存在/已归档（或卡未派工）时菜单里那一项置灰并写原因；主 Agent 会话之外
+// 整条隐藏。用签名避免看板 SSE 的高频重绘把打开中的菜单关掉。
 function boardComposerApplyDirect(task) {
-  const wrap = $('#board-direct-worker-wrap');
-  const box = $('#board-direct-worker');
-  const label = $('#board-direct-worker-label');
+  const host = $('#board-recipient-row');
   const input = $('#board-composer-input');
-  if (!wrap || !box) return;
   const allowed = !!(state.current && state.current.main_agent);
   const worker = boardTaskWorker(task);
   if (!worker) boardDirectOn = false;
-  wrap.classList.toggle('hidden', !allowed);
-  box.disabled = !worker;
-  box.checked = !!(boardDirectOn && worker);
-  wrap.classList.toggle('disabled', !worker);
-  wrap.classList.toggle('on', !!(boardDirectOn && worker));
-  wrap.title = worker
-    ? `直接发送给 worker「${boardWorkerName(worker)}」，不经过主 Agent；失败会自动转交主 Agent`
-    : '该卡没有可用的 worker 会话（未派工、已归档或不存在）';
-  if (label) label.textContent = worker ? `直接问 ${boardWorkerName(worker)}` : '直接问 worker';
+  const mainName = (state.current && (state.current.peer_name || state.current.name)) || '主 Agent';
+  if (host) {
+    const sig = [allowed ? '1' : '0', boardDirectOn && worker ? '1' : '0', worker ? worker.id : '', mainName].join('|');
+    host.classList.toggle('hidden', !allowed);
+    if (host.dataset.sig !== sig) {
+      host.dataset.sig = sig;
+      host.innerHTML = '';
+      if (allowed) {
+        host.appendChild(boardRecipientRow(task, boardDirectOn, (direct) => {
+          // 选择发生在当前抽屉的卡上；期间若换卡，onChange 由新的一行接管。
+          boardDirectOn = !!(direct && boardTaskWorker(boardDrawerTask));
+          boardComposerApplyDirect(boardDrawerTask);
+          const inp = $('#board-composer-input');
+          if (inp) inp.focus();
+        }, { mainName }));
+      }
+    }
+  }
   if (input) {
-    const mainName = (state.current && (state.current.peer_name || state.current.name)) || '主 Agent';
     input.placeholder = !allowed
       ? '当前会话不是主 Agent，不能发送'
       : (boardDirectOn && worker
@@ -6110,22 +6233,7 @@ async function boardSendToMain() {
       if (!state.boardMockBusy && !isRunning()) flushPending();
     });
   }
-  const directBox = $('#board-direct-worker');
-  if (directBox) {
-    directBox.addEventListener('change', () => boardOnDirectToggle());
-  }
 })();
-
-// 勾选/取消「直接问 worker」。抽成命名函数便于前端测试直接驱动（jsdom 不跑
-// 页面初始化 IIFE），真实交互仍由上面的 change 监听触发。
-function boardOnDirectToggle() {
-  const directBox = $('#board-direct-worker');
-  const worker = boardTaskWorker(boardDrawerTask);
-  boardDirectOn = !!(directBox && directBox.checked && worker);
-  boardComposerApplyDirect(boardDrawerTask);
-  const input = $('#board-composer-input');
-  if (input) input.focus();
-}
 
 // 产物预览：全屏遮罩 + sandboxed iframe / Markdown 渲染。
 (() => {
