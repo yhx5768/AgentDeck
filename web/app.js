@@ -109,6 +109,15 @@ const md = (text, opts) => {
       a.href = '#'; // 占位，点击由 #messages 委托拦截，不会跳转
       return;
     }
+    // 站内看板深链（?view=board&task=<id>）：不要新标签打开整页看板，
+    // 点击在当前页开右侧卡片（点击由消息区/时间线/右栏的委托拦截）。
+    const boardTask = boardTaskLinkTarget(a.getAttribute('href'));
+    if (boardTask) {
+      a.dataset.boardTask = boardTask;
+      a.classList.add('board-task-link');
+      a.title = '在当前页打开任务卡';
+      return;
+    }
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
   });
@@ -5549,6 +5558,23 @@ async function boardOpenTaskFromMsg(taskId, ev) {
   if (ev) { ev.preventDefault(); ev.stopPropagation(); }
   taskId = String(taskId || '');
   if (!taskId) return;
+  // 先确认卡片存在：快照里没有就单独拉一次；归档/不存在直接 toast，不切
+  // tab、不跳整页（旧回执链接也可能指向已归档的卡）。
+  const findTask = () => ((state.agentBoard && state.agentBoard.tasks) || [])
+    .find((t) => t && t.id === taskId);
+  let task = findTask();
+  if (!task) {
+    try {
+      const res = await api(`/api/agent-board/tasks/${encodeURIComponent(taskId)}`);
+      task = res && res.task;
+    } catch (_) { task = null; }
+  }
+  if (!task || task.archived) {
+    if (typeof pushToast === 'function') {
+      pushToast({ id: 'board-msg-miss', title: '看板里找不到这张卡', body: taskId });
+    }
+    return;
+  }
   if (typeof agentModeOn === 'function' && agentModeOn() && typeof agentOpenCard === 'function') {
     agentOpenCard(taskId);
     return;
@@ -5560,17 +5586,30 @@ async function boardOpenTaskFromMsg(taskId, ev) {
   }
   switchChatTab('board');
   await boardShow();
-  let task = ((state.agentBoard && state.agentBoard.tasks) || []).find((t) => t && t.id === taskId);
-  if (!task) {
-    try {
-      const res = await api(`/api/agent-board/tasks/${encodeURIComponent(taskId)}`);
-      task = res && res.task;
-    } catch (_) { task = null; }
-  }
-  if (task) { boardOpenDrawer(task); return; }
-  if (typeof pushToast === 'function') {
-    pushToast({ id: 'board-msg-miss', title: '看板里找不到这张卡', body: taskId });
-  }
+  // 快照可能比单卡拉取旧：优先用刚校验过/拉到的 task 对象。
+  boardOpenDrawer(findTask() || task);
+}
+
+// 识别「同一应用 + view=board + task=<id>」的深链；外部站点、其他 query、
+// 页内锚点都不算。相对根路径（历史回执的 `/?…`）与同 host 绝对 URL 都认。
+function boardTaskLinkTarget(href) {
+  if (!href) return '';
+  let u = null;
+  try { u = new URL(href, location.href); } catch (_) { return ''; }
+  if (u.origin !== location.origin) return '';
+  if (u.pathname !== '/' && u.pathname !== '/index.html') return '';
+  if (u.searchParams.get('view') !== 'board') return '';
+  return (u.searchParams.get('task') || '').trim();
+}
+
+// 消息区 / 任务时间线 / PA 右栏共用：点站内看板深链时阻止默认导航，改为
+// 当前页开卡。返回 true 表示这条点击已被处理。
+function boardDeepLinkFromEvent(e) {
+  const a = e && e.target && e.target.closest ? e.target.closest('a[data-board-task]') : null;
+  if (!a) return false;
+  e.preventDefault();
+  boardOpenTaskFromMsg(a.dataset.boardTask, e);
+  return true;
 }
 
 // 构建看板来源的用户消息行：可点 role-tag + 标题/状态头部 + task_id/worker/项目
@@ -9478,6 +9517,7 @@ function renderFileContent(body, data, line) {
 // 落在工作区外的（别的会话的项目）退回旧的文件预览浮层——/api/files 允许读
 // 任一会话的 cwd，而工作区面板的接口只认当前会话。
 $('#messages').addEventListener('click', (e) => {
+  if (boardDeepLinkFromEvent(e)) return;
   const a = e.target.closest('a[data-file-path]');
   if (!a) return;
   e.preventDefault();
@@ -9489,6 +9529,7 @@ $('#messages').addEventListener('click', (e) => {
 
 // 任务流里的本地文件链接：复用工作区面板/文件预览。
 $('#board-drawer-timeline').addEventListener('click', (e) => {
+  if (boardDeepLinkFromEvent(e)) return;
   const a = e.target.closest('a[data-file-path]');
   if (!a) return;
   e.preventDefault();
@@ -9497,6 +9538,12 @@ $('#board-drawer-timeline').addEventListener('click', (e) => {
   if (typeof wsOpenPath === 'function' && wsOpenPath(path, line)) return;
   openFileViewer(path, line);
 });
+
+// PA 右栏（动态/回执里的 Markdown）也可能出现站内看板深链：同样当前页开卡。
+const asideRoot = $('#agent-aside');
+if (asideRoot) {
+  asideRoot.addEventListener('click', (e) => { boardDeepLinkFromEvent(e); });
+}
 
 // 代码块复制按钮（md() 注入；主对话气泡和轨迹详情里的代码块都走这里）
 document.addEventListener('click', async (e) => {

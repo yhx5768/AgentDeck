@@ -115,10 +115,12 @@ ${grabLine('const BOARD_MSG_LABELS')}
 ${grabFn('boardMsgParse')}
 ${grabFn('boardMsgBubble')}
 ${grabFn('boardOpenTaskFromMsg')}
+${grabFn('boardTaskLinkTarget')}
+${grabFn('boardDeepLinkFromEvent')}
 ${grabFn('mainAgentSessions')}
 ${grabFn('addMsg')}
 ${grabFn('renderEvent')}
-window.__x = { state, calls, boardMsgParse, boardMsgBubble, boardOpenTaskFromMsg, renderEvent };
+window.__x = { state, calls, boardMsgParse, boardMsgBubble, boardOpenTaskFromMsg, boardTaskLinkTarget, boardDeepLinkFromEvent, renderEvent };
 `);
 
 const x = w.__x;
@@ -267,13 +269,24 @@ test('快照里没有这张卡：兜底拉单卡接口再打开', async () => {
   assert.deepStrictEqual([...x.calls.drawer], ['T-42']);
 });
 
-test('卡片也拉不到：提示而不是静默', async () => {
+test('卡片也拉不到：提示而不是静默，也不切 tab', async () => {
   reset();
   x.state.agentBoard = { tasks: [] };
   await jump('T-42');
   assert.deepStrictEqual([...x.calls.drawer], []);
+  assert.deepStrictEqual([...x.calls.tab], [], '找不到卡不能把人拽到看板页');
   assert.strictEqual(x.calls.toast.length, 1);
   assert.ok(x.calls.toast[0].body.includes('T-42'));
+});
+
+test('卡片已归档：同样只提示，不开抽屉/不切 tab', async () => {
+  reset();
+  x.state.agentBoard = { tasks: [] };
+  w.__apiTask = { id: 'T-42', archived: true };
+  await jump('T-42');
+  assert.deepStrictEqual([...x.calls.drawer], []);
+  assert.deepStrictEqual([...x.calls.tab], []);
+  assert.strictEqual(x.calls.toast.length, 1);
 });
 
 test('当前不是主 Agent 会话：先切到主 Agent 再开看板', async () => {
@@ -290,6 +303,7 @@ test('当前不是主 Agent 会话：先切到主 Agent 再开看板', async () 
 test('PA 模式：不切 tab，直接开右栏卡片焦点', async () => {
   reset();
   w.__pa = true;
+  x.state.agentBoard = { tasks: [{ id: 'T-7' }] };
   await jump('T-7');
   assert.deepStrictEqual([...x.calls.pa], ['T-7']);
   assert.deepStrictEqual([...x.calls.tab], []);
@@ -322,6 +336,46 @@ test('对齐与配色契约：看板消息是用户自己发的 → 右对齐、
   // A2A / 如流是"别人发来的"：保持左侧
   assert.ok(cssBlock('.msg-peer .bubble').includes('border: 1px solid var(--thinking)'), 'A2A 保持紫色左气泡');
   assert.ok(cssBlock('.msg-infoflow').includes('align-items: flex-start'), '如流保持左对齐');
+});
+
+test('站内深链判断：只认同源 + / 或 /index.html + view=board + task', () => {
+  // 本 harness 的页面地址是 http://localhost/
+  assert.strictEqual(x.boardTaskLinkTarget('/?view=board&task=T-1'), 'T-1');
+  assert.strictEqual(x.boardTaskLinkTarget('/index.html?view=board&task=T-2'), 'T-2');
+  assert.strictEqual(x.boardTaskLinkTarget('http://localhost/?view=board&task=T-3'), 'T-3');
+  assert.strictEqual(x.boardTaskLinkTarget('https://example.com/?view=board&task=T-1'), '', '外部站点不拦');
+  assert.strictEqual(x.boardTaskLinkTarget('/?view=stats&task=T-1'), '', '非看板 query 不拦');
+  assert.strictEqual(x.boardTaskLinkTarget('/?view=board'), '', '缺 task 不拦');
+  assert.strictEqual(x.boardTaskLinkTarget('/other?view=board&task=T-1'), '', '非应用入口路径不拦');
+});
+
+test('点击站内深链：阻止默认跳转并走开卡函数', async () => {
+  reset();
+  x.state.agentBoard = { tasks: [{ id: 'T-42' }] };
+  const a = doc.createElement('a');
+  a.dataset.boardTask = 'T-42';
+  box.appendChild(a);
+  let prevented = false;
+  const handled = x.boardDeepLinkFromEvent({
+    target: a,
+    preventDefault() { prevented = true; },
+    stopPropagation() {},
+  });
+  await tick();
+  assert.strictEqual(handled, true);
+  assert.strictEqual(prevented, true, '必须阻止浏览器导航');
+  assert.deepStrictEqual([...x.calls.tab], ['board']);
+  assert.deepStrictEqual([...x.calls.drawer], ['T-42']);
+});
+
+test('点击普通链接/外部链接：不拦截', () => {
+  reset();
+  const plain = doc.createElement('a');
+  const handled = x.boardDeepLinkFromEvent({
+    target: plain,
+    preventDefault() { throw new Error('不应 preventDefault'); },
+  });
+  assert.strictEqual(handled, false);
 });
 
 test('renderEvent 集成：替换乐观气泡、挂 checkpoint/回滚、刷新 pinned', () => {
