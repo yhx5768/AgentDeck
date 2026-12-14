@@ -5462,7 +5462,9 @@ async function boardPostToWorker(task, payload, sourceSession) {
 // 抽屉 / worker 卡片详情发到主 Agent 的消息，正文头部是 boardTaskContext() 拼
 // 的上下文块（【来自…】+ key: value + --- + 正文），新事件还带结构化
 // board_task_id（runner.Enqueue 落盘）。这里只在渲染层把它们画成看板卡片气泡：
-// 标题/状态在头部、元信息折叠、正文突出。存储格式不变，旧消息没有
+// 标题/状态在头部、元信息折叠、正文突出。这是**用户自己发的**消息，所以和普通
+// 用户消息一样右对齐（A2A / 如流是别人发来的，保持左侧）；只靠橙色来源标签、
+// 状态 chip 和右缘细边保留任务卡识别特征。存储格式不变，旧消息没有
 // board_task_id 时按头部标签回退识别。实时/回放（renderEvent）与发送时的乐观
 // 气泡共用同一套构建函数。
 const BOARD_MSG_LABELS = ['来自看板任务抽屉', '来自 worker 卡片详情'];

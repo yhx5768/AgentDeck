@@ -1418,14 +1418,16 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
   margin: var(--sp-1) 0 0 var(--sp-1);
 }
 
-/* 看板来源的用户消息（任务抽屉 / worker 卡片详情发出的）：左侧卡片，暖橙描边
-   （与 A2A 的紫、InfoFlow 的蓝区分）。保留 .msg-user，pinned prompt 与
-   checkpoint 回滚按钮的挂载逻辑照常生效；头部标题/状态、元信息折叠，正文突出。 */
+/* 看板来源的用户消息（任务抽屉 / worker 卡片详情发出的）：这是用户自己发的
+   消息，所以和普通用户消息一样**右对齐**；气泡沿用用户气泡的底色/描边/圆角，
+   只在头部（📋 来源、标题、状态 chip、打开任务卡）与折叠元信息上保留任务卡
+   识别特征。左侧的 A2A 紫、InfoFlow 蓝才是"别人发来的"。保留 .msg-user，
+   pinned prompt 与 checkpoint 回滚按钮的挂载逻辑照常生效。 */
 .msg-board {
-  align-items: flex-start;
+  align-items: flex-end;
 }
 .msg-board .role-tag {
-  justify-content: flex-start;
+  justify-content: flex-end;
   text-transform: none;
 }
 .msg-board .bd-tag {
@@ -1439,19 +1441,22 @@ body.sidebar-collapsed .sidebar-splitter { display: none; }
 }
 .msg-board .bd-tag:hover { text-decoration: underline; text-underline-offset: 2px; }
 .msg-board .msg-time {
-  margin: var(--sp-1) 0 0 var(--sp-1);
+  margin: var(--sp-1) var(--sp-1) 0 0;
 }
 .msg-board .bubble {
   display: inline-block;
   max-width: 75%;
-  background: var(--bg2);
-  border: 1px solid color-mix(in srgb, var(--todo) 50%, var(--border));
+  background: var(--user-bg);
+  border: 1px solid var(--user-border);
   border-radius: var(--r-2xl);
   padding: var(--sp-3) var(--sp-4);
   white-space: normal;
   word-break: break-word;
   font-size: var(--fs-md);
   line-height: var(--lh-normal);
+  /* 右缘一道暖橙细边：不改变用户气泡的底色，但让看板消息和普通用户消息
+     一眼可分（A2A/如流是左侧紫色/蓝色气泡）。 */
+  box-shadow: inset -3px 0 0 color-mix(in srgb, var(--todo) 55%, transparent);
 }
 .msg-board .bubble > :first-child { margin-top: 0; }
 .msg-board .bubble > :last-child { margin-bottom: 0; }
