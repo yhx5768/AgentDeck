@@ -20,6 +20,7 @@ const { JSDOM } = require('jsdom');
 
 const WEB = path.resolve(__dirname, '../../web');
 const src = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
+const css = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
 
 // 按大括号配对原样摘出函数——执行的是真代码，不是抄的副本。扫描时跳过
 // 行注释 / 块注释 / 字符串（renderEvent 的注释里有撇号，简单计数会被带偏）。
@@ -163,6 +164,16 @@ function reset() {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+// 取一条 CSS 规则块（选择器精确匹配到 " {\n"），用于钉对齐/配色契约。
+// jsdom 不做布局，但"样式写在了哪个选择器上"可以这样钉住。
+function cssBlock(sel) {
+  const needle = '\n' + sel + ' {';
+  const i = css.indexOf(needle);
+  if (i < 0) throw new Error('找不到 CSS 规则 ' + sel);
+  const end = css.indexOf('}', i);
+  return css.slice(i, end + 1);
+}
+
 test('解析新格式：结构化 task_id 优先，元信息与正文分离', () => {
   const info = parse({ text: NEW_TEXT, board_task_id: 'T-42' });
   assert.ok(info, '应识别为看板消息');
@@ -295,6 +306,22 @@ test('没有 task_id 的消息：标题不可点、不给打开入口', () => {
   assert.strictEqual(msg.querySelector('.bd-title').tagName, 'SPAN');
   assert.strictEqual(msg.querySelector('.bd-open'), null);
   assert.strictEqual(msg.querySelector('.bd-tag').title, '');
+});
+
+test('对齐与配色契约：看板消息是用户自己发的 → 右对齐、用户气泡底色', () => {
+  // 普通用户消息：右对齐（基线）
+  assert.ok(cssBlock('.msg-user').includes('align-items: flex-end'));
+  // 看板消息：同样是用户发的 → 右对齐，role-tag 也靠右
+  assert.ok(cssBlock('.msg-board').includes('align-items: flex-end'), '看板气泡必须右对齐');
+  assert.ok(cssBlock('.msg-board .role-tag').includes('justify-content: flex-end'), '来源标签靠右');
+  // 气泡沿用普通用户消息的底色/描边/宽度（不整块跨全宽）
+  const bubble = cssBlock('.msg-board .bubble');
+  assert.ok(bubble.includes('background: var(--user-bg)'), '用户气泡底色');
+  assert.ok(bubble.includes('border: 1px solid var(--user-border)'), '用户气泡描边');
+  assert.ok(bubble.includes('max-width: 75%'), '不跨全宽');
+  // A2A / 如流是"别人发来的"：保持左侧
+  assert.ok(cssBlock('.msg-peer .bubble').includes('border: 1px solid var(--thinking)'), 'A2A 保持紫色左气泡');
+  assert.ok(cssBlock('.msg-infoflow').includes('align-items: flex-start'), '如流保持左对齐');
 });
 
 test('renderEvent 集成：替换乐观气泡、挂 checkpoint/回滚、刷新 pinned', () => {
