@@ -94,7 +94,7 @@ func (s *Server) onBoardTurnFinal(t runner.TurnFinal) {
 						worker = sess.Name
 					}
 				}
-				s.notifyBoardDirectReceipt(task, worker, t.Text, "worker")
+				s.notifyBoardDirectReceipt(nil, task, worker, t.Text, "worker")
 			} else {
 				log.Printf("agent-board: worker receipt for %s: load task: %v", taskID, err)
 			}

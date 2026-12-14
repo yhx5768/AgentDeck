@@ -122,7 +122,7 @@ func (s *Server) handleAgentBoardTaskMessage(w http.ResponseWriter, r *http.Requ
 	// agent's turn, so inject the same kind of runtime receipt that worker
 	// incidents / needs-you answers use (from=runtime, rendered as a peer
 	// bubble, explicitly "no reply needed").
-	s.notifyBoardDirectReceipt(task, workerName, userBody, "user")
+	s.notifyBoardDirectReceipt(r, task, workerName, userBody, "user")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,
 		"delivered_to": map[string]string{
@@ -238,7 +238,7 @@ func (s *Server) copyBoardMessageFiles(sourceSID, targetSID string, files []runn
 // Delivery is one receipt per call; duplicate worker writebacks are prevented
 // earlier by AppendEventOnce's created flag in onBoardTurnFinal. SSE redraws
 // never hit the server, so they cannot re-inject.
-func (s *Server) notifyBoardDirectReceipt(task map[string]any, workerName, text, kind string) {
+func (s *Server) notifyBoardDirectReceipt(r *http.Request, task map[string]any, workerName, text, kind string) {
 	if s == nil || task == nil {
 		return
 	}
@@ -271,7 +271,12 @@ func (s *Server) notifyBoardDirectReceipt(task map[string]any, workerName, text,
 		"- worker：" + workerName,
 		"- " + summaryLabel + "：" + summary,
 		"- 时间：" + time.Now().Format("2006-01-02 15:04:05"),
-		"- 卡片：[打开任务卡](/?view=board&task=" + url.QueryEscape(taskID) + ")",
+		// Absolute URL on purpose: md() treats site-relative hrefs like
+		// "/?view=..." as local file paths (parseFileLink) and opens the file
+		// viewer instead of navigating. Mint the externally reachable base the
+		// same way artifact links do (public_base_url → trusted_origins →
+		// request host → listen).
+		"- 卡片：[打开任务卡](" + s.boardCardDeepLink(r, taskID) + ")",
 	}, "\n")
 	for _, target := range s.mainAgentTargets("") {
 		if _, _, err := s.deliverA2A(incidentFrom, sessionAddress(target), body, ""); err != nil {
@@ -289,4 +294,13 @@ func boardSummaryText(text string, limit int) string {
 		return ""
 	}
 	return truncateRunes(flat, limit)
+}
+
+// boardCardDeepLink returns an absolute URL for the board deep link
+// (?view=board&task=<id>). Absolute is required: md() rewrites site-relative
+// hrefs into local file links, which opened the file viewer instead of the
+// board.
+func (s *Server) boardCardDeepLink(r *http.Request, taskID string) string {
+	base, _ := s.artifactBaseURL(r)
+	return strings.TrimRight(base, "/") + "/?view=board&task=" + url.QueryEscape(taskID)
 }
