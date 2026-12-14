@@ -68,6 +68,49 @@ async function main() {
   ev("agentSelectItem('review:nobind')");
   check('条目指向的卡不在看板快照里：明确说找不到，而不是空白', /找不到这张卡/.test(doc.querySelector('.pa-ab').textContent));
 
+  console.log('右栏 · 直接问 worker');
+  ev("agentSelectItem('blocked:shard'); agentRenderAside(true)");
+  const directToggle = () => doc.querySelector('#pa-acmp .board-direct-worker');
+  check('选中有 worker 的卡：出现「直接问 w·数据迁移」且默认不勾',
+    !!directToggle() && /直接问 w·数据迁移/.test(directToggle().textContent) && !directToggle().classList.contains('on'));
+  let directBox = directToggle().querySelector('input');
+  check('worker 可用：checkbox 未禁用', directBox && directBox.disabled === false && directBox.checked === false);
+  directBox.checked = true;
+  directBox.dispatchEvent(new w.Event('change', { bubbles: true }));
+  check('勾选后高亮，占位文案切换为「直接给 worker 留言」',
+    directToggle().classList.contains('on') && /直接给 w·数据迁移 留言/.test(doc.querySelector('#pa-cnote').placeholder));
+  w.__api['/api/agent-board/tasks/shard/messages'] = () => ({ ok: true, delivered_to: { id: 's-mig', name: 'w·数据迁移' } });
+  const noteBox = doc.querySelector('#pa-cnote');
+  noteBox.value = '看看迁移进度';
+  noteBox.dispatchEvent(new w.Event('input', { bubbles: true }));
+  doc.querySelector('#pa-csend').click();
+  await new Promise((r) => setTimeout(r, 10));
+  const directCalls = w.__calls.filter((c) => c.path === '/api/agent-board/tasks/shard/messages');
+  check('直投走卡消息入口，source_session 是主 Agent、正文是用户原话',
+    directCalls.length === 1 && directCalls[0].body.source_session === 's-main' && directCalls[0].body.body === '看看迁移进度');
+  check('直投不再发主 Agent 会话消息，状态显示已发送给 worker',
+    !w.__calls.some((c) => c.path === '/api/sessions/s-main/messages')
+    && /已发送给 w·数据迁移/.test(doc.querySelector('#pa-acmp .pa-cstatus').textContent));
+
+  // 失败回退：worker 离线/不存在时立刻转给主 Agent，并取消勾选。
+  ev("agentSelectItem('review:login'); agentRenderAside(true)");
+  directBox = directToggle().querySelector('input');
+  directBox.checked = true;
+  directBox.dispatchEvent(new w.Event('change', { bubbles: true }));
+  w.__api['/api/agent-board/tasks/login/messages'] = () => { throw new Error('该卡没有可用的 worker 会话'); };
+  const note2 = doc.querySelector('#pa-cnote');
+  note2.value = '验收要点补充';
+  note2.dispatchEvent(new w.Event('input', { bubbles: true }));
+  doc.querySelector('#pa-csend').click();
+  await new Promise((r) => setTimeout(r, 10));
+  const fallbackCalls = w.__calls.filter((c) => c.path === '/api/sessions/s-main/messages');
+  check('直投失败回退主 Agent：带 board_task_id 与用户原话',
+    fallbackCalls.length >= 1 && fallbackCalls[fallbackCalls.length - 1].body.board_task_id === 'login'
+    && fallbackCalls[fallbackCalls.length - 1].body.text.includes('验收要点补充'));
+  check('回退后取消勾选并在状态行提示原因',
+    !directToggle().classList.contains('on')
+    && /worker 直投失败，已转交主 Agent/.test(doc.querySelector('#pa-acmp .pa-cstatus').textContent));
+
   console.log('主 Agent 显示名（内联编辑）');
   const mk = (sessionsFix, apiExtra) => {
     const e = makeEnv({ api: Object.assign({ '/api/needs-you': () => sampleNeeds(Date.now()), '/api/agent-board': () => sampleBoard() }, apiExtra || {}) });

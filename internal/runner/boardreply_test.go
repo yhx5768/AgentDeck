@@ -173,3 +173,16 @@ func TestBoardTurnCaptureClearedForNextTurn(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+func TestBoardTurnCaptureKeepsDispatchSource(t *testing.T) {
+	ch := make(chan TurnFinal, 1)
+	m := newCaptureManager(t, func(final TurnFinal) { ch <- final })
+	m.beginBoardTurn("s1", Message{BoardTaskID: "T-1", Source: "board", userSeq: 1})
+	m.noteBoardOutput("s1", boardAssistantEvent("m1", textBlock("", "worker 回复")))
+	m.finishBoardTurn("s1", "")
+
+	final := waitFinal(t, ch)
+	if final.Source != "board" {
+		t.Fatalf("final source = %q, want board", final.Source)
+	}
+}

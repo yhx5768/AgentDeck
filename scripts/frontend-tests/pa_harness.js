@@ -50,7 +50,8 @@ function grabLine(needle) {
 
 const GRABBED = ['mainAgentSessions', 'runningMainAgentWorkers', 'workerHue', 'nameInitial', 'mainAgentInnerWidth', 'shortenPath',
   'statusDot', 'parsePermQuestions', 'toolSummary', 'boardTaskEvents', 'boardTaskContext', 'boardReplyEvents', 'boardReplyKey',
-  'boardReplyKeys', 'boardEventText', 'boardAttachmentLinks', 'boardAppendUserEvent', 'escapeHtml',
+  'boardReplyKeys', 'boardReplyKind', 'boardTaskWorker', 'boardWorkerName', 'boardPostToWorker',
+  'boardEventText', 'boardAttachmentLinks', 'boardAppendUserEvent', 'escapeHtml',
   'boardEventAvatar', 'boardMuted', 'boardTimelineRow', 'boardRenderTimeline', 'noteComposerBox',
   'fillSelect', 'providerModels', 'renderModelList', 'fillModelSelect'];
 

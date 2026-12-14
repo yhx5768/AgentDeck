@@ -55,6 +55,7 @@ function pendingItems() { return pending; }
 function boardMuted(text) { const el = document.createElement('div'); el.textContent = text; return el; }
 function md(text) { return text; }
 ${grabFn('boardTaskEvents')}
+${grabFn('boardReplyKind')}
 ${grabFn('boardEventAvatar')}
 ${grabFn('boardTimelineRow')}
 ${grabFn('boardRenderTimeline')}

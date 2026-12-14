@@ -66,7 +66,15 @@ func (s *Server) onBoardTurnFinal(t runner.TurnFinal) {
 		"session":  t.SessionID,
 		"user_seq": t.UserSeq,
 	}
-	created, err := st.AppendEventOnce(taskID, "主 Agent 回复", t.Text, "", "turn",
+	kind := "主 Agent 回复"
+	// A drawer message routed straight to the card's worker carries
+	// Source="board"; label its writeback so the timeline and the drawer's
+	// "已回复" detection can tell the two paths apart.
+	if t.Source == "board" {
+		kind = "worker 回复"
+		data["sender"] = "worker"
+	}
+	created, err := st.AppendEventOnce(taskID, kind, t.Text, "", "turn",
 		"turn-reply:"+t.TurnID, data)
 	if err != nil {
 		log.Printf("agent-board: write reply for turn %s to %s: %v", t.TurnID, taskID, err)

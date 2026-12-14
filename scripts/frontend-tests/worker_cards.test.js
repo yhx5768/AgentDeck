@@ -162,6 +162,7 @@ ${grabFn('boardArtifactKindLabel')}
 ${grabFn('boardArtifactViewURL')}
 ${grabFn('boardStatusCallout')}
 ${grabFn('boardTaskEvents')}
+${grabFn('boardReplyKind')}
 ${grabFn('boardReplyEvents')}
 ${grabFn('boardReplyKey')}
 ${grabFn('boardReplyKeys')}
