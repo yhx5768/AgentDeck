@@ -306,6 +306,22 @@ test('换钉到最后一条（多端新消息）并按新目标重算显隐', ()
   assert.strictEqual(visible(), false, '新目标在视口下方时不应显示');
 });
 
+test('看板来源气泡只钉 .bd-body（任务元信息不进悬浮条）', () => {
+  reset({ users: [] });
+  const d = doc.createElement('div');
+  d.className = 'msg msg-user msg-board';
+  d.innerHTML = '<div class="role-tag">📋 来自看板任务抽屉 12:00</div>'
+    + '<div class="bubble">'
+    + '<div class="bd-head"><span class="bd-title">卡标题</span><span class="bd-status">进行中</span></div>'
+    + '<div class="bd-meta">任务 T-1 · worker 小王</div>'
+    + '<details class="bd-more"><summary>任务元信息</summary>最近事件：刚更新</details>'
+    + '<div class="bd-body">用户真正说的话</div>'
+    + '</div>';
+  box.appendChild(d);
+  x.refreshPinnedPrompt();
+  assert.strictEqual(text.textContent, '用户真正说的话', '只取正文容器，不混入卡片上下文');
+});
+
 (async () => {
   let failed = 0;
   for (const t of tests) {

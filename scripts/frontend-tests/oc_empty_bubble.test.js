@@ -81,6 +81,10 @@ function grabFn(name) {
   throw new Error(name + ' 括号不配对');
 }
 
+// renderEvent 的看板分支引用这两个符号：本测试的事件不走该分支，但求值期必须
+// 能解析（同 infoflow 测试）。
+const BOARD_MSG_LABELS_LINE = src.match(/const BOARD_MSG_LABELS = .*;/)[0];
+
 const setup = `
 const state = {
   live: null,
@@ -136,6 +140,8 @@ ${grabFn('liveThinkingBlock')}
 ${grabFn('ocTextBubble')}
 ${grabFn('renderOcTextDelta')}
 ${grabFn('renderOcReasoningDelta')}
+${BOARD_MSG_LABELS_LINE}
+${grabFn('boardMsgParse')}
 ${grabFn('renderEvent')}
 window.__x = { state, renderEvent };
 `;

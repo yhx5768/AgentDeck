@@ -5412,6 +5412,235 @@ function boardTaskContext(task, label) {
   return lines.join('\n');
 }
 
+// ---------- 看板来源用户消息的气泡 ----------
+// 抽屉 / worker 卡片详情发到主 Agent 的消息，正文头部是 boardTaskContext() 拼
+// 的上下文块（【来自…】+ key: value + --- + 正文），新事件还带结构化
+// board_task_id（runner.Enqueue 落盘）。这里只在渲染层把它们画成看板卡片气泡：
+// 标题/状态在头部、元信息折叠、正文突出。存储格式不变，旧消息没有
+// board_task_id 时按头部标签回退识别。实时/回放（renderEvent）与发送时的乐观
+// 气泡共用同一套构建函数。
+const BOARD_MSG_LABELS = ['来自看板任务抽屉', '来自 worker 卡片详情'];
+
+// 解析一条看板来源的用户事件；不是这类消息返回 null。结构化 board_task_id
+// 优先于正文里的 task_id（正文可能被用户编辑/旧版本没带）。
+function boardMsgParse(d) {
+  if (!d) return null;
+  const text = String(d.text || '');
+  const structured = String(d.board_task_id || '').trim();
+  const head = text.match(/^【([^】\n]+)】[ \t]*\n?/);
+  const rawLabel = head ? head[1].trim() : '';
+  if (!structured && BOARD_MSG_LABELS.indexOf(rawLabel) < 0) return null;
+  const label = BOARD_MSG_LABELS.indexOf(rawLabel) >= 0 ? rawLabel : '';
+  const rest = head ? text.slice(head[0].length) : text;
+  let headBlock = '';
+  let body = rest;
+  if (label) {
+    // 上下文块到单独一行的 --- 为止（正文里再有 --- 也不能当分隔线）。
+    const sep = rest.match(/(^|\n)---[ \t]*(?:\n|$)/);
+    if (sep) {
+      headBlock = rest.slice(0, sep.index);
+      body = rest.slice(sep.index + sep[0].length);
+    } else {
+      // 没有分隔线的旧格式：只剥开头的 key: value 行。
+      const lines = rest.split('\n');
+      let n = 0;
+      while (n < lines.length && /^(task_id|标题|状态|标签|worker|会话|cwd|最近事件|报告)[:：]/.test(lines[n])) n++;
+      headBlock = lines.slice(0, n).join('\n');
+      body = lines.slice(n).join('\n');
+    }
+  }
+  const info = {
+    label,
+    taskId: structured,
+    title: '',
+    status: '',
+    project: '',
+    tags: [],
+    worker: '',
+    session: '',
+    cwd: '',
+    lastEvent: '',
+    report: '',
+    body: body.replace(/^\n+/, ''),
+  };
+  for (const line of headBlock.split('\n')) {
+    const m = line.match(/^([^:：]+)[:：][ \t]*(.*)$/);
+    if (!m) continue;
+    const key = m[1].trim();
+    const val = m[2].trim();
+    if (key === 'task_id' && !info.taskId) info.taskId = val;
+    else if (key === '标题') info.title = val;
+    else if (key === '状态') {
+      const parts = val.split(/[ \t]*·[ \t]*项目[:：][ \t]*/);
+      info.status = (parts[0] || '').trim();
+      if (parts[1]) info.project = parts[1].trim();
+    } else if (key === '标签') {
+      info.tags = val.split('/').map((s) => s.trim()).filter(Boolean);
+    } else if (key === 'worker') {
+      const parts = val.split(/[ \t]*·[ \t]*会话[:：][ \t]*/);
+      info.worker = (parts[0] || '').trim();
+      if (parts[1]) info.session = parts[1].trim();
+    } else if (key === 'cwd') info.cwd = val;
+    else if (key === '最近事件') info.lastEvent = val;
+    else if (key === '报告') info.report = val;
+  }
+  if (structured) info.taskId = structured;
+  return info;
+}
+
+// 点气泡头部 / 「打开任务卡」：PA 模式落右栏焦点，普通模式切到看板 tab 并打开
+// 抽屉。看板快照里没有这张卡（归档/已删除）再单独拉一次，仍找不到就提示。
+async function boardOpenTaskFromMsg(taskId, ev) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  taskId = String(taskId || '');
+  if (!taskId) return;
+  if (typeof agentModeOn === 'function' && agentModeOn() && typeof agentOpenCard === 'function') {
+    agentOpenCard(taskId);
+    return;
+  }
+  const cur = state.current || null;
+  if (!cur || !cur.main_agent) {
+    const main = mainAgentSessions()[0];
+    if (main && main.id) await openSession(main.id);
+  }
+  switchChatTab('board');
+  await boardShow();
+  let task = ((state.agentBoard && state.agentBoard.tasks) || []).find((t) => t && t.id === taskId);
+  if (!task) {
+    try {
+      const res = await api(`/api/agent-board/tasks/${encodeURIComponent(taskId)}`);
+      task = res && res.task;
+    } catch (_) { task = null; }
+  }
+  if (task) { boardOpenDrawer(task); return; }
+  if (typeof pushToast === 'function') {
+    pushToast({ id: 'board-msg-miss', title: '看板里找不到这张卡', body: taskId });
+  }
+}
+
+// 构建看板来源的用户消息行：可点 role-tag + 标题/状态头部 + task_id/worker/项目
+// 一行小字 + 默认折叠的任务元信息 + 突出正文。images 兼容两种形态：历史事件
+// 是落盘文件名数组（renderUserImages），乐观气泡是 base64 对象数组
+// （{media_type,data}，appendUserImages）。
+function boardMsgBubble(box, ts, info, images, opts) {
+  const o = opts || {};
+  const cls = 'msg-user msg-board' + (o.optimistic ? ' msg-optimistic' : '');
+  const bubble = addMsg(cls, '', box, ts);
+  const msg = bubble.parentElement;
+  if (info.taskId) msg.dataset.boardTaskId = info.taskId;
+  const jump = (ev) => { boardOpenTaskFromMsg(info.taskId, ev); };
+  const tag = msg.querySelector('.role-tag');
+  if (tag) {
+    const label = document.createElement('button');
+    label.type = 'button';
+    label.className = 'bd-tag';
+    label.textContent = info.label ? `📋 ${info.label}` : '📋 来自看板任务';
+    if (info.taskId) label.title = `打开任务卡 ${info.taskId}`;
+    label.onclick = jump;
+    tag.insertBefore(label, tag.firstChild);
+  }
+
+  const head = document.createElement('div');
+  head.className = 'bd-head';
+  const main = document.createElement('div');
+  main.className = 'bd-head-main';
+  const title = document.createElement(info.taskId ? 'button' : 'span');
+  title.className = 'bd-title';
+  if (info.taskId) {
+    title.type = 'button';
+    title.onclick = jump;
+    title.title = `打开任务卡 ${info.taskId}`;
+  }
+  title.textContent = info.title || info.taskId || '看板任务';
+  main.appendChild(title);
+  if (info.status) {
+    const chip = document.createElement('span');
+    chip.className = 'bd-status';
+    chip.textContent = info.status;
+    main.appendChild(chip);
+  }
+  head.appendChild(main);
+  if (info.taskId) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'bd-open';
+    open.textContent = '打开任务卡 →';
+    open.onclick = jump;
+    head.appendChild(open);
+  }
+  bubble.appendChild(head);
+
+  const meta = document.createElement('div');
+  meta.className = 'bd-meta';
+  if (info.taskId) {
+    const idCode = document.createElement('code');
+    idCode.textContent = info.taskId;
+    idCode.title = info.taskId;
+    meta.append('任务 ', idCode);
+  }
+  if (info.worker) {
+    if (meta.childNodes.length) meta.append(' · ');
+    meta.append('worker ', info.worker);
+  }
+  if (info.project) {
+    if (meta.childNodes.length) meta.append(' · ');
+    meta.append(info.project);
+  }
+  if (meta.childNodes.length) bubble.appendChild(meta);
+
+  const rows = [
+    ['状态', info.status],
+    ['项目', info.project],
+    ['标签', info.tags.join(' / ')],
+    ['worker', info.worker],
+    ['会话', info.session],
+    ['cwd', info.cwd],
+    ['最近事件', info.lastEvent],
+    ['报告', info.report],
+  ].filter((row) => row[1]);
+  if (rows.length) {
+    const details = document.createElement('details');
+    details.className = 'bd-more';
+    const summary = document.createElement('summary');
+    summary.textContent = '任务元信息';
+    const dl = document.createElement('dl');
+    dl.className = 'bd-more-rows';
+    for (const [key, value] of rows) {
+      const dt = document.createElement('dt');
+      dt.textContent = key;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      dl.append(dt, dd);
+    }
+    details.append(summary, dl);
+    bubble.appendChild(details);
+  }
+
+  const body = document.createElement('div');
+  body.className = 'bd-body';
+  if (images && images.length) {
+    if (typeof images[0] === 'string') renderUserImages(body, images);
+    else appendUserImages(body, images.map((img) => `data:${img.media_type};base64,${img.data}`));
+  }
+  if (Array.isArray(o.files) && o.files.length) {
+    for (const f of o.files) {
+      const chip = document.createElement('span');
+      chip.className = 'file-chip';
+      const ic = document.createElement('i');
+      ic.dataset.lucide = 'file';
+      chip.appendChild(ic);
+      chip.appendChild(document.createTextNode(f.name));
+      body.appendChild(chip);
+    }
+  }
+  if (info.body) body.appendChild(document.createTextNode(info.body));
+  if (body.childNodes.length) {
+    bubble.appendChild(body);
+    if (body.querySelector('i')) renderIcons(body);
+  }
+  return bubble;
+}
+
 function boardReplyEvents(task) {
   return boardTaskEvents(task).filter((event) => event.kind === '主 Agent 回复');
 }
@@ -7564,8 +7793,9 @@ function refreshPinnedPrompt() {
   const last = users[users.length - 1];
   // 只取 .bubble 文本：rewind 按钮（「回滚」）与 role-tag（「你」+ 时间）挂在
   // .msg-user 直接子级，用整条 textContent 会把 UI 文字带进悬浮条；附件 chip
-  // 文件名在 bubble 内，仍包含。兜底（无 .bubble 的结构）克隆后剔除 UI 节点。
-  let src = last.querySelector('.bubble');
+  // 文件名在 bubble 内，仍包含。看板来源的气泡只钉用户正文（.bd-body）——
+  // 头部标题/状态/元信息是卡片上下文，不是用户输入。
+  let src = last.querySelector('.bd-body') || last.querySelector('.bubble');
   if (!src) {
     const clone = last.cloneNode(true);
     clone.querySelectorAll('.role-tag, .msg-time, .rewind-btn').forEach((n) => n.remove());
@@ -10019,6 +10249,22 @@ function renderEvent(ev, box) {
       markPeerMsg(bubble, d.from, ev.ts, 'a2a', d.from_session);
       return;
     }
+    // 看板抽屉 / worker 卡片详情来源：特殊卡片气泡（元信息折叠、正文突出、
+    // 头部可点跳卡片）。旧消息没有 board_task_id 时按正文头部标签识别。
+    const boardInfo = boardMsgParse(d);
+    if (boardInfo) {
+      if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
+      const last = box.lastElementChild;
+      if (last && last.classList.contains('msg-optimistic')) last.remove();
+      const boardBubble = boardMsgBubble(box, ev.ts, boardInfo, d.images);
+      if (d && d.checkpoint) {
+        const msgDiv = boardBubble.parentElement;
+        msgDiv.dataset.checkpoint = d.checkpoint;
+        addRewindBtn(msgDiv);
+      }
+      if (box === $('#messages')) refreshPinnedPrompt();
+      return;
+    }
     // 如流订阅事件 / 普通私聊群聊：进同一个「N 条如流消息」组（两级折叠）。
     if (renderInfoflowEventTask(d, box, ev.ts)) return;
     // 普通 IM 行保留 .msg-user，pinned prompt 仍能钉住清洗后的正文。
@@ -10729,7 +10975,7 @@ async function postMessage(payload) {
     });
     return;
   }
-  appendOptimisticUser(payload.text, payload.images, payload.files);
+  appendOptimisticUser(payload.text, payload.images, payload.files, { boardTaskId: payload.board_task_id });
   const sid = state.current.id;
   try {
     await api(`/api/sessions/${sid}/messages`, {
@@ -11263,7 +11509,15 @@ function syncTaskPanel() {
   }
 }
 
-function appendOptimisticUser(text, images, files) {
+function appendOptimisticUser(text, images, files, opts) {
+  const o = opts || {};
+  const boardInfo = o.boardTaskId ? boardMsgParse({ text, board_task_id: o.boardTaskId }) : null;
+  if (boardInfo) {
+    boardMsgBubble(null, new Date(), boardInfo, images, { optimistic: true, files });
+    scrollBottom();
+    refreshPinnedPrompt();
+    return;
+  }
   const bubble = addMsg('msg-user msg-optimistic', '你', null, new Date());
   if (images && images.length) {
     appendUserImages(bubble, images.map((img) => `data:${img.media_type};base64,${img.data}`));
