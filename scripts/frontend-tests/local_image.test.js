@@ -44,7 +44,7 @@ const dom = new JSDOM('<!doctype html><html><body></body></html>',
 const win = dom.window;
 win.eval(fs.readFileSync(path.join(WEB, 'vendor', 'marked.min.js'), 'utf8'));
 win.eval(setup);
-const { fixLocalImages } = win.__x;
+const { fixLocalImages, parseFileLink } = win.__x;
 
 // 走真实的 markdown 解析：模型写的是 markdown，不是一个手搓的 <img>。
 function render(md) {
@@ -56,6 +56,15 @@ function render(md) {
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
+
+test('绝对 http(s) 应用深链不会被当成工作区文件', () => {
+  // 系统回执里的「打开任务卡」必须用绝对 URL：md() 会把站点相对 href
+  // （以 / 开头）改写成本地文件链接、点开文件预览而不是跳板。
+  assert.strictEqual(parseFileLink('https://ccview.example/?view=board&task=T-1'), null);
+  assert.strictEqual(parseFileLink('http://127.0.0.1:8321/?view=board&task=T-1'), null);
+  const relative = parseFileLink('/?view=board&task=T-1');
+  assert.ok(relative && relative.path.includes('view=board'), '相对形式就是之前被误判成文件的 bug 形态');
+});
 
 test('绝对路径的图片被改写成 /api/image', () => {
   const img = render('![截图](/ws/project/docs/shot.png)');

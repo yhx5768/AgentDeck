@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"cc-webui/internal/config"
 	"cc-webui/internal/runner"
 	"cc-webui/internal/store"
 )
@@ -121,10 +122,16 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 	for _, want := range []string{
 		"用户从看板抽屉直投了一条消息给 worker",
 		"直投测试", "T-1", "worker", "把测试补上", "打开任务卡", "无需回复",
+		// Absolute deep link: a site-relative href would be rewritten into a
+		// local file link by md() and open the file viewer (the reported bug).
+		"](http://example.com/?view=board&task=T-1)",
 	} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("user receipt missing %q:\n%s", want, first)
 		}
+	}
+	if strings.Contains(first, "](/") {
+		t.Fatalf("user receipt has a site-relative card link:\n%s", first)
 	}
 	if receipts[0]["board_task_id"] != nil {
 		t.Fatalf("receipt must not bind the main agent turn to the card: %+v", receipts[0])
@@ -172,10 +179,13 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 		t.Fatalf("main agent receipts after reply = %d, want 2", len(receipts))
 	}
 	replyReceipt := receiptBody(receipts[1])
-	for _, want := range []string{"worker 回复了用户从看板直投的消息", "回复摘要", "测试已补，全绿"} {
+	for _, want := range []string{"worker 回复了用户从看板直投的消息", "回复摘要", "测试已补，全绿", "/?view=board&task=T-1)"} {
 		if !strings.Contains(replyReceipt, want) {
 			t.Fatalf("reply receipt missing %q:\n%s", want, replyReceipt)
 		}
+	}
+	if !strings.Contains(replyReceipt, "](http") || strings.Contains(replyReceipt, "](/") {
+		t.Fatalf("reply receipt card link is not absolute:\n%s", replyReceipt)
 	}
 	// Duplicate TurnFinal callbacks (restarts, replayed observers) must not
 	// inject a second receipt — the writeback's created flag gates it.
@@ -331,5 +341,44 @@ func TestBoardTaskMessageCopiesAttachments(t *testing.T) {
 	})
 	if w := boardDirectPost(s, "T-1", string(bad)); w.Code != http.StatusBadRequest {
 		t.Fatalf("outside path: code=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestBoardCardDeepLinkUsesConfiguredBase(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(cfg *config.Config) *Server {
+		return &Server{cm: config.NewManager(filepath.Join(dir, "config.yaml"), cfg)}
+	}
+	cases := []struct {
+		name string
+		s    *Server
+		req  *http.Request
+		want string
+	}{
+		{
+			name: "public_base_url",
+			s:    mk(&config.Config{DataDir: dir, PublicBaseURL: "https://deck.example/"}),
+			want: "https://deck.example/?view=board&task=T-1",
+		},
+		{
+			name: "trusted_origins",
+			s: mk(&config.Config{DataDir: dir, Browser: config.BrowserConfig{
+				TrustedOrigins: []string{"https://ccview.example"},
+			}}),
+			want: "https://ccview.example/?view=board&task=T-1",
+		},
+		{
+			name: "request host",
+			s:    mk(&config.Config{DataDir: dir}),
+			req:  httptest.NewRequest(http.MethodPost, "http://myhost:8321/api/agent-board/tasks/T-1/messages", nil),
+			want: "http://myhost:8321/?view=board&task=T-1",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.s.boardCardDeepLink(tc.req, "T-1"); got != tc.want {
+				t.Fatalf("deep link = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
