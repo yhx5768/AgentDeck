@@ -51,6 +51,33 @@ func lastUserEvent(t *testing.T, st *store.Store, sid string) map[string]any {
 	return nil
 }
 
+func a2aUserEvents(t *testing.T, st *store.Store, sid string) []map[string]any {
+	t.Helper()
+	events, err := st.Events(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []map[string]any
+	for _, ev := range events {
+		if ev.Kind != "user" {
+			continue
+		}
+		var data map[string]any
+		if err := json.Unmarshal(ev.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if data["source"] == "a2a" {
+			out = append(out, data)
+		}
+	}
+	return out
+}
+
+func receiptBody(data map[string]any) string {
+	body, _ := data["body"].(string)
+	return body
+}
+
 func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 	s, st := boardMCPServer(t)
 	boardDirectTask(t, s, "T-1", "worker", "worker")
@@ -84,9 +111,23 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 	if !strings.Contains(data["text"].(string), "把测试补上") {
 		t.Fatalf("worker prompt text = %q", data["text"])
 	}
-	// The main agent must not get a turn (the user explicitly bypassed it).
-	if data := lastUserEvent(t, st, "main"); data != nil {
-		t.Fatalf("main agent unexpectedly got a turn: %+v", data)
+	// The coordinator gets a runtime receipt (not a board-bound turn): the main
+	// agent's stream shows what crossed the direct channel.
+	receipts := a2aUserEvents(t, st, "main")
+	if len(receipts) != 1 {
+		t.Fatalf("main agent receipts = %d, want 1", len(receipts))
+	}
+	first := receiptBody(receipts[0])
+	for _, want := range []string{
+		"用户从看板抽屉直投了一条消息给 worker",
+		"直投测试", "T-1", "worker", "把测试补上", "打开任务卡", "无需回复",
+	} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("user receipt missing %q:\n%s", want, first)
+		}
+	}
+	if receipts[0]["board_task_id"] != nil {
+		t.Fatalf("receipt must not bind the main agent turn to the card: %+v", receipts[0])
 	}
 
 	// Timeline: the user message is recorded server-side, plus a routing note.
@@ -113,7 +154,8 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 		t.Fatalf("timeline user=%d route=%d", userMsg, route)
 	}
 
-	// The worker's clean turn end writes back as kind "worker 回复".
+	// The worker's clean turn end writes back as kind "worker 回复" and mirrors
+	// a worker→user receipt into the main agent's stream.
 	s.onBoardTurnFinal(runner.TurnFinal{
 		SessionID: "worker", BoardTaskID: "T-1", Source: "board",
 		TurnID: "worker#1", UserSeq: 1, Text: "测试已补，全绿。",
@@ -124,6 +166,68 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 	}
 	if n := countEventsOfKind(task, "主 Agent 回复"); n != 0 {
 		t.Fatalf("worker writeback was mislabeled as main agent reply")
+	}
+	receipts = a2aUserEvents(t, st, "main")
+	if len(receipts) != 2 {
+		t.Fatalf("main agent receipts after reply = %d, want 2", len(receipts))
+	}
+	replyReceipt := receiptBody(receipts[1])
+	for _, want := range []string{"worker 回复了用户从看板直投的消息", "回复摘要", "测试已补，全绿"} {
+		if !strings.Contains(replyReceipt, want) {
+			t.Fatalf("reply receipt missing %q:\n%s", want, replyReceipt)
+		}
+	}
+	// Duplicate TurnFinal callbacks (restarts, replayed observers) must not
+	// inject a second receipt — the writeback's created flag gates it.
+	s.onBoardTurnFinal(runner.TurnFinal{
+		SessionID: "worker", BoardTaskID: "T-1", Source: "board",
+		TurnID: "worker#1", UserSeq: 1, Text: "测试已补，全绿。",
+	})
+	if n := len(a2aUserEvents(t, st, "main")); n != 2 {
+		t.Fatalf("duplicate final injected a receipt: %d", n)
+	}
+}
+
+func TestBoardDirectReceiptsTruncateLongText(t *testing.T) {
+	s, st := boardMCPServer(t)
+	boardDirectTask(t, s, "T-1", "worker", "worker")
+
+	longUser := strings.Repeat("用", 250) + "USER-TAIL"
+	payload, _ := json.Marshal(map[string]any{
+		"source_session": "main",
+		"text":           "【来自看板任务抽屉】\ntask_id: T-1\n---\n" + longUser,
+		"body":           longUser,
+	})
+	if w := boardDirectPost(s, "T-1", string(payload)); w.Code != http.StatusOK {
+		t.Fatalf("direct post: code=%d body=%s", w.Code, w.Body.String())
+	}
+	receipts := a2aUserEvents(t, st, "main")
+	if len(receipts) != 1 {
+		t.Fatalf("receipts = %d", len(receipts))
+	}
+	userReceipt := receiptBody(receipts[0])
+	if !strings.Contains(userReceipt, strings.Repeat("用", 200)+"…") {
+		t.Fatalf("user receipt not truncated at 200 runes:\n%s", userReceipt)
+	}
+	if strings.Contains(userReceipt, "USER-TAIL") {
+		t.Fatalf("user receipt contains the tail:\n%s", userReceipt)
+	}
+
+	longReply := strings.Repeat("复", 250) + "REPLY-TAIL"
+	s.onBoardTurnFinal(runner.TurnFinal{
+		SessionID: "worker", BoardTaskID: "T-1", Source: "board",
+		TurnID: "worker#9", UserSeq: 9, Text: longReply,
+	})
+	receipts = a2aUserEvents(t, st, "main")
+	if len(receipts) != 2 {
+		t.Fatalf("receipts after reply = %d", len(receipts))
+	}
+	replyReceipt := receiptBody(receipts[1])
+	if !strings.Contains(replyReceipt, strings.Repeat("复", 200)+"…") {
+		t.Fatalf("reply receipt not truncated at 200 runes:\n%s", replyReceipt)
+	}
+	if strings.Contains(replyReceipt, "REPLY-TAIL") {
+		t.Fatalf("reply receipt contains the tail:\n%s", replyReceipt)
 	}
 }
 
@@ -141,6 +245,11 @@ func TestBoardTaskMessageRejectsWithoutWorker(t *testing.T) {
 	}
 	if data := lastUserEvent(t, st, "worker"); data != nil {
 		t.Fatalf("failed delivery enqueued a turn: %+v", data)
+	}
+	// Failed/offline delivery must not inject receipts either: the fallback
+	// path is the main agent's own turn, which it already sees.
+	if n := len(a2aUserEvents(t, st, "main")); n != 0 {
+		t.Fatalf("failed delivery injected %d receipts", n)
 	}
 }
 

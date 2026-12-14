@@ -132,7 +132,7 @@
   - worker 回合干净结束后由现有 `onBoardTurnFinal` 自动回写，kind 为 **`worker 回复`**（`TurnFinal.Source=="board"`；data 带 `sender:"worker"`），前端「已回复」判定与时间线高亮同时认 `主 Agent 回复` / `worker 回复`；
   - 投递失败/会话不存在/已归档/无 cwd → 返回 409，前端把收件人复位为主 Agent 并立即回退到当前主 Agent 路径，状态行明示「worker 直投失败，已转交主 Agent（原因）」；
   - 附件：图片按 worker 会话重新落盘，文件从发送方（主 Agent）uploads 校验前缀后复制到 worker uploads；时间线链接指向 worker 的 uploads 接口。
-- 主 Agent 感知：直投不再开主 Agent 回合；卡时间线里的 `路由事件` + 看板 SSE 已经能让主 Agent 下次 `board_list/board_get` 时看到。
+- 主 Agent 感知（已实现）：直投成功与 worker 回复写回时，各向所有活跃主 Agent 注入一条 `from=runtime` 的 A2A 系统回执（复用 worker 异常通知 / needs-you 回执的 `deliverA2A` 路径，渲染为 peer 气泡）：含卡片标题、task_id、worker、摘要（200 字）、时间、`/?view=board&task=<id>` 深链，并注明「系统回执，无需回复」。回执只在 worker 写回事件 `created` 时发一次，重复 TurnFinal 回调不会重复注入；SSE 重绘不经过服务端；失败/回退路径不注入（主 Agent 本来就会收到那条消息）。代价是每个直投往返会给主 Agent 排两条轻量回合，用「无需回复」抑制其展开行动。
 - 已实现的默认保持 B 场景（明确规则，不做模型分类）：卡上没有存活 worker 时菜单里的直投项置灰并写原因；`待人工` 卡、结单/验收/改派/新建卡等仍可按用户选择走主 Agent（当前 UI 未做意图拦截，靠用户显式选择）。
 - Personal Agent 右栏留言框提供同款两段式切换；由于右栏可能没有「打开中的会话」，直投用主 Agent 会话 id 作为 `source_session`。
 

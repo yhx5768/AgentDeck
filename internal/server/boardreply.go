@@ -82,5 +82,22 @@ func (s *Server) onBoardTurnFinal(t runner.TurnFinal) {
 	}
 	if created {
 		s.broadcastAgentBoard(boardChange{TaskID: taskID, Kind: "reply"})
+		// Mirror the direct drawer→worker round-trip into the main agent's
+		// stream as a runtime receipt. Only on the first append: duplicate
+		// TurnFinal callbacks (and restarts replaying the same turn) must not
+		// re-inject. Failed deliveries / fallbacks never reach this path.
+		if kind == "worker 回复" {
+			if task, err := st.GetTask(taskID); err == nil {
+				worker := boardField(task, "worker")
+				if worker == "" {
+					if sess := s.st.Get(t.SessionID); sess != nil {
+						worker = sess.Name
+					}
+				}
+				s.notifyBoardDirectReceipt(task, worker, t.Text, "worker")
+			} else {
+				log.Printf("agent-board: worker receipt for %s: load task: %v", taskID, err)
+			}
+		}
 	}
 }

@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"cc-webui/internal/runner"
 	"cc-webui/internal/store"
@@ -116,6 +118,11 @@ func (s *Server) handleAgentBoardTaskMessage(w http.ResponseWriter, r *http.Requ
 		},
 		map[string]string{"id": taskID})
 	s.appendA2AComment(taskID, "抽屉", workerName, userBody)
+	// Keep the coordinator in the loop: the direct channel bypasses the main
+	// agent's turn, so inject the same kind of runtime receipt that worker
+	// incidents / needs-you answers use (from=runtime, rendered as a peer
+	// bubble, explicitly "no reply needed").
+	s.notifyBoardDirectReceipt(task, workerName, userBody, "user")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true,
 		"delivered_to": map[string]string{
@@ -218,4 +225,68 @@ func (s *Server) copyBoardMessageFiles(sourceSID, targetSID string, files []runn
 		out = append(out, runner.UploadedFile{Name: stored, Path: dst})
 	}
 	return out, nil
+}
+
+// notifyBoardDirectReceipt injects a runtime receipt into every active main
+// agent session so the coordinator can see what crossed the direct
+// drawer→worker channel. It deliberately reuses the existing "system receipt"
+// path (from=runtime → deliverA2A), the same one worker incidents and needs-you
+// answers use: it renders as a peer bubble, says "no reply needed", and carries
+// a card deep link. kind is "user" (drawer → worker) or "worker" (worker reply
+// written back to the card).
+//
+// Delivery is one receipt per call; duplicate worker writebacks are prevented
+// earlier by AppendEventOnce's created flag in onBoardTurnFinal. SSE redraws
+// never hit the server, so they cannot re-inject.
+func (s *Server) notifyBoardDirectReceipt(task map[string]any, workerName, text, kind string) {
+	if s == nil || task == nil {
+		return
+	}
+	taskID := strings.TrimSpace(boardField(task, "id"))
+	if taskID == "" {
+		return
+	}
+	title := strings.TrimSpace(boardField(task, "full_title"))
+	if title == "" {
+		title = strings.TrimSpace(boardField(task, "title"))
+	}
+	if title == "" {
+		title = taskID
+	}
+	summary := boardSummaryText(text, 200)
+	if summary == "" {
+		summary = "（空）"
+	}
+	workerName = strings.TrimSpace(workerName)
+	if workerName == "" {
+		workerName = "—"
+	}
+	lead, summaryLabel := "用户从看板抽屉直投了一条消息给 worker", "用户原话"
+	if kind == "worker" {
+		lead, summaryLabel = "worker 回复了用户从看板直投的消息", "回复摘要"
+	}
+	body := strings.Join([]string{
+		lead + "（系统回执，无需回复）",
+		"- 任务：" + title + "（" + taskID + "）",
+		"- worker：" + workerName,
+		"- " + summaryLabel + "：" + summary,
+		"- 时间：" + time.Now().Format("2006-01-02 15:04:05"),
+		"- 卡片：[打开任务卡](/?view=board&task=" + url.QueryEscape(taskID) + ")",
+	}, "\n")
+	for _, target := range s.mainAgentTargets("") {
+		if _, _, err := s.deliverA2A(incidentFrom, sessionAddress(target), body, ""); err != nil {
+			log.Printf("board direct receipt %s -> %s: %v", taskID, target.ID, err)
+		}
+	}
+}
+
+// boardSummaryText flattens whitespace and caps the text at limit runes so a
+// long user message / worker reply stays a one-line receipt summary.
+func boardSummaryText(text string, limit int) string {
+	flat := strings.Join(strings.Fields(text), " ")
+	flat = strings.TrimSpace(flat)
+	if flat == "" {
+		return ""
+	}
+	return truncateRunes(flat, limit)
 }
