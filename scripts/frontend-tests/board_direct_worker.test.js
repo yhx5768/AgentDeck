@@ -1,13 +1,13 @@
-// 看板「发往」收件人选择器（直接问 worker）的回归测试。
+// 看板「发往」收件人切换（直接问 worker）的回归测试。
 //
-// 设计：输入框上方常驻一枚 chip（默认「发往 主 Agent」），点开是小菜单：
-// 主 Agent（协调/决策）或直接问绑定 worker。worker 会话不存在/已归档时该项
-// 置灰并写原因；选中按卡保持、换卡复位。勾选后占位文案变成「直接给 worker
-// 留言」，失败/离线立即回退主 Agent 并在状态行提示。
+// 设计：一张卡只绑定一个 worker（assignee / session_id 单列），所以收件人是
+// 二选一。输入框上方常驻两段式切换「发往 [主 Agent | <worker>]」：两个选项
+// 都可见、单击直达（不需要先点开菜单再选）；左段选中=主 Agent，右段选中=直投
+// worker。worker 不可用时右段置灰并在 title 写原因；选择按卡保持、换卡复位。
 //
-// 这里钉：worker 解析口径（session id → 地址名、排除主 Agent/归档）、chip 文案
-// 与菜单项（在线/不可用）、选中/换卡复位、点外部关闭、直投成功不发主 Agent、
-// 失败回退带 board_task_id 并提示。
+// 这里钉：worker 解析口径（session id → 地址名、排除主 Agent/归档）、两段
+// 常驻可见、一步切换、置灰不可选、换卡复位、直投成功不发主 Agent、失败回退
+// 带 board_task_id 并提示。
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
@@ -102,8 +102,7 @@ window.__x = {
   get direct() { return boardDirectOn; },
   get input() { return $('#board-composer-input'); },
   get row() { return $('#board-recipient-row'); },
-  get chip() { return $('#board-recipient-row .board-recipient-btn'); },
-  get menu() { return $('#board-recipient-row .board-recipient-menu'); },
+  get choices() { return [...document.querySelectorAll('#board-recipient-row .br-choice')]; },
   boardComposerSync, boardComposerApplyDirect, boardSendToMain,
   boardTaskWorker, boardWorkerName,
   setApi(fn) { apiImpl = fn; },
@@ -145,14 +144,8 @@ function setupWorker() {
   x.boardComposerSync(task);
 }
 
-function menuOptions() {
-  return [...doc.querySelectorAll('#board-recipient-row .board-recipient-menu .br-opt')];
-}
-
-function pickWorker() {
-  x.chip.click();
-  menuOptions()[1].click();
-}
+const pickWorker = () => x.choices[1].click();
+const pickMain = () => x.choices[0].click();
 
 test('worker 解析：优先 session id，其次地址名；排除主 Agent/归档', () => {
   x.reset();
@@ -169,49 +162,45 @@ test('worker 解析：优先 session id，其次地址名；排除主 Agent/归�
   assert.strictEqual(x.boardTaskWorker({ id: 'T', worker: '' }), null);
 });
 
-test('有 worker：chip 默认「发往 主 Agent」，菜单两项、worker 可用', () => {
+test('两个选项常驻可见：默认主 Agent 选中、worker 段可用', () => {
   setupWorker();
   assert.ok(!x.row.classList.contains('hidden'), '入口常驻可见');
-  assert.strictEqual(x.chip.textContent.replace(/\s+/g, ''), '发往mainAgent▾');
-  assert.ok(!x.chip.classList.contains('direct'));
-  assert.strictEqual(x.chip.getAttribute('aria-haspopup'), 'menu');
-  x.chip.click();
-  const opts = menuOptions();
-  assert.strictEqual(opts.length, 2);
-  assert.ok(opts[0].textContent.includes('主 Agent') && opts[0].classList.contains('on'));
-  assert.ok(opts[1].textContent.includes('直接问 worker：牛马号-UI'));
-  assert.strictEqual(opts[1].disabled, false);
-  assert.ok(opts[1].textContent.includes('会话空闲'), '菜单显示 worker 状态');
-  assert.strictEqual(x.chip.getAttribute('aria-expanded'), 'true');
+  const choices = x.choices;
+  assert.strictEqual(choices.length, 2, '主 Agent / worker 两段都渲染，不需要点开');
+  assert.ok(choices[0].textContent.includes('主 Agent') && choices[0].classList.contains('on'));
+  assert.ok(choices[1].textContent.includes('牛马号-UI'));
+  assert.strictEqual(choices[1].disabled, false);
+  assert.ok(choices[1].querySelector('.br-dot.ok'), 'worker 段带在线圆点');
+  assert.ok(choices[1].title.includes('不经过主 Agent'));
 });
 
-test('选中 worker：chip 变暖橙 + 直投标签，占位文案切换，菜单关闭', () => {
+test('一步切换：单击 worker 段即直投，再点主 Agent 段回来', () => {
   setupWorker();
-  x.chip.click();
-  menuOptions()[1].click();
+  pickWorker();
   assert.strictEqual(x.direct, true);
-  assert.strictEqual(x.menu, null, '选择后菜单关闭');
-  assert.ok(x.chip.classList.contains('direct'));
-  assert.ok(x.chip.textContent.includes('牛马号-UI') && x.chip.textContent.includes('直投'));
+  assert.ok(x.choices[1].classList.contains('on') && x.choices[1].classList.contains('direct'));
+  assert.ok(!x.choices[0].classList.contains('on'));
   assert.ok(x.input.placeholder.includes('直接给 牛马号-UI 留言'), '占位文案随收件人变化');
+
+  pickMain();
+  assert.strictEqual(x.direct, false);
+  assert.ok(x.choices[0].classList.contains('on'));
+  assert.ok(x.input.placeholder.includes('发送消息到主 Agent'));
 });
 
-test('无 worker：菜单项置灰并说明不可用原因，选中无效', () => {
+test('无 worker：worker 段置灰并写原因，点了也不生效', () => {
   x.reset();
   x.state.sessions = [worker];
   const bare = { id: 'T-9', title: '未派工', worker: '未派工', session: '' };
   x.task = bare;
   x.boardComposerSync(bare);
-  assert.ok(!x.row.classList.contains('hidden'));
-  assert.ok(x.chip.textContent.includes('mainAgent'));
-  assert.ok(x.chip.title.includes('没有可用的 worker'));
-  x.chip.click();
-  const opts = menuOptions();
-  assert.strictEqual(opts.length, 2);
-  assert.strictEqual(opts[1].disabled, true);
-  assert.ok(opts[1].textContent.includes('不可用'));
-  opts[1].click();
-  assert.strictEqual(x.direct, false, '置灰项点了也不生效');
+  const choices = x.choices;
+  assert.strictEqual(choices.length, 2);
+  assert.strictEqual(choices[1].disabled, true);
+  assert.ok(choices[1].title.includes('没有可用的 worker'));
+  choices[1].click();
+  assert.strictEqual(x.direct, false, '置灰段点了也不生效');
+  assert.ok(x.choices[0].classList.contains('on'));
 });
 
 test('换卡复位：上一张卡的直投选择不会带到下一张卡', () => {
@@ -220,19 +209,7 @@ test('换卡复位：上一张卡的直投选择不会带到下一张卡', () =>
   assert.strictEqual(x.direct, true);
   x.boardComposerSync({ id: 'T-43', worker: '牛马号-UI', session: 'w-1' });
   assert.strictEqual(x.direct, false);
-  assert.ok(!x.chip.classList.contains('direct'));
-});
-
-test('点收件人以外的地方关闭菜单；Esc 也能关', () => {
-  setupWorker();
-  x.chip.click();
-  assert.ok(x.menu, '先打开');
-  doc.body.click();
-  assert.strictEqual(x.menu, null);
-  x.chip.click();
-  assert.ok(x.menu);
-  x.chip.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.strictEqual(x.menu, null);
+  assert.ok(x.choices[0].classList.contains('on'));
 });
 
 test('直投成功：走卡消息入口，不经过主 Agent、不排队', async () => {
@@ -270,7 +247,7 @@ test('直投失败：立即回退主 Agent 并提示原因、收件人复位', a
   assert.strictEqual(x.sent[0].board_task_id, 'T-42', '回退仍绑定卡片');
   assert.ok(x.sent[0].text.includes('看看进度'));
   assert.strictEqual(x.direct, false, '失败后复位收件人');
-  assert.ok(!x.chip.classList.contains('direct'));
+  assert.ok(x.choices[0].classList.contains('on'));
   assert.ok(x.statuses.some((s) => s.text.includes('worker 直投失败') && s.text.includes('已转交主 Agent')));
 });
 
