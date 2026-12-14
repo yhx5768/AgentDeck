@@ -57,13 +57,20 @@ function render(md) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+test('站内深链（历史回执里的 /?view=board…）不会被当成工作区文件', () => {
+  assert.strictEqual(parseFileLink('/?view=board&task=T-1'), null);
+  assert.strictEqual(parseFileLink('/#/board'), null);
+  assert.strictEqual(parseFileLink('/index.html?view=board'), null);
+  assert.strictEqual(parseFileLink('/login.html?next=%2F%3Fview%3Dboard'), null);
+  assert.ok(parseFileLink('/ws/project/docs/a.md'), '普通绝对文件路径仍按文件处理');
+});
+
 test('绝对 http(s) 应用深链不会被当成工作区文件', () => {
   // 系统回执里的「打开任务卡」必须用绝对 URL：md() 会把站点相对 href
   // （以 / 开头）改写成本地文件链接、点开文件预览而不是跳板。
   assert.strictEqual(parseFileLink('https://ccview.example/?view=board&task=T-1'), null);
   assert.strictEqual(parseFileLink('http://127.0.0.1:8321/?view=board&task=T-1'), null);
-  const relative = parseFileLink('/?view=board&task=T-1');
-  assert.ok(relative && relative.path.includes('view=board'), '相对形式就是之前被误判成文件的 bug 形态');
+  assert.strictEqual(parseFileLink('/?view=board&task=T-1'), null, '相对深链也不能被当成文件');
 });
 
 test('绝对路径的图片被改写成 /api/image', () => {
