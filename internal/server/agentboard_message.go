@@ -148,9 +148,11 @@ func (s *Server) boardWorkerTarget(task map[string]any) (*store.Session, string)
 		if strings.TrimSpace(target.Cwd) == "" {
 			continue // a worker without a workspace cannot take a turn
 		}
-		name := strings.TrimSpace(target.Name)
-		if name == "" {
-			name = boardField(task, "worker")
+		// 显示名优先取卡上的 worker（看板上写的负责人），它可能和会话显示名
+		// 不同；未派工/空值再回退到会话名。
+		name := strings.TrimSpace(boardField(task, "worker"))
+		if name == "" || name == "未派工" || name == "—" {
+			name = strings.TrimSpace(target.Name)
 		}
 		return target, name
 	}
@@ -261,23 +263,47 @@ func (s *Server) notifyBoardDirectReceipt(r *http.Request, task map[string]any, 
 	if workerName == "" {
 		workerName = "—"
 	}
-	lead, summaryLabel := "用户从看板抽屉直投了一条消息给 worker", "用户原话"
+	// 折叠后的系统通知只显示回执的**第一行**，所以第一行必须能区分是哪张卡、
+	// 用户说了什么；完整标题/200 字摘要仍留在下面的正文里。卡片标题截短，
+	// 避免长标题把用户输入挤出可见区。
+	titleShort := truncateRunes(title, 32)
+	lead := ""
+	bodyLines := []string(nil)
 	if kind == "worker" {
-		lead, summaryLabel = "worker 回复了用户从看板直投的消息", "回复摘要"
+		userMsg := boardLatestUserMessage(task)
+		userShort := ""
+		if u := boardSummaryText(userMsg, 200); u != "" {
+			userShort = truncateRunes(u, 32)
+		}
+		lead = "worker 回复「" + titleShort + "」：" + truncateRunes(summary, 40)
+		if userShort != "" {
+			lead += "（用户：" + userShort + "）"
+		}
+		lead += "（系统回执，无需回复）"
+		bodyLines = []string{
+			"- 任务：" + title + "（" + taskID + "）",
+			"- worker：" + workerName,
+			"- 回复摘要：" + summary,
+		}
+		if u := boardSummaryText(userMsg, 200); u != "" {
+			bodyLines = append(bodyLines, "- 用户原话："+u)
+		}
+	} else {
+		lead = "用户直投「" + titleShort + "」→ " + workerName + "：" + truncateRunes(summary, 50) + "（系统回执，无需回复）"
+		bodyLines = []string{
+			"- 任务：" + title + "（" + taskID + "）",
+			"- worker：" + workerName,
+			"- 用户原话：" + summary,
+		}
 	}
-	body := strings.Join([]string{
-		lead + "（系统回执，无需回复）",
-		"- 任务：" + title + "（" + taskID + "）",
-		"- worker：" + workerName,
-		"- " + summaryLabel + "：" + summary,
-		"- 时间：" + time.Now().Format("2006-01-02 15:04:05"),
+	body := strings.Join(append(append([]string{lead}, bodyLines...),
+		"- 时间："+time.Now().Format("2006-01-02 15:04:05"),
 		// Absolute URL on purpose: md() treats site-relative hrefs like
 		// "/?view=..." as local file paths (parseFileLink) and opens the file
 		// viewer instead of navigating. Mint the externally reachable base the
 		// same way artifact links do (public_base_url → trusted_origins →
 		// request host → listen).
-		"- 卡片：[打开任务卡](" + s.boardCardDeepLink(r, taskID) + ")",
-	}, "\n")
+		"- 卡片：[打开任务卡]("+s.boardCardDeepLink(r, taskID)+")"), "\n")
 	for _, target := range s.mainAgentTargets("") {
 		if _, _, err := s.deliverA2A(incidentFrom, sessionAddress(target), body, ""); err != nil {
 			log.Printf("board direct receipt %s -> %s: %v", taskID, target.ID, err)
@@ -303,4 +329,28 @@ func boardSummaryText(text string, limit int) string {
 func (s *Server) boardCardDeepLink(r *http.Request, taskID string) string {
 	base, _ := s.artifactBaseURL(r)
 	return strings.TrimRight(base, "/") + "/?view=board&task=" + url.QueryEscape(taskID)
+}
+
+// boardLatestUserMessage returns the most recent 「用户消息」 text on the card's
+// timeline (oldest→newest scan from the end). Used by the worker-reply receipt
+// so it can show what the user actually asked, not just the worker's answer.
+func boardLatestUserMessage(task map[string]any) string {
+	if task == nil {
+		return ""
+	}
+	switch items := task["timeline"].(type) {
+	case []map[string]any:
+		for i := len(items) - 1; i >= 0; i-- {
+			if boardField(items[i], "kind") == "用户消息" {
+				return boardField(items[i], "text")
+			}
+		}
+	case []any:
+		for i := len(items) - 1; i >= 0; i-- {
+			if m, ok := items[i].(map[string]any); ok && boardField(m, "kind") == "用户消息" {
+				return boardField(m, "text")
+			}
+		}
+	}
+	return ""
 }

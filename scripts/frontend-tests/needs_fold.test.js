@@ -462,6 +462,39 @@ agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.p
       && f11().querySelector('.pa-rep .lk').textContent === '已入「需要你」→',
     f11().querySelector('.pa-fold-h').textContent);
 
+  console.log('runtime 直投回执：折叠行区分卡片与用户输入');
+  const e12 = makeEnv({ api: { '/api/agent-board': () => sampleBoard() } });
+  e12.ev("pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'chat'");
+  e12.ev(`state.sessions = ${J(sampleSessions())}; state.agentBoard = ${J(sampleBoard())}`);
+  e12.ev("state.current = state.sessions.find(s => s.main_agent)");
+  const b12 = build(e12.doc);
+  b12.user('开始');
+  b12.peer('runtime', [
+    '用户从看板抽屉直投了一条消息给 worker（系统回执，无需回复）',
+    '- 任务：进化 loop 试点：iOS+bdpflowvideo 100 张集成卡（20261214-evolution-pilot-100-cases）',
+    '- worker：牛马号-UI',
+    '- 用户原话：这个图里怎么还在用 routing-table.md',
+    '- 时间：2026-12-01 10:00:00',
+    '- 卡片：[打开任务卡](https://ccview.example/?view=board&task=T-1)',
+  ].join('\n'), T0 + 1000);
+  b12.peer('runtime', [
+    'worker 回复了用户从看板直投的消息（系统回执，无需回复）',
+    '- 任务：进化 loop 试点：iOS+bdpflowvideo 100 张集成卡（20261214-evolution-pilot-100-cases）',
+    '- worker：牛马号-UI',
+    '- 回复摘要：100 张卡已全部跑完，失败 3 张已重试',
+    '- 用户原话：这个图里怎么还在用 routing-table.md',
+    '- 时间：2026-12-01 10:05:00',
+    '- 卡片：[打开任务卡](https://ccview.example/?view=board&task=T-1)',
+  ].join('\n'), T0 + 2000);
+  e12.ev('agentFoldNow()');
+  const tx12 = [...e12.doc.querySelectorAll('#messages .pa-rep .pa-rep-h .tx')].map((n) => n.textContent);
+  check('旧形态「用户直投」回执：折叠行带卡片标题与用户原话',
+    tx12.some((t) => /进化 loop 试点/.test(t) && /这个图里怎么还在用/.test(t)), J(tx12));
+  check('旧形态「worker 回复」回执：折叠行带卡片标题、回复摘要与用户原话',
+    tx12.some((t) => /进化 loop 试点/.test(t) && /100 张卡已全部跑完/.test(t) && /这个图里怎么还在用/.test(t)), J(tx12));
+  check('不再只显示通用句', tx12.every((t) => !/^用户从看板抽屉直投了一条消息给 worker/.test(t.trim())
+    && !/^worker 回复了用户从看板直投的消息/.test(t.trim())), J(tx12));
+
   const appSrc = fs.readFileSync(path.resolve(__dirname, '../../web/app.js'), 'utf8');
   check('A2A 事件把 from_session 写进 peer 气泡', /markPeerMsg\(bubble, d\.from, ev\.ts, 'a2a', d\.from_session\)/.test(appSrc));
 
