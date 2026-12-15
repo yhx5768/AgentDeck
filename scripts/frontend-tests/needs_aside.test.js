@@ -104,6 +104,16 @@ async function main() {
   check('worker 恢复：会话轮询同步后右段重新可用，点击即直投',
     recipientChoices()[1].disabled === false && (recipientChoices()[1].click(), recipientChoices()[1].classList.contains('on')));
 
+  // 切卡残留直投目标（c.direct 还是上一张卡的 id）：点当前卡的 worker 段
+  // 必须更新 UI。旧实现 sig 用 `c.direct && task` 计算，切卡前后都是当前
+  // task.id → 早退 → 按钮看起来点不动（刷新后 c.direct 为空才恢复）。
+  ev("agentSelectItem('review:login'); agentRenderAside(true)");
+  check('切到别的卡：收件人回到主 Agent（上一张卡的直投不串卡）',
+    recipientChoices()[0].classList.contains('on') && !recipientChoices()[1].classList.contains('on'));
+  recipientChoices()[1].click();
+  check('切卡后点 worker：签名更新，切到直投（不再点了没反应）',
+    recipientChoices()[1].classList.contains('on') && recipientChoices()[1].classList.contains('direct'));
+
   // 失败回退：worker 离线/不存在时立刻转给主 Agent，并把收件人复位。
   ev("agentSelectItem('review:login'); agentRenderAside(true)");
   recipientChoices()[1].click();
