@@ -354,11 +354,11 @@ function codeModeCalls(code) {
   return calls;
 }
 
-// 只有 execute（以及可能用 bash 承载代码的旧形态）的 input.code 才当 Code Mode 解析。
+// input.code 就是 Code Mode：**不要按工具名过滤**。opencode v2 的实况事件
+// 对同一个 execute 调用给的名字是 `tool`（导出/回放里才叫 `execute`），
+// 按名字判定会让实况卡退化成旧版「整段代码 + 抽不出正文」。
 function codeModeOf(toolName, input) {
   if (!input || typeof input.code !== 'string') return null;
-  const name = String(toolName || '').toLowerCase();
-  if (name && name !== 'execute' && name !== 'bash' && name !== 'code') return null;
   const calls = codeModeCalls(input.code);
   return calls.length ? { code: input.code, calls } : null;
 }

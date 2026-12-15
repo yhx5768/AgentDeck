@@ -112,6 +112,57 @@ collected:
 	}
 }
 
+// TestV2ConsumeCodeModeToolName pins the live Code Mode tool name. The v2
+// event stream reports the execute tool as `tool` (the exported/replayed
+// transcript calls it `execute`); the canonical event must use `execute` so
+// the frontend's Code Mode card and A2A send detection work live as well as
+// on replay.
+func TestV2ConsumeCodeModeToolName(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm := config.NewManager(filepath.Join(dir, "config.yaml"), &config.Config{DataDir: dir})
+	m := NewManager(cm, st)
+	defer m.Close()
+
+	const sid = "s1"
+	ch, unsub := m.Subscribe(sid)
+	defer unsub()
+
+	turn := newOpenCodeTurnV2(nil, m, sid)
+	events := make(chan opencodev2.Event, 2)
+	done := make(chan struct{})
+	go func() { turn.consume(events); close(done) }()
+	events <- opencodev2.Event{Type: "session.tool.called",
+		Data: json.RawMessage(`{"sessionID":"ses_x","assistantMessageID":"msg_a","id":"call_1","name":"tool","input":{"code":"await tools.agentdeck.list_sessions({});"}}`)}
+	close(events)
+	<-done
+
+	var got map[string]any
+	for {
+		select {
+		case ev := <-ch:
+			if ev.Kind != "stream" {
+				continue
+			}
+			_ = json.Unmarshal(ev.Data, &got)
+		default:
+			goto checked
+		}
+	}
+checked:
+	if got == nil || got["type"] != "assistant" {
+		t.Fatalf("no assistant event: %+v", got)
+	}
+	msg := got["message"].(map[string]any)
+	blk := msg["content"].([]any)[0].(map[string]any)
+	if blk["name"] != "execute" {
+		t.Fatalf("code mode tool name = %v, want execute", blk["name"])
+	}
+}
+
 // TestV2ConsumeStreamsReasoning pins the live-reasoning path. v2 namespaces
 // reasoning separately from the answer (session.reasoning.* vs session.text.*),
 // so its deltas are safe to forward — and they must be, or the frontend sits

@@ -300,9 +300,18 @@ func (t *openCodeTurnV2) emitToolUse(messageID, callID, name string, input map[s
 		return
 	}
 	t.useSent[callID] = true
+	displayName := toolDisplayName(name)
+	// opencode v2 的实况事件把 Code Mode 的 execute 报成 `tool`（导出/回放里
+	// 才叫 `execute`）；input 里有 code 就归一成 execute，让实况与回放同形，
+	// 前端才能走 Code Mode 结构化卡片而不是旧版整段代码。
+	if displayName == "tool" {
+		if _, ok := input["code"].(string); ok {
+			displayName = "execute"
+		}
+	}
 	block := map[string]any{
 		"type": "tool_use", "id": callID,
-		"name": toolDisplayName(name), "input": input,
+		"name": displayName, "input": input,
 	}
 	t.emitAssistant(messageID, block)
 }

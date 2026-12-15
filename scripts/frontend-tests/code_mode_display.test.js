@@ -146,10 +146,10 @@ await tools.agentdeck.send_message({
 
 return { card_id: taskId, worker: workerPeer };`;
 
-function render(code) {
+function render(code, name = 'execute') {
   const details = doc.createElement('details');
   const body = doc.createElement('div');
-  const handled = X.buildToolView({ name: 'execute', input: { code } }, details, body);
+  const handled = X.buildToolView({ name, input: { code } }, details, body);
   // 真实渲染在 buildToolView 之后才 append（renderToolUse 里 details.append(summary, body)），
   // 这里照做，保证 cmApplyResult 能在卡内找到 .peer-send-msg 和折叠行摘要。
   if (handled) {
@@ -224,6 +224,20 @@ check('工具回执把折叠行摘要里的卡号也补上', (() => {
   const s = multi.details.querySelector(':scope > summary .tool-summary-text').textContent;
   return s.includes('T-20261117-230933.335532') && !s.includes('${taskId}');
 })(), multi.details.querySelector(':scope > summary .tool-summary-text').textContent);
+
+// 实况 SSE 把 Code Mode 的 execute 报成 `tool`（导出/回放才叫 execute）：
+// 必须同样识别成步骤卡，并在回执到达后补真实卡号。
+const liveName = render(DISPATCH, 'tool');
+check('实况 name=tool 的 Code Mode 也走步骤卡', liveName.handled === true &&
+  liveName.details.classList.contains('tool-code-mode') &&
+  liveName.body.querySelectorAll('.cm-step').length === 8 &&
+  liveName.body.querySelector('.peer-send-msg').textContent.includes('用户原话'));
+X.cmApplyResult(liveName.details, JSON.stringify({ card_id: 'T-live-code-mode', worker: 'cc-webui-派工展示优化' }));
+check('实况 name=tool 的回执同样回填 card_id / send_id', (() => {
+  const msg = liveName.body.querySelector('.peer-send-msg').textContent;
+  return msg.includes('【派工】T-live-code-mode') && !msg.includes('${taskId}') &&
+    liveName.details.dataset.peerSendId === 'dispatch-T-live-code-mode-1';
+})(), liveName.body.querySelector('.peer-send-msg').textContent.slice(0, 40));
 
 const single = render('const taskId = "T-1";\nawait tools.agentdeck.board_comment({ id: taskId, kind: "回报", text: "worker 回报：已完成" });');
 check('单条 board_comment 渲染成折叠的步骤卡，不摊代码', single.handled === true &&
