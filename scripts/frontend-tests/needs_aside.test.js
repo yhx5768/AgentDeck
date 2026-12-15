@@ -93,6 +93,17 @@ async function main() {
     !w.__calls.some((c) => c.path === '/api/sessions/s-main/messages')
     && /已发送给 w·数据迁移/.test(doc.querySelector('#pa-acmp .pa-cstatus').textContent));
 
+  // worker 会话暂时不在列表（归档/重连窗口）：轮询同步后右段置灰、收件人复位；
+  // 恢复后同一拍即可重新点选，不需要整页刷新。
+  ev("state.sessions = state.sessions.filter((s) => s.id !== 's-mig')");
+  ev('boardRecipientSyncWorkerState()');
+  check('worker 不在会话列表：右段置灰，收件人复位主 Agent',
+    recipientChoices()[1].disabled === true && recipientChoices()[0].classList.contains('on'));
+  ev(`state.sessions = ${J(sampleSessions())}`);
+  ev('boardRecipientSyncWorkerState()');
+  check('worker 恢复：会话轮询同步后右段重新可用，点击即直投',
+    recipientChoices()[1].disabled === false && (recipientChoices()[1].click(), recipientChoices()[1].classList.contains('on')));
+
   // 失败回退：worker 离线/不存在时立刻转给主 Agent，并把收件人复位。
   ev("agentSelectItem('review:login'); agentRenderAside(true)");
   recipientChoices()[1].click();

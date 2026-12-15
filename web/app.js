@@ -1186,6 +1186,8 @@ async function loadSessions() {
   renderSessionList();
   renderArchiveList();
   renderWsActivity();
+  // worker 上线/归档会改变「发往」收件人是否可选；会话列表刷新后同步一次。
+  boardRecipientSyncWorkerState();
   loadGroups().catch(() => {}); // 群列表随会话轮询一起刷新（量小）
   // Personal Agent 的看板深链要等会话列表就位再解析主 Agent；钩子每次轮询都调，消费一次后空转。
   if (typeof agentOnSessionsLoaded === 'function') agentOnSessionsLoaded();
@@ -5940,6 +5942,21 @@ function boardComposerApplyDirect(task) {
       : (boardDirectOn && worker
         ? `直接给 ${boardWorkerName(worker)} 留言（不经过主 Agent）…`
         : `发送消息到主 Agent（${mainName}）…`);
+  }
+}
+
+// 会话列表每 5s 刷新一次；worker 的「可用/归档」状态可能在这之间变化。
+// 抽屉/PA 右栏的收件人控件如果只在抽屉重绘时计算，会卡在旧状态（比如打开
+// 时 worker 还没进 state.sessions → 右段一直置灰，直到整页刷新）。loadSessions
+// 更新 state.sessions 后调这里重新算一次（两边都是签名判重，开销很小）。
+function boardRecipientSyncWorkerState() {
+  if (typeof boardDrawerTask !== 'undefined' && boardDrawerTask
+    && typeof boardComposerApplyDirect === 'function') {
+    boardComposerApplyDirect(boardDrawerTask);
+  }
+  if (typeof agentModeOn === 'function' && agentModeOn()
+    && typeof paRenderComposer === 'function') {
+    paRenderComposer();
   }
 }
 
