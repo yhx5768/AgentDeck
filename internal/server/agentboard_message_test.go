@@ -120,8 +120,11 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 	}
 	first := receiptBody(receipts[0])
 	for _, want := range []string{
-		"用户从看板抽屉直投了一条消息给 worker",
-		"直投测试", "T-1", "worker", "把测试补上", "打开任务卡", "无需回复",
+		// First line is what the collapsed system-notice row shows, so it must
+		// name the card and quote the user's input.
+		"用户直投「直投测试」→ worker：把测试补上（系统回执，无需回复）",
+		"- 任务：直投测试（T-1）", "- worker：worker", "- 用户原话：把测试补上",
+		"打开任务卡", "无需回复",
 		// Absolute deep link: a site-relative href would be rewritten into a
 		// local file link by md() and open the file viewer (the reported bug).
 		"](http://example.com/?view=board&task=T-1)",
@@ -179,7 +182,10 @@ func TestBoardTaskMessageDeliversToWorker(t *testing.T) {
 		t.Fatalf("main agent receipts after reply = %d, want 2", len(receipts))
 	}
 	replyReceipt := receiptBody(receipts[1])
-	for _, want := range []string{"worker 回复了用户从看板直投的消息", "回复摘要", "测试已补，全绿", "/?view=board&task=T-1)"} {
+	for _, want := range []string{
+		"worker 回复「直投测试」：测试已补，全绿。（用户：把测试补上）（系统回执，无需回复）",
+		"- 回复摘要：测试已补，全绿", "- 用户原话：把测试补上", "/?view=board&task=T-1)",
+	} {
 		if !strings.Contains(replyReceipt, want) {
 			t.Fatalf("reply receipt missing %q:\n%s", want, replyReceipt)
 		}

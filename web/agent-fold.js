@@ -106,6 +106,39 @@ function paPeerFrom(node) {
 }
 function paNorm(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
+// 旧版「直投 worker」系统回执的第一行是通用句，折叠行看起来全一样；
+// 从正文的 `- 任务 / - 用户原话 / - 回复摘要` 提取可区分摘要（新回执第一行
+// 已自带卡片标题与用户输入，不再匹配通用句，走原样第一行）。
+function paRuntimeReceiptPreview(bubble, text) {
+  const raw = String(text || '');
+  if (!/用户从看板抽屉直投了一条消息给 worker|worker 回复了用户从看板直投的消息/.test(raw)) return '';
+  const items = [...(bubble ? bubble.querySelectorAll('li, p') : [])].map((el) => paNorm(el.textContent));
+  const pick = (label) => {
+    const hit = items.find((l) => l.startsWith(label));
+    return hit ? hit.slice(label.length).trim() : '';
+  };
+  let task = pick('任务：');
+  let user = pick('用户原话：');
+  let reply = pick('回复摘要：');
+  if (!task) {
+    // 测试/纯文本气泡没有 <li>：按行退化为找带前缀的整行。
+    const lines = raw.split('\n').map((l) => paNorm(l).replace(/^[-*]\s*/, ''));
+    const pickLine = (label) => {
+      const hit = lines.find((l) => l.startsWith(label));
+      return hit ? hit.slice(label.length).trim() : '';
+    };
+    task = pickLine('任务：');
+    user = pickLine('用户原话：');
+    reply = pickLine('回复摘要：');
+  }
+  if (!task) return '';
+  let detail = '';
+  if (reply) detail = 'worker 回复：' + reply;
+  else if (user) detail = '用户：' + user;
+  if (reply && user) detail += '（用户：' + user + '）';
+  return '「' + task + '」' + (detail ? ' · ' + detail : '');
+}
+
 function paMakeRow(node) {
   const from = paPeerFrom(node);
   const ts = paParseTime(node.dataset.peerTs) || Date.now();
@@ -127,7 +160,7 @@ function paMakeRow(node) {
   const head = paEl('button', { type: 'button', class: 'pa-rep-h', 'aria-expanded': 'false' },
     errIc, paEl('time', { text: paHM(ts) }), paEl('span', { class: 'w', text: sys ? '系统' : from }),
     tag ? paEl('span', { class: 'pa-pill ' + (tag === '受阻' ? 'a' : tag === '需确认' || tag === '需人工' ? 'b' : ''), text: tag }) : null,
-    paEl('span', { class: 'tx', text: paClip(paFirstLine(paUntag(text)) || paFirstLine(text), 160) }),
+    paEl('span', { class: 'tx', text: paClip(paRuntimeReceiptPreview(bubble, text) || paFirstLine(paUntag(text)) || paFirstLine(text), 160) }),
     paEl('span', { class: 'lk-slot' }));
   head.addEventListener('click', (e) => {
     if (e.target.closest('.lk')) return;
