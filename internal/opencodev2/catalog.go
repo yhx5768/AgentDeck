@@ -1,10 +1,14 @@
 package opencodev2
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"os"
 	"sort"
+	"time"
 )
 
 // errNoModels guards against a layout change that parses to zero models:
@@ -26,14 +30,14 @@ type Catalog struct {
 }
 
 // ProviderCatalog reads one provider's catalog from the v2 HTTP surface
-// (`opencode api model.list --standalone`).
+// (`GET /api/model` on a private server).
 //
 // v2 dropped the `opencode models <provider> --verbose` output cc-webui used
 // to parse; the model metadata now lives on the API and is richer (variants,
 // input modalities, status). refresh is accepted for signature parity with
 // opencodehist.ProviderCatalog and ignored — v2's model list is always live.
 func ProviderCatalog(cliPath, providerID string, refresh bool) (*Catalog, error) {
-	raw, err := runCLI(cliPath, "", "api", "model.list", "--standalone")
+	raw, err := fetchModelList(cliPath)
 	if err != nil {
 		return nil, err
 	}
@@ -45,6 +49,71 @@ func ProviderCatalog(cliPath, providerID string, refresh bool) (*Catalog, error)
 		return nil, errNoModels
 	}
 	return cat, nil
+}
+
+const (
+	modelListPollInterval = 150 * time.Millisecond
+	modelListWait         = 45 * time.Second
+)
+
+// fetchModelList reads the full /api/model document from a private v2 server.
+//
+// `opencode api model.list --standalone` is unusable for this on opencode
+// 2.5.1: it spawns a private server, queries /api/model the instant "location
+// services booted", and exits. The provider/model registries are still loading
+// at that point, so /api/model answers 200 with `data: []` and the CLI prints
+// that empty document every time (reproduced 5/5). A long-lived serve has the
+// same empty window right after boot (empty at +0.1s, populated at +0.7s in
+// one run; several seconds when the models.dev fetch stalls). So we spawn the
+// private server ourselves and poll until the list is populated.
+func fetchModelList(cliPath string) ([]byte, error) {
+	srv, err := Start(cliPath, os.Environ(), "")
+	if err != nil {
+		return nil, err
+	}
+	defer srv.Close()
+	return pollModelList(func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var raw json.RawMessage
+		if err := srv.do(ctx, http.MethodGet, "/api/model", nil, &raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
+	}, modelListWait)
+}
+
+// pollModelList retries fetch until the document carries at least one model or
+// the timeout expires. A server that legally reports zero models (e.g. nobody
+// logged in) times out into errNoModels instead of looking like a success.
+func pollModelList(fetch func() ([]byte, error), timeout time.Duration) ([]byte, error) {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		raw, err := fetch()
+		if err == nil {
+			if modelListPopulated(raw) {
+				return raw, nil
+			}
+		} else {
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(modelListPollInterval)
+	}
+	if lastErr != nil {
+		return nil, fmt.Errorf("opencode 模型目录未就绪：%w", lastErr)
+	}
+	return nil, errNoModels
+}
+
+func modelListPopulated(raw []byte) bool {
+	var doc struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	return json.Unmarshal(raw, &doc) == nil && len(doc.Data) > 0
 }
 
 func parseCatalog(raw []byte, providerID string) (*Catalog, error) {

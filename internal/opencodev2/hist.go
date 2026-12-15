@@ -11,7 +11,7 @@
 //	opencode session list --format json --standalone     (project bucket)
 //	opencode api session.list --standalone               (all projects)
 //	opencode session export <id> --standalone            (one session)
-//	opencode api model.list --standalone                 (model catalogue)
+//	GET /api/model on a private serve, polled until ready (model catalogue)
 //
 // Conversion rules (same canonical shapes opencodehist produces, so the
 // frontend and the stats aggregator need no changes):

@@ -9,10 +9,10 @@ import (
 // integrations plus the built-ins. cc-webui's provider auto-discovery uses it
 // so a newly authenticated provider shows up without a config.yaml entry.
 //
-// v2 keeps this list on the API, so one `api model.list --standalone` answers it
-// for every provider (the same call ProviderCatalog makes for a single one).
+// v2 keeps this list on the API, so one /api/model read answers it for every
+// provider (the same call ProviderCatalog makes for a single one).
 func ProviderIDs(cliPath string) ([]string, error) {
-	raw, err := runCLI(cliPath, "", "api", "model.list", "--standalone")
+	raw, err := fetchModelList(cliPath)
 	if err != nil {
 		return nil, err
 	}
