@@ -1024,7 +1024,11 @@ function paRenderComposer() {
   // 点击用同一个 c.direct 算出相同签名、看起来"点了没反应"。
   if (!worker && c.direct) c.direct = '';
   const directWorker = worker && c.direct === task.id ? worker : null;
-  const sig = [main && main.id, task && task.id, worker && worker.id, c.direct && task ? task.id : '',
+  // sig 必须反映「当前卡实际是否直投」，不能只看 c.direct 是否非空：切卡后
+  // c.direct 还留着上一张卡的 id（设计上按卡失效），若把它算成 task.id，
+  // 点 worker 时 c.direct 从「别的卡 id」变成「本卡 id」而 sig 不变，早退后
+  // UI 不更新——表现就是按钮点了没反应。
+  const sig = [main && main.id, task && task.id, worker && worker.id, directWorker ? worker.id : '',
     c.att.map((a) => a.name).join(','), c.busy, st ? st.text : '', st ? st.kind : ''].join('|');
   if (box.dataset.sig === sig && box.childElementCount) return;
   const old = box.querySelector('textarea');
