@@ -92,6 +92,7 @@ ${grabFn('boardPostToWorker')}
 ${grabFn('boardRecipientRow')}
 ${grabFn('boardComposerApplyDirect')}
 ${grabFn('boardComposerSync')}
+${grabFn('boardRecipientSyncWorkerState')}
 ${grabFn('boardSendToMain')}
 window.__x = {
   state, statuses, sent, replyWaits,
@@ -103,7 +104,7 @@ window.__x = {
   get input() { return $('#board-composer-input'); },
   get row() { return $('#board-recipient-row'); },
   get choices() { return [...document.querySelectorAll('#board-recipient-row .br-choice')]; },
-  boardComposerSync, boardComposerApplyDirect, boardSendToMain,
+  boardComposerSync, boardComposerApplyDirect, boardRecipientSyncWorkerState, boardSendToMain,
   boardTaskWorker, boardWorkerName,
   setApi(fn) { apiImpl = fn; },
   reset() {
@@ -210,6 +211,38 @@ test('换卡复位：上一张卡的直投选择不会带到下一张卡', () =>
   x.boardComposerSync({ id: 'T-43', worker: '牛马号-UI', session: 'w-1' });
   assert.strictEqual(x.direct, false);
   assert.ok(x.choices[0].classList.contains('on'));
+});
+
+test('worker 会话晚到/恢复：会话列表同步后右段重新可用，点击生效', () => {
+  x.reset();
+  x.state.sessions = []; // 打开抽屉时会话列表还没到
+  x.task = task;
+  x.boardComposerSync(task);
+  assert.strictEqual(x.choices[1].disabled, true, 'worker 未进会话列表时右段置灰');
+  // 5s 轮询后 state.sessions 更新，loadSessions 会调这个同步入口
+  x.state.sessions = [worker];
+  x.boardRecipientSyncWorkerState();
+  assert.strictEqual(x.choices[1].disabled, false, '会话恢复后右段要重新可用');
+  x.choices[1].click();
+  assert.strictEqual(x.direct, true);
+  assert.ok(x.choices[1].classList.contains('on'));
+});
+
+test('worker 被归档再恢复：同步入口跟着置灰/恢复，不会卡死', () => {
+  setupWorker();
+  pickWorker();
+  assert.strictEqual(x.direct, true);
+  // worker 归档：轮询把它从 state.sessions 拿掉
+  x.state.sessions = [{ id: 'main-1', name: 'Soar.AI', main_agent: true }];
+  x.boardRecipientSyncWorkerState();
+  assert.strictEqual(x.direct, false, 'worker 不可用要复位收件人');
+  assert.strictEqual(x.choices[1].disabled, true);
+  // 恢复
+  x.state.sessions = [worker, { id: 'main-1', name: 'Soar.AI', main_agent: true }];
+  x.boardRecipientSyncWorkerState();
+  assert.strictEqual(x.choices[1].disabled, false);
+  x.choices[1].click();
+  assert.strictEqual(x.direct, true);
 });
 
 test('直投成功：走卡消息入口，不经过主 Agent、不排队', async () => {

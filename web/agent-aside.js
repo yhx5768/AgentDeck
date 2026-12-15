@@ -1020,6 +1020,9 @@ function paRenderComposer() {
   // 「直接问 worker」：与看板抽屉同一个判定（boardTaskWorker）；选中卡切换后
   // 自动失效（c.direct 记的是勾选时那张卡的 id）。
   const worker = task ? boardTaskWorker(task) : null;
+  // worker 会话可能被归档/重建：不可用时清掉之前选中的直投目标，避免后续
+  // 点击用同一个 c.direct 算出相同签名、看起来"点了没反应"。
+  if (!worker && c.direct) c.direct = '';
   const directWorker = worker && c.direct === task.id ? worker : null;
   const sig = [main && main.id, task && task.id, worker && worker.id, c.direct && task ? task.id : '',
     c.att.map((a) => a.name).join(','), c.busy, st ? st.text : '', st ? st.kind : ''].join('|');
