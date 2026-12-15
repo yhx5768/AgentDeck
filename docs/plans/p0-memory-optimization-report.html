@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentDeck PWA · P0 内存优化报告</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --background: #ffffff;
+    --surface: #f6f8fa;
+    --border: #d0d7de;
+    --foreground: #1f2328;
+    --muted: #656d76;
+    --accent: #0969da;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #0d1117;
+      --surface: #161b22;
+      --border: #30363d;
+      --foreground: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--background, #fff);
+    color: var(--foreground, #1f2328);
+    font: 14px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; padding: 36px 24px 72px; }
+  h1 { font-size: 28px; line-height: 1.25; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 19px; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 1px solid var(--border, #d0d7de); }
+  h3 { font-size: 15px; margin: 22px 0 8px; }
+  p { margin: 8px 0; }
+  .sub { color: var(--muted, #656d76); margin-bottom: 26px; }
+  .meta { color: var(--muted, #656d76); font-size: 12.5px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 22px 0 8px; }
+  .card { background: var(--surface, #f6f8fa); border: 1px solid var(--border, #d0d7de); border-radius: 10px; padding: 14px 16px; }
+  .card .k { color: var(--muted, #656d76); font-size: 12px; margin-bottom: 4px; }
+  .card .v { font-size: 23px; font-weight: 650; letter-spacing: -0.02em; }
+  .card .d { color: var(--muted, #656d76); font-size: 12px; margin-top: 2px; }
+  .callout { border-left: 3px solid var(--accent, #0969da); background: var(--surface, #f6f8fa); border-radius: 0 8px 8px 0; padding: 12px 16px; margin: 18px 0; }
+  .callout b { color: var(--accent, #0969da); }
+  .table-scroll { overflow-x: auto; margin: 12px 0 18px; border: 1px solid var(--border, #d0d7de); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; min-width: 620px; background: var(--background, #fff); }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--border, #d0d7de); vertical-align: top; }
+  th { background: var(--surface, #f6f8fa); font-weight: 600; font-size: 12.5px; color: var(--muted, #656d76); }
+  tr:last-child td { border-bottom: 0; }
+  code, pre { font-family: "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace; }
+  code { background: var(--surface, #f6f8fa); border: 1px solid var(--border, #d0d7de); border-radius: 5px; padding: 1px 5px; font-size: 12.5px; }
+  pre { background: var(--surface, #f6f8fa); border: 1px solid var(--border, #d0d7de); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+  .chart { background: var(--surface, #f6f8fa); border: 1px solid var(--border, #d0d7de); border-radius: 10px; padding: 16px; margin: 14px 0 20px; }
+  .chart .title { font-weight: 600; margin-bottom: 2px; }
+  .chart .desc { color: var(--muted, #656d76); font-size: 12px; margin-bottom: 10px; }
+  .legend { display: flex; gap: 18px; color: var(--muted, #656d76); font-size: 12px; margin-top: 8px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .good { color: #1a7f37; font-weight: 600; }
+  .bad { color: #cf222e; font-weight: 600; }
+  ul { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .fine { color: var(--muted, #656d76); font-size: 12.5px; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border, #d0d7de); background: var(--background, #fff); color: var(--muted, #656d76); font-size: 12px; margin-right: 6px; }
+  .foot { margin-top: 40px; color: var(--muted, #656d76); font-size: 12px; }
+  @media (max-width: 640px) { .wrap { padding: 24px 14px 48px; } h1 { font-size: 23px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>AgentDeck PWA · P0 内存优化报告</h1>
+<div class="sub">流式重绘节流 · Artifact 主动释放 · 附件缩图 · 如流原文懒渲染</div>
+<div class="meta">2026-12-11 · 项目：/Users/yhx5768/Projects/cc-webui · 环境：macOS 15.5 / Apple Silicon / 8GB RAM · Go 1.27.2 · Chrome 157 headless</div>
+
+<div class="callout">
+  <b>一句话结论：</b>四个 P0 改动都已在真实页面里跑通。长流式测试中 Markdown 重绘次数从 <b>1201 降到 189（−84%）</b>，
+  脚本 CPU 从 <b>32.0s 降到 5.0s（−84%）</b>；清空消息区后 artifact 引用从 <b>5 个降到 0</b>；
+  附件图片 base64 从 <b>7.84MB 降到 2.42MB（−69%，噪声图最坏情况）</b>；
+  如流事件默认折叠时 DOM 文本从 <b>20,137 字符降到 0</b>。最终 HTML 体积、代码块数量与结束标记均一致。
+</div>
+
+<div class="cards">
+  <div class="card"><div class="k">流式 Markdown 解析</div><div class="v">−84.3%</div><div class="d">1201 → 189 次 / 37s 流</div></div>
+  <div class="card"><div class="k">脚本主线程 CPU</div><div class="v">−84.5%</div><div class="d">31.998s → 4.964s</div></div>
+  <div class="card"><div class="k">流式堆峰值</div><div class="v">−16.9%</div><div class="d">47.7MB → 39.7MB</div></div>
+  <div class="card"><div class="k">附件 base64 体积</div><div class="v">−69.1%</div><div class="d">7.84MB → 2.42MB</div></div>
+  <div class="card"><div class="k">清空后的 artifact 引用</div><div class="v">5 → 0</div><div class="d">3 iframe + 2 Mermaid</div></div>
+  <div class="card"><div class="k">折叠态如流原文 DOM</div><div class="v">20,137 → 0</div><div class="d">展开时才灌入</div></div>
+</div>
+
+<h2>背景：那 2GB 到底在哪</h2>
+<p>
+  现象是两个 PWA renderer 分别约 <b>2.0GB / 1.8GB</b> 的 physical footprint。用 <code>vmmap</code> 拆开看，
+  其中约 <b>1.7GB 已经在 swap</b>，真正常驻的私有内存只有 165MB / 80MB。
+  <code>footprint</code> 的分类里 <b>1.75GB 属于 V8 堆区</b>，DOM / PartitionAlloc 只有约 180MB。
+  也就是说：问题主要不是“消息文本太大”，而是长时间运行后 JS 堆的高水位、以及一些被全局 Set 长期持有的
+  artifact 引用。P0 的目标就是降低流式期间的高频分配，并把能主动释放的引用释放掉。
+</p>
+
+<h2>改动清单</h2>
+
+<h3>1. 流式 Markdown 重绘节流（P0-1）</h3>
+<ul>
+  <li><code>web/app.js</code> <code>liveSchedulePaint()</code>：由“每个 rAF 重绘”改为 <b>120ms 最少间隔</b>；<code>liveFinalizeBlock()</code> 收尾时同步补最后一帧。</li>
+  <li><code>liveTake()</code> / <code>liveFinalizeBlock()</code> 同时取消挂起的 <code>setTimeout</code> 和 <code>rAF</code>，避免块被替换后还向游离 DOM 重绘。</li>
+  <li>最终内容不受影响：测试里 340,018 字节 HTML、200 个代码块、<code>END-MARKER</code> 均与改前一致。</li>
+</ul>
+
+<h3>2. 清空消息区时主动拆 artifact（P0-2）</h3>
+<ul>
+  <li>新增 <code>teardownArtifactsIn(root)</code> + <code>clearMessageBox(box)</code>：先对已渲染的 Mermaid / HTML iframe 走
+      <code>unmountMermaid()</code> / <code>unmountHtmlFrame()</code>，再从 <code>mermaidMounted</code> / <code>htmlFrames</code> 删除，最后清 DOM。</li>
+  <li>接入所有会整块清空对话的路径：<code>openSession()</code>、<code>resetChatForReplay()</code>（SSE 重连）、
+      <code>applyRewindInUI()</code>（回滚）、<code>openGroup()</code>（群聊时间线）。</li>
+  <li>以前只有切换主题时 <code>sync*Themes()</code> 才会顺手清理 disconnected 节点；用户不切主题就一直留着。</li>
+</ul>
+
+<h3>3. 附件图片先缩图再进内存（P0-3）</h3>
+<ul>
+  <li>新增 <code>shrinkInlineImage()</code> / <code>inlineImageData()</code>：长边压到 <b>2048px</b> 的 WebP（质量 0.86），
+      GIF 不动，小图不动，压完反而更大就回退原图。</li>
+  <li>接入主 composer、新建会话、worker 卡片回复、看板 composer、Personal Agent composer。</li>
+  <li>落盘到会话上传目录的仍是原图（时间线链接保留原分辨率）；只有内嵌给模型的 base64 用缩图。</li>
+  <li>草稿不再按原图累积：单会话 4 张 10MB 截图从理论 ~53MB 降到 ~1MB 量级。</li>
+</ul>
+
+<h3>4. 如流事件原文懒渲染（P0-4）</h3>
+<ul>
+  <li><code>renderInfoflowEventTask()</code> 的 <code>&lt;pre&gt;</code> 初始为空；第一次展开
+      <code>&lt;details class="if-raw"&gt;</code> 时才写入完整信封。摘要里的字数仍从 <code>info.text.length</code> 取。</li>
+  <li>每条订阅事件常 1–2 万字，默认折叠也占一份 DOM 文本；几十上百条就是几十 MB。</li>
+</ul>
+
+<h2>测试方法</h2>
+<p>
+  P0 只改前端，所以用两个临时实例做 A/B：
+  <span class="pill">before :18321</span><span class="pill">after :18322</span>
+  同一个最小 <code>config.yaml</code>（假 CLI <code>/bin/echo</code>、独立 data dir、token <code>p0-test-token</code>），
+  互不影响 8321 上的真实实例。before 二进制用当前工作区副本 + <code>git show HEAD:web/app.js</code> 还原；
+  after 二进制直接 <code>go build</code> 当前源码。
+</p>
+<ul>
+  <li><b>流式</b>：headless Chrome 通过 CDP 打开真实页面，调用真实的 <code>addMsg</code> / <code>livePush</code> /
+      <code>liveSchedulePaint</code> / <code>liveFinalizeBlock</code>，每 16ms 追加一段 Markdown（含代码块），共 240 / 1200 段。</li>
+  <li><b>指标</b>：<code>marked.parse</code> 调用次数；CDP <code>Performance.getMetrics</code> 的
+      <code>ScriptDuration</code> / <code>TaskDuration</code>；<code>performance.memory.usedJSHeapSize</code> 峰值；
+      收尾后 <code>HeapProfiler.collectGarbage</code> 再读一次保留堆。</li>
+  <li><b>Artifact</b>：真实挂 3 个 HTML iframe + 2 个 Mermaid，再走 <code>clearMessageBox()</code>（before 走旧的 <code>innerHTML=''</code>）。</li>
+  <li><b>如流</b>：20,137 字符的 EVENT_TASK 信封，检查折叠态 / 展开后的 <code>&lt;pre&gt;</code> 文本长度。</li>
+  <li><b>图片</b>：3200×2200、5.88MB 的 JPEG 噪声图（故意选最难压的图），走真实 <code>attachFiles()</code>，再解码检查尺寸。</li>
+  <li><b>回归</b>：<code>./scripts/frontend-tests/run.sh</code> 全量 jsdom 测试，含新增 <code>p0_memory.test.js</code>，全部通过。</li>
+</ul>
+
+<h2>结果</h2>
+
+<h3>流式重绘：短流（240 段，~4.2s，37.7KB）</h3>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>指标</th><th>Before</th><th>After</th><th>变化</th></tr></thead>
+  <tbody>
+    <tr><td>Markdown 解析次数</td><td>241</td><td>35</td><td class="good">−85.5%</td></tr>
+    <tr><td>ScriptDuration</td><td>1.167s</td><td>0.260s</td><td class="good">−77.7%</td></tr>
+    <tr><td>TaskDuration</td><td>1.378s</td><td>0.357s</td><td class="good">−74.1%</td></tr>
+    <tr><td>堆峰值</td><td>12.36MB</td><td>9.20MB</td><td class="good">−25.5%</td></tr>
+    <tr><td>最终 HTML / 代码块 / 标记</td><td>68,018B / 40 / ✓</td><td>68,018B / 40 / ✓</td><td>一致</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>流式重绘：长流（1200 段，~37s→23s，188.8KB）</h3>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>指标</th><th>Before</th><th>After</th><th>变化</th></tr></thead>
+  <tbody>
+    <tr><td>Markdown 解析次数</td><td>1201</td><td>189</td><td class="good">−84.3%</td></tr>
+    <tr><td>ScriptDuration</td><td>31.998s</td><td>4.964s</td><td class="good">−84.5%</td></tr>
+    <tr><td>TaskDuration</td><td>34.218s</td><td>5.636s</td><td class="good">−83.5%</td></tr>
+    <tr><td>实际耗时（含 16ms 睡眠）</td><td>36.99s</td><td>23.06s</td><td class="good">−37.7%</td></tr>
+    <tr><td>堆峰值</td><td>47.75MB</td><td>39.70MB</td><td class="good">−16.9%</td></tr>
+    <tr><td>最终 HTML / 代码块 / 标记</td><td>340,018B / 200 / ✓</td><td>340,018B / 200 / ✓</td><td>一致</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="chart">
+  <div class="title">Markdown 解析次数（每 37s 流）</div>
+  <div class="desc">同一段增量流，改前每个 rAF 重跑一次；改后 120ms 一次 + 收尾一次。</div>
+  <svg viewBox="0 0 760 190" width="100%" height="190" role="img" aria-label="Markdown 解析次数对比">
+    <text x="0" y="32" fill="var(--muted, #656d76)" font-size="12">Before</text>
+    <rect x="70" y="16" width="670" height="26" rx="4" fill="var(--border, #d0d7de)" opacity="0.45"></rect>
+    <rect x="70" y="16" width="670" height="26" rx="4" fill="var(--accent, #0969da)" opacity="0.85"></rect>
+    <text x="680" y="34" fill="var(--foreground, #1f2328)" font-size="12" text-anchor="end">1201</text>
+    <text x="0" y="92" fill="var(--muted, #656d76)" font-size="12">After</text>
+    <rect x="70" y="76" width="670" height="26" rx="4" fill="var(--border, #d0d7de)" opacity="0.45"></rect>
+    <rect x="70" y="76" width="105" height="26" rx="4" fill="var(--accent, #0969da)"></rect>
+    <text x="185" y="94" fill="var(--foreground, #1f2328)" font-size="12">189</text>
+    <text x="70" y="142" fill="var(--muted, #656d76)" font-size="12">0</text>
+    <text x="740" y="142" fill="var(--muted, #656d76)" font-size="12" text-anchor="end">1201 次</text>
+    <line x1="70" y1="128" x2="740" y2="128" stroke="var(--border, #d0d7de)" stroke-width="1"></line>
+  </svg>
+</div>
+
+<div class="chart">
+  <div class="title">脚本主线程耗时（长流，秒）</div>
+  <div class="desc">CDP Performance.getMetrics · ScriptDuration / TaskDuration。</div>
+  <svg viewBox="0 0 760 230" width="100%" height="230" role="img" aria-label="脚本 CPU 耗时对比">
+    <text x="0" y="32" fill="var(--muted, #656d76)" font-size="12">Before</text>
+    <rect x="70" y="16" width="670" height="26" rx="4" fill="var(--border, #d0d7de)" opacity="0.45"></rect>
+    <rect x="70" y="16" width="670" height="26" rx="4" fill="#cf222e" opacity="0.7"></rect>
+    <text x="680" y="34" fill="var(--foreground, #1f2328)" font-size="12" text-anchor="end">31.998s</text>
+    <text x="0" y="92" fill="var(--muted, #656d76)" font-size="12">After</text>
+    <rect x="70" y="76" width="670" height="26" rx="4" fill="var(--border, #d0d7de)" opacity="0.45"></rect>
+    <rect x="70" y="76" width="104" height="26" rx="4" fill="#1a7f37" opacity="0.8"></rect>
+    <text x="184" y="94" fill="var(--foreground, #1f2328)" font-size="12">4.964s</text>
+    <text x="70" y="142" fill="var(--muted, #656d76)" font-size="12">0</text>
+    <text x="740" y="142" fill="var(--muted, #656d76)" font-size="12" text-anchor="end">32s</text>
+    <line x1="70" y1="128" x2="740" y2="128" stroke="var(--border, #d0d7de)" stroke-width="1"></line>
+    <text x="0" y="176" fill="var(--muted, #656d76)" font-size="12">TaskDuration</text>
+    <rect x="70" y="160" width="670" height="18" rx="3" fill="var(--border, #d0d7de)" opacity="0.45"></rect>
+    <rect x="70" y="160" width="670" height="18" rx="3" fill="#cf222e" opacity="0.45"></rect>
+    <text x="680" y="174" fill="var(--foreground, #1f2328)" font-size="11" text-anchor="end">34.218s</text>
+    <rect x="70" y="190" width="670" height="18" rx="3" fill="var(--border, #d0d7de)" opacity="0.45"></rect>
+    <rect x="70" y="190" width="110" height="18" rx="3" fill="#1a7f37" opacity="0.6"></rect>
+    <text x="190" y="204" fill="var(--foreground, #1f2328)" font-size="11">5.636s</text>
+  </svg>
+</div>
+
+<h3>Artifact 释放 / 如流原文 / 图片压缩</h3>
+<div class="table-scroll">
+<table>
+  <thead><tr><th>场景</th><th>Before</th><th>After</th><th>结论</th></tr></thead>
+  <tbody>
+    <tr>
+      <td>清空后的 HTML iframe 引用<br><span class="fine">3 个已渲染 artifact</span></td>
+      <td><code>htmlFrames.size = 3</code></td>
+      <td><code>htmlFrames.size = 0</code></td>
+      <td class="good">主动 unmount</td>
+    </tr>
+    <tr>
+      <td>清空后的 Mermaid 引用<br><span class="fine">2 个已渲染图表</span></td>
+      <td><code>mermaidMounted.size = 2</code></td>
+      <td><code>mermaidMounted.size = 0</code></td>
+      <td class="good">SVG 随壳释放</td>
+    </tr>
+    <tr>
+      <td>如流折叠态 <code>&lt;pre&gt;</code> 文本</td>
+      <td>20,137 字符</td>
+      <td>0 字符</td>
+      <td class="good">首次展开才写入</td>
+    </tr>
+    <tr>
+      <td>如流展开后 <code>&lt;pre&gt;</code> 文本</td>
+      <td>20,137 字符</td>
+      <td>20,137 字符</td>
+      <td>功能不变</td>
+    </tr>
+    <tr>
+      <td>附件 base64</td>
+      <td>7,840,384B<br><span class="fine">JPEG 3200×2200</span></td>
+      <td>2,420,564B<br><span class="fine">WebP 2048×1408</span></td>
+      <td class="good">−69.1%</td>
+    </tr>
+    <tr>
+      <td>附件入队耗时</td>
+      <td>34ms</td>
+      <td>542ms</td>
+      <td>一次性成本，换长期内存</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<p class="fine">
+  说明：图片基准故意用了随机噪声 JPEG（最难压的情况）；真实 agent 截图 / UI 截图通常能压到原体积的 5–15%。
+  附件入队多出的几百毫秒发生在用户点发送/粘贴的瞬间，不占流式渲染路径。
+</p>
+
+<h2>解释与边界</h2>
+<ul>
+  <li><b>CPU 收益是稳定的</b>：解析次数和脚本耗时在短流/长流两次运行里都下降 80–85%，与 GC 时机无关。</li>
+  <li><b>堆峰值只下降 17–26%</b>：因为最终 DOM 和 200 个代码块仍然存在；节流减少的是“过程中反复生成的短命 HTML / DOM”，
+      对长会话的 V8 高水位和碎片有正向作用，但不能指望单次刷新就把已经 swap 出去的 2GB 立刻还回来。真实 PWA 仍建议每天重载一次。</li>
+  <li><b>Artifact 的收益主要在引用层</b>：清空 DOM 后，旧代码仍把 iframe / Mermaid 壳留在两个 Set 里；新代码主动 unmount。
+      这类保留不一定体现在 <code>performance.memory</code>（JS 堆）里，但会长期占住 DOM / SVG / iframe 相关内存。</li>
+  <li><b>图片是本次最直接的 retained memory 收益</b>：草稿按会话保留，4 张 10MB 原图 base64 约 53MB；缩图后通常 < 1MB。</li>
+  <li><b>额外发现</b>：<code>marked</code> v12 已不再消费 <code>highlight</code> 选项（基准里 0 次 <code>hljs.highlight</code>），
+      现在代码块其实没有语法高亮。本次没动它——恢复高亮反而会增加流式 CPU；要做的话建议迁到 <code>marked-highlight</code>，
+      并且只在收尾时高亮。</li>
+</ul>
+
+<h2>改动文件</h2>
+<ul>
+  <li><code>web/app.js</code>：流式节流、<code>clearMessageBox</code>/<code>teardownArtifactsIn</code>、图片缩图、如流原文懒加载。</li>
+  <li><code>web/agent-aside.js</code>：Personal Agent composer 接入 <code>inlineImageData()</code>。</li>
+  <li><code>scripts/frontend-tests/p0_memory.test.js</code>：新增 4 个 P0 契约（节流 / artifact 释放 / 缩图 / 懒渲染）。</li>
+  <li>同步更新：<code>infoflow_event_bubble.test.js</code>、<code>oc_reasoning.test.js</code>、<code>oc_empty_bubble.test.js</code>、
+      <code>board_attachments.test.js</code>、<code>worker_cards.test.js</code>、<code>package.json</code>。</li>
+</ul>
+
+<h2>复现</h2>
+<pre># after 实例
+go build -o /tmp/cc-webui-after .
+CC_WEBUI_LISTEN=127.0.0.1:18322 CC_WEBUI_DATA_DIR=/tmp/p0-data \
+  GATEWAY_TOKEN=p0-test-token /tmp/cc-webui-after -config /tmp/p0-config.yaml
+
+# headless 基准（真实页面 + CDP）
+node scripts/p0-bench/bench.mjs 'http://127.0.0.1:18322/?token=p0-test-token' \
+  19445 /tmp/chrome-p0 /tmp/after.json after
+
+# 前端回归
+./scripts/frontend-tests/run.sh</pre>
+<p class="fine">
+  before 二进制由当前工作区副本 + <code>git show HEAD:web/app.js</code> / <code>HEAD:web/agent-aside.js</code> 还原，
+  这样 before/after 只差本次 P0 改动。基准脚本在 <code>scripts/p0-bench/bench.mjs</code>，
+  原始 JSON 在 <code>docs/plans/p0-memory-data/</code>（<code>before*.json</code>、<code>after*.json</code>）。
+  临时实例仍在运行：before <code>127.0.0.1:18321</code>，after <code>127.0.0.1:18322</code>，token <code>p0-test-token</code>。
+</p>
+
+<div class="foot">
+  测试服务使用假 CLI（<code>/bin/echo</code>）和独立临时 data dir，不连接真实模型、不影响 8321 上的真实实例。
+  基准数据为单机 headless Chrome 结果，用于相对比较，不作为绝对性能承诺。
+</div>
+
+</div>
+</body>
+</html>

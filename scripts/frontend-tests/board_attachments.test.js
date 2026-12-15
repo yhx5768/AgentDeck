@@ -93,6 +93,8 @@ function fmtBytes(n) { return String(n); }
 function fmtMiB(n) { return (n / 1024 / 1024).toFixed(1); }
 function readAsDataURL(f) { return Promise.resolve('data:' + f.type + ';base64,QUJD'); }
 function stripDataURLPrefix(s) { return s.slice(s.indexOf(',') + 1); }
+// 图片压缩是独立契约（p0_memory.test.js 钉住）；这里只验数据流，直接给压缩后的载荷。
+async function inlineImageData(f) { return { media_type: f.type, data: 'QUJD' }; }
 async function uploadAttachment(f, sid) { return uploadImpl(f, sid); }
 async function postMessage(payload) { return postMessageImpl(payload); }
 async function boardAppendUserEvent(taskId, text) { boardEvents.push({ taskId, text }); }

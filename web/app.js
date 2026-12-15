@@ -559,6 +559,44 @@ function syncHtmlFrameThemes() {
   }
 }
 
+// 主动销毁 root 内已渲染的 HTML / Mermaid artifact。
+//
+// 只把消息区 innerHTML 清空并不会触发 unmount：iframe 的浏览上下文、mermaid 的
+// SVG 会继续被 htmlFrames / mermaidMounted 两个 Set 引用。Theme 切换时的
+// sync*Themes 会顺手删掉 disconnected 的节点，但用户几个月不切主题就一直留着。
+// 会话切换、SSE 重连回放、rewind 截断都会整块清空 DOM，必须走这里。
+function teardownArtifactsIn(root) {
+  if (!root) return;
+  for (const wrap of [...mermaidMounted]) {
+    if (wrap === root || root.contains(wrap) || !wrap.isConnected) unmountMermaid(wrap);
+  }
+  for (const frame of [...htmlFrames]) {
+    if (frame !== root && !root.contains(frame) && frame.isConnected) continue;
+    const wrap = frame.closest('.code-block-artifact');
+    if (wrap && (wrap === root || root.contains(wrap) || !wrap.isConnected)) {
+      unmountHtmlFrame(wrap); // 会 reset rendered 状态并从 Set 删除 iframe
+    } else {
+      // 找不到壳（节点已被替换/摘走）：至少把 iframe 的文档和引用一起丢掉。
+      try { frame.srcdoc = ''; } catch (_) {}
+      try { frame.remove(); } catch (_) {}
+      htmlFrames.delete(frame);
+    }
+  }
+}
+
+// 清空整个消息区。所有会重置对话视图的路径统一走这里，别直接 innerHTML=''。
+function clearMessageBox(box) {
+  box = box || $('#messages');
+  if (!box) return;
+  // 全屏预览的节点被搬到遮罩里了：先按原路放回再拆，否则 unmount 找不到壳。
+  if (htmlFsReturn && (box.contains(htmlFsReturn.wrap) || !htmlFsReturn.wrap.isConnected)) {
+    exitHtmlFullscreen();
+  }
+  teardownArtifactsIn(box);
+  box.innerHTML = '';
+  if (typeof resetInfoflowGrouping === 'function') resetInfoflowGrouping(box);
+}
+
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -2719,8 +2757,7 @@ async function openSession(id) {
   renderGoalBar();
   // 清 DOM 前先摘 observer，防悬空引用 + 旧会话文本闪现
   hidePinnedPrompt();
-  $('#messages').innerHTML = '';
-  resetInfoflowGrouping($('#messages'));
+  clearMessageBox($('#messages'));
   // 恢复本会话的待发送 chip（若有）——chip 挂在输入框卡片上，不随消息流重建。
   renderPendingBubble();
   syncTaskPanel(); // 清空上一会话的任务面板（回放 flush 后用新会话的事件重建）
@@ -3527,12 +3564,12 @@ async function wcReplyAddFiles(task, files) {
         continue;
       }
       try {
-        const [data, up] = await Promise.all([
-          readAsDataURL(f).then(stripDataURLPrefix),
+        const [img, up] = await Promise.all([
+          inlineImageData(f), // 内嵌副本用缩图；落盘那份保留原图给时间线 URL
           uploadAttachment(f, sid),
         ]);
         if (stale()) return;
-        list.push({ kind: 'image', media_type: f.type, data, name: up.name, size: up.size, sid });
+        list.push({ kind: 'image', media_type: img.media_type, data: img.data, name: up.name, size: up.size, sid });
       } catch (e) {
         if (stale()) return;
         wcDetailSetNotice(`添加图片失败：${f.name || '图片'}（${e.message || 'unknown error'}）`, 'error');
@@ -6016,14 +6053,14 @@ async function boardAddFiles(files) {
         continue;
       }
       try {
-        // 图片本体仍走 base64 内嵌；另存一份到主 Agent 会话的上传目录，
-        // 任务时间线才有可点的 URL（postMessage 不回传服务端落盘名）。
-        const [data, up] = await Promise.all([
-          readAsDataURL(f).then(stripDataURLPrefix),
+        // 图片本体仍走 base64 内嵌（压缩后）；另存一份原图到主 Agent 会话的
+        // 上传目录，任务时间线才有可点的 URL（postMessage 不回传服务端落盘名）。
+        const [img, up] = await Promise.all([
+          inlineImageData(f),
           uploadAttachment(f, sid),
         ]);
         if (stale()) return;
-        boardAttached.push({ kind: 'image', media_type: f.type, data, name: up.name, size: up.size, sid });
+        boardAttached.push({ kind: 'image', media_type: img.media_type, data: img.data, name: up.name, size: up.size, sid });
       } catch (e) {
         if (stale()) return;
         boardComposerStatus(`添加图片失败：${f.name || '图片'}（${e.message || 'unknown error'}）`, 'error');
@@ -7406,8 +7443,7 @@ function resetChatForReplay() {
   if (typeof hidePinnedPrompt === 'function') hidePinnedPrompt();
   const box = $('#messages');
   const optimistic = [...box.querySelectorAll('.msg-optimistic')];
-  box.innerHTML = '';
-  resetInfoflowGrouping(box);
+  clearMessageBox(box);
   for (const n of optimistic) box.appendChild(n);
   state.seenSeq = new Set();
   state.toolBlocks = {};
@@ -8310,6 +8346,7 @@ function applyRewindInUI(ev, refill) {
     let node = target;
     while (node) {
       const next = node.nextElementSibling;
+      teardownArtifactsIn(node); // 被回滚掉的消息里可能有已渲染的 HTML/Mermaid
       node.remove();
       node = next;
     }
@@ -9673,8 +9710,9 @@ function livePush(b) {
 
 function liveFinalizeBlock(b) {
   b.done = true;
+  if (b.paintTimer) { clearTimeout(b.paintTimer); b.paintTimer = null; }
   if (b.raf) { cancelAnimationFrame(b.raf); b.raf = null; }
-  livePaint(b);
+  livePaint(b); // 收尾必须同步画最后一次：没有高亮/节流的完整版本
   b.bodyEl.classList.remove('streaming');
   if (state.live && state.live.cur === b) state.live.cur = null;
 }
@@ -9684,10 +9722,24 @@ function livePaint(b) {
   else b.bodyEl.textContent = b.buf;
 }
 
+// 流式 Markdown 重绘节流：60fps 全量 parse 一条长回复会在几分钟内制造几百 MB
+// 的短命 HTML 字符串/DOM（V8 堆高水位上去后不一定还给系统）。120ms 一次足够
+// 肉眼顺滑，解析次数直接降到 ~1/7。收尾时 liveFinalizeBlock 同步补最后一帧。
+const LIVE_PAINT_MIN_MS = 120;
 function liveSchedulePaint(b) {
-  if (b.raf) return; // 每帧最多重绘一次
+  if (b.raf || b.paintTimer) return;
+  const now = performance.now();
+  const wait = Math.max(0, LIVE_PAINT_MIN_MS - (now - (b.lastPaintAt || 0)));
+  if (wait > 0) {
+    b.paintTimer = setTimeout(() => {
+      b.paintTimer = null;
+      liveSchedulePaint(b);
+    }, wait);
+    return;
+  }
   b.raf = requestAnimationFrame(() => {
     b.raf = null;
+    b.lastPaintAt = performance.now();
     livePaint(b);
     scrollBottom();
   });
@@ -9700,6 +9752,7 @@ function liveTake(kind) {
   for (const b of l.blocks) {
     if (b.kind === kind && !b.taken) {
       b.taken = true;
+      if (b.paintTimer) { clearTimeout(b.paintTimer); b.paintTimer = null; }
       if (b.raf) { cancelAnimationFrame(b.raf); b.raf = null; } // 元素将被移除或固化，取消挂起的重绘
       return b;
     }
@@ -10348,7 +10401,17 @@ function renderInfoflowEventTask(d, box, ts) {
   const summary = document.createElement('summary');
   summary.textContent = `查看事件原文（${info.text.length.toLocaleString()} 字）`;
   const pre = document.createElement('pre');
-  pre.textContent = info.text; // 纯文本，不解析 markdown
+  // 订阅信封常 1–2 万字。默认折叠还把整段文本塞进 DOM，等于每个事件多存一份
+  // 纯文本；几十上百条事件就是几十 MB。第一次展开时才灌入（之后保留，重复
+  // 开合不用反复复制大字符串）。
+  let rawLoaded = false;
+  const loadRaw = () => {
+    if (rawLoaded) return;
+    rawLoaded = true;
+    pre.textContent = info.text; // 纯文本，不解析 markdown
+  };
+  summary.addEventListener('click', loadRaw);
+  details.addEventListener('toggle', () => { if (details.open) loadRaw(); });
   details.append(summary, pre);
   bubble.append(lead, meta, details);
   return true;
@@ -10963,6 +11026,54 @@ const MAX_IMAGES = 4;
 const MAX_FILES = 8;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB per image
 const MAX_FILE_BYTES = 40 * 1024 * 1024;  // 40MB per file
+// 内嵌图片入队前先缩到这个长边。视觉模型看 4K 原图和 2K 没有区别，但 base64
+// 内存是平方级的：4 张 10MB 截图光草稿就 ~53MB，切几个会话还不释放。
+const IMAGE_INLINE_EDGE = 2048;
+const IMAGE_INLINE_QUALITY = 0.86;
+
+// 把图片压到长边 <= IMAGE_INLINE_EDGE 的 WebP。动态 GIF 不动（避免只剩首帧）；
+// 已经够小 / 压完反而更大的情况直接返回原文件。
+async function shrinkInlineImage(file) {
+  if (!file || !file.type || file.type === 'image/gif') return file;
+  if (typeof createImageBitmap !== 'function' || typeof document.createElement !== 'function') return file;
+  let bmp = null;
+  try {
+    bmp = await createImageBitmap(file);
+    const longEdge = Math.max(bmp.width || 0, bmp.height || 0);
+    if (!longEdge) return file;
+    if (longEdge <= IMAGE_INLINE_EDGE && file.size <= 1.5 * 1024 * 1024) return file;
+    const scale = Math.min(1, IMAGE_INLINE_EDGE / longEdge);
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext && canvas.getContext('2d');
+    if (!ctx) return file;
+    ctx.drawImage(bmp, 0, 0, w, h);
+    const blob = await new Promise((resolve) => {
+      if (!canvas.toBlob) { resolve(null); return; }
+      canvas.toBlob(resolve, 'image/webp', IMAGE_INLINE_QUALITY);
+    });
+    if (!blob || blob.size >= file.size) return file;
+    // Safari 等实现可能忽略 image/webp 请求、回落成 PNG：按 blob 实际类型起名。
+    const type = blob.type || 'image/webp';
+    const ext = type === 'image/png' ? '.png' : type === 'image/jpeg' ? '.jpg' : '.webp';
+    const name = String(file.name || 'image').replace(/\.[^.]+$/, '') + ext;
+    return new File([blob], name, { type, lastModified: Date.now() });
+  } catch (_) {
+    return file; // 解码失败（损坏/格式不支持）就按原图走，别把附件弄丢
+  } finally {
+    if (bmp && bmp.close) { try { bmp.close(); } catch (_) {} }
+  }
+}
+
+// 附件统一入口：先缩图，再转成服务端要的裸 base64。
+async function inlineImageData(file) {
+  const small = await shrinkInlineImage(file);
+  const data = await readAsDataURL(small).then(stripDataURLPrefix);
+  return { media_type: small.type || file.type, data };
+}
 
 $('#btn-attach').onclick = () => $('#file-input').click();
 $('#file-input').addEventListener('change', async (e) => {
@@ -10999,8 +11110,8 @@ async function attachFiles(files) {
         alert(`图片过大：${f.name}（${fmtMiB(f.size)}MB > ${MAX_IMAGE_BYTES >> 20}MB）`);
         continue;
       }
-      const data = await readAsDataURL(f).then(stripDataURLPrefix);
-      state.attached.push({ kind: 'image', media_type: f.type, data });
+      const img = await inlineImageData(f);
+      state.attached.push({ kind: 'image', media_type: img.media_type, data: img.data });
       continue;
     }
     // 非图片文件：先上传到服务器落盘，后面发送的消息只带路径元数据，
@@ -13304,12 +13415,14 @@ async function nsAttachFiles(files) {
       continue;
     }
     if (ALLOWED_MIME.includes(f.type)) {
-      const data = await new Promise((res) => {
-        const r = new FileReader();
-        r.onload = () => res(r.result);
-        r.readAsDataURL(f);
+      // 新建会话页先留在内存里（拿到 sid 前无法上传）：这里同样先缩图，
+      // 缩完再拼回 dataURL 给缩略图用。
+      const img = await inlineImageData(f);
+      state.nsAttached.push({
+        kind: 'image',
+        data: `data:${img.media_type};base64,${img.data}`,
+        mime: img.media_type,
       });
-      state.nsAttached.push({ kind: 'image', data, mime: f.type });
     } else {
       state.nsAttached.push({ kind: 'file', name: f.name, size: f.size, file: f });
     }
@@ -13563,7 +13676,7 @@ async function openGroup(gid) {
   // 紧接着 connectGroupEvents 的回放会把同一批条目再发一次，而 groupSeen 刚
   // 被清空、没有任何东西能拦它——每条消息都会出现两遍。断开重连时 onopen 又
   // 走一遍 openGroup，清空 + 新连接回放，同样只画一次。
-  $('#group-messages').innerHTML = '';
+  clearMessageBox($('#group-messages'));
   updateGroupStatus(data.group.running);
   relocatePermCards();
   connectGroupEvents(gid);

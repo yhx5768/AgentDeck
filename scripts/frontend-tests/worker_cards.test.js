@@ -177,6 +177,11 @@ ${grabFn('fmtMiB')}
 ${grabFn('fmtBytes')}
 ${grabFn('readAsDataURL')}
 ${grabFn('stripDataURLPrefix')}
+// 图片压缩由 p0_memory.test.js 单独钉住；这里只验附件数据流，保持原图载荷。
+async function inlineImageData(f) {
+  const data = await readAsDataURL(f).then(stripDataURLPrefix);
+  return { media_type: f.type, data };
+}
 ${grabFn('renderAttachmentThumbs')}
 ${grabFn('noteComposerBox')}
 ${grabFn('boardAttachmentLinks')}

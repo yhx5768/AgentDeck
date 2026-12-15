@@ -24,6 +24,11 @@ const WEB = path.resolve(__dirname, '../../web');
 const src = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
 
 // 按大括号配对原样摘出一个顶层函数——执行的是真代码，不是抄的副本。
+function grabConst(name) {
+  const m = src.match(new RegExp('const ' + name + ' = [^;]+;'));
+  if (!m) throw new Error('找不到常量 ' + name);
+  return m[0];
+}
 function grabFn(name) {
   let s = src.indexOf('function ' + name + '(');
   if (s < 0) throw new Error('找不到函数 ' + name);
@@ -47,6 +52,7 @@ function grabFn(name) {
 
 const setup = `
 const state = { live: null };
+${grabConst('LIVE_PAINT_MIN_MS')}
 function scrollBottom() {}
 function wrapInMsg(node, box, ts) {
   const div = document.createElement('div');

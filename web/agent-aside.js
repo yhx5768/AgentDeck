@@ -1097,8 +1097,8 @@ async function paAddFiles(files) {
       if (ALLOWED_MIME.includes(f.type) && !noInline) {
         if (c.att.filter((a) => a.kind === 'image').length >= MAX_IMAGES) { paCmpStatus('最多 ' + MAX_IMAGES + ' 张图片', 'error'); continue; }
         if (f.size > MAX_IMAGE_BYTES) { paCmpStatus('图片过大：' + f.name + '（' + fmtMiB(f.size) + 'MB）', 'error'); continue; }
-        const [data, up] = await Promise.all([readAsDataURL(f).then(stripDataURLPrefix), uploadAttachment(f, main.id)]);
-        c.att.push({ kind: 'image', media_type: f.type, data, name: up.name, size: up.size, sid: main.id });
+        const [img, up] = await Promise.all([inlineImageData(f), uploadAttachment(f, main.id)]);
+        c.att.push({ kind: 'image', media_type: img.media_type, data: img.data, name: up.name, size: up.size, sid: main.id });
         continue;
       }
       if (c.att.filter((a) => a.kind === 'file').length >= MAX_FILES) { paCmpStatus('最多 ' + MAX_FILES + ' 个文件附件', 'error'); continue; }

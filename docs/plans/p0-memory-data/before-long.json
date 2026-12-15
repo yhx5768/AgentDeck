@@ -1,0 +1,76 @@
+{
+  "label": "before-long",
+  "baseUrl": "http://127.0.0.1:18321/?token=p0-test-token",
+  "errors": [],
+  "ok": true,
+  "features": {
+    "clearMessageBox": "undefined",
+    "inlineImageData": "undefined",
+    "shrinkInlineImage": "undefined",
+    "livePaintThrottle": null,
+    "markedHighlight": true
+  },
+  "baseline": {
+    "heap": 3987369,
+    "nodes": 1232,
+    "sessions": 0
+  },
+  "stream": {
+    "wallMs": 36993,
+    "bufBytes": 188812,
+    "parseCalls": 1201,
+    "highlightCalls": 0,
+    "heapStart": 5222988,
+    "heapMax": 47748876,
+    "finalHasMarker": true,
+    "finalHtmlBytes": 340018,
+    "finalCodeBlocks": 200,
+    "finalStreaming": false,
+    "msgNodes": 1,
+    "domNodes": 8605,
+    "cpu": {
+      "TaskDuration": 34.218,
+      "ScriptDuration": 31.998,
+      "LayoutDuration": 0,
+      "RecalcStyleDuration": 0.56
+    },
+    "heapAfterGC": 5474468
+  },
+  "artifacts": {
+    "before": {
+      "htmlFrames": 3,
+      "mermaidMounted": 2,
+      "iframes": 3,
+      "mermaidSvg": 2,
+      "renderedWraps": 5,
+      "mountedMs": 528
+    },
+    "after": {
+      "htmlFrames": 3,
+      "mermaidMounted": 2,
+      "iframes": 0,
+      "frameConnected": false,
+      "frameSrcdocLen": 1530,
+      "renderedWraps": -1
+    },
+    "hasClear": false,
+    "heapAfterGC": 21480934
+  },
+  "infoflow": {
+    "before": 20137,
+    "after": 20137,
+    "textBytes": 20137,
+    "nodes": 34
+  },
+  "image": {
+    "fileBytes": 5878840,
+    "storedBase64Bytes": 7838456,
+    "mediaType": "image/jpeg",
+    "dim": [
+      3200,
+      2200
+    ],
+    "ms": 40,
+    "hasInline": false
+  }
+}

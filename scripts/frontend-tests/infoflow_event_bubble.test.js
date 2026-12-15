@@ -328,11 +328,9 @@ check('折叠标题含「查看事件原文」与字数',
   rawDetails && rawDetails.querySelector('summary').textContent);
 const pre = rawDetails && rawDetails.querySelector('pre');
 check('原文放进 <pre>', !!pre);
-check('原文按纯文本渲染（textContent 与信封完全一致）', pre && pre.textContent === ENVELOPE);
-check('原文没有走 md()（无 MD: 前缀）', pre && !pre.textContent.startsWith('MD:'));
+check('原文默认不灌入 DOM（懒渲染，省长期内存）', pre && pre.textContent === '');
 check('气泡里没有 markdown 生成的 <p>/<h1>',
   !eventMsg.querySelector('.bubble p') && !eventMsg.querySelector('.bubble h1'));
-check('完整原文包含 SOURCE_EVENT', pre && pre.textContent.includes('[SOURCE_EVENT]'));
 
 // 点击 summary 展开/收起：状态文案、预览行、内容可见性联动。
 eventHead.click();
@@ -344,8 +342,13 @@ eventHead.click();
 check('再次点击折叠', eventFold.open === false);
 check('折叠态状态文案「已折叠」', eventHead.querySelector('.if-fold-state').textContent === '已折叠');
 check('折叠后预览行恢复', eventPreview.hidden === false);
-rawDetails.open = true;
+// 内层「查看事件原文」也是懒渲染：点 summary 那一刻才把文本放进 DOM。
+rawDetails.querySelector('summary').click();
+rawDetails.open = true; // jsdom 对 <details> 的原生 toggle 不保证同步，显式置位
+rawDetails.dispatchEvent(new w.Event('toggle'));
 check('内层事件原文可独立展开', eventMsg.querySelector('.if-raw pre').textContent === ENVELOPE);
+check('原文没有走 md()（无 MD: 前缀）', !eventMsg.querySelector('.if-raw pre').textContent.startsWith('MD:'));
+check('完整原文包含 SOURCE_EVENT', eventMsg.querySelector('.if-raw pre').textContent.includes('[SOURCE_EVENT]'));
 
 // 恶意/异常元数据按文本渲染，不产生 DOM 注入。
 const evilBox = freshBox();
