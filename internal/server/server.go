@@ -3230,11 +3230,11 @@ func forkHistoryIn(p claudehist.Profile, cwd, oldID string) (string, error) {
 	return newID, nil
 }
 
-// handleFork creates a new session as a real branch of the source: the
-// on-disk transcript is duplicated under a new ClaudeSessionID (the equivalent
-// of `claude --resume <id> --fork-session`), so the fork and the source diverge
-// from this point on and resume independently. Supported by the engines whose
-// transcript is a plain file we can copy (claude, qoder).
+// handleFork creates a new session as a real branch of the source, either by
+// duplicating the on-disk transcript under a new ClaudeSessionID (claude/qoder,
+// the equivalent of `claude --resume <id> --fork-session`) or by asking the
+// codex CLI to fork the thread (`codex exec fork <sid>`). In both cases the
+// fork and the source diverge from this point on and resume independently.
 func (s *Server) handleFork(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	src := s.st.Get(id)
@@ -3243,6 +3243,10 @@ func (s *Server) handleFork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	engine := s.engineOf(src)
+	if engine == config.KindCodex {
+		s.handleCodexFork(w, r, src)
+		return
+	}
 	prof := claudehist.ClaudeProfile
 	switch engine {
 	case config.KindQoder:

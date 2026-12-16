@@ -116,7 +116,7 @@ flowchart TB
 
 每条带文件 checkpoint 的用户消息都能 ⏪ 回滚。claude 先 `--rewind-files` 恢复文件、删除期间新建的文件，再截断 transcript 与事件日志，消息文本回填输入框；opencode 走它自己的 `revert/stage` + `commit`。Bash 改的文件不在 checkpoint 内——这一点不打算假装能兜住。
 
-claude / qoder 还能把当前 transcript 复制成新会话，从同一上下文另开一条分支。每个会话都保留引擎自己的 session id，点「resume」复制命令就能回到 TUI 继续，Web 里做的一切状态都在：claude/qoder 带 `--model` 与档位，opencode 是 `-s <sid>`，mcode 是 `--session <mvs_…>`，codex 是 `resume <sid>`，dsh 是 `--session-id <sid>`。
+claude / qoder 还能把当前 transcript 复制成新会话，codex 则走它自己的 `codex exec fork <thread-id>`，都能从同一上下文另开一条分支。每个会话都保留引擎自己的 session id，点「resume」复制命令就能回到 TUI 继续，Web 里做的一切状态都在：claude/qoder 带 `--model` 与档位，opencode 是 `-s <sid>`，mcode 是 `--session <mvs_…>`，codex 是 `resume <sid>`，dsh 是 `--session-id <sid>`。
 
 ### 输出：HTML 图表、Mermaid 与产物
 
@@ -379,7 +379,7 @@ providers:
 | `opencode` | `opencode` | 走 `opencode serve`，有权限卡与提问卡；回滚走它自己的 revert 快照；模型深度叫 variant。 |
 | `mcode` | `mcode` | `exec --output-format stream-json`；没有审批面，`--permission full/smart`；无 rewind / fork / 常驻。 |
 | `qoder` | `qoderclicn` | 协议与 claude 同构，但没有 `--verbose`，档位 flag 是 `--reasoning-effort`；token 不上报。 |
-| `codex` | `codex` 及同协议的厂商封装 | `exec --json` + rollout 回放；沙箱代替审批；图片降级为文件附件。 |
+| `codex` | `codex` 及同协议的厂商封装 | `exec --json` + rollout 回放；沙箱代替审批；图片降级为文件附件；分叉走 `exec fork`。 |
 
 ### 热加载
 
@@ -421,7 +421,7 @@ flowchart LR
 - **停止**：claude / qoder / mcode / codex 杀掉当前进程组（启动时 `Setpgid`，杀整棵树）；opencode 调 serve 的 `interrupt` 接口。
 - **轮次边界**：前四者以子进程结束或 `result` / `turn.completed` 为准；opencode 是共享长驻进程，靠 `/event` 的 `session.status`（busy → idle）关闭轮次，并有定时回查兜底。
 - **回滚**：claude 默认注入 `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true`，每轮结束扫描 transcript 捕获该用户消息的 uuid（= 文件 checkpoint）写回事件；⏪ 时先 `--rewind-files` 恢复文件，再备份并截断 transcript 与事件日志。opencode 用自己的 revert 快照。回滚第一条消息后 transcript 变空，下一轮自动开新 session。
-- **分叉**：claude / qoder 复制当前 transcript 成新会话；其余引擎没有可复制的独立 transcript，入口隐藏。
+- **分叉**：claude / qoder 复制当前 transcript 成新会话；codex 调 `codex exec fork <thread-id>`（新 rollout 的 `session_meta.history_base` 指回源 rollout，回放按它拼出继承前缀）；其余引擎没有分叉面，入口隐藏。
 
 ### 定时任务（schedules）
 
@@ -476,7 +476,7 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | 定时任务 | Personal Agent 左栏「定时任务」：用一句自然语言（规则解析，或能读 memory/tracking 的 AI 解析）或 cron 表达式创建，到点把 prompt 作为 A2A 消息投给指定会话；支持启停、立即执行、编辑、删除、一次性任务，以及按 workspace 只读查看 / 一键导入 Claude Code harness（`.claude/scheduled_tasks.json`）里的任务（多工作目录扫描、按路径+id 去重）。调度器是 AgentDeck 进程内置的 Go 实现，**不依赖系统 crontab**，Windows / macOS / Linux 通用。 |
 | 工具调用可视化 | Bash 终端视图、Read/Write/Edit diff、TodoWrite 检查清单、thinking 折叠块、子代理折叠卡片。 |
 | HTML / Mermaid 可视化 | `html` 围栏点「渲染」成沙箱 iframe，`mermaid` 围栏画成图并跟随深浅主题。iframe 不给 `allow-same-origin`，页面完全自包含。完整报告优先发布成产物，聊天里只回链接与结论。 |
-| 会话分叉 | claude / qoder 可把当前 transcript 复制成新会话，从同一上下文另开一条分支（不动原会话）。 |
+| 会话分叉 | claude / qoder 可把当前 transcript 复制成新会话，codex 走官方 `codex exec fork`；从同一上下文另开一条分支（不动原会话）。 |
 | 轨迹视图 | 会话内「轨迹」tab 把同一份事件流投影成按轮分组的台账：折叠/展开轮次、按角色筛选、关键词搜索，点开单条记录看 summary / preview / raw 三档详情。 |
 | 历史检索（主 Agent） | 长会话默认只加载最近 N 轮（`main_agent.history_rounds`，缺省 100），更早的按「加载更多」从归档翻页；本地 SQLite FTS5 全文索引（BM25，无模型/embedding 依赖）支持按角色、时间范围检索 user/assistant/peer 文本与工具名/命令摘要，结果带 snippet/轮次并可跳转定位。索引可随时删了重建，也可由主 Agent 通过 `search_session_history` MCP 工具查询。 |
 | 使用统计 | 五个引擎的会话合并计数（页面上标出各自的会话数）：8 个指标 + GitHub 式热力图，按日按模型看 tokens 构成。增量缓存——首次全量扫描较慢，之后秒回。qoder 的 `usage` 不上报 token（计费走 credits），所以它的 token 类指标无意义，消息数/工具数/活跃天数仍准。 |
@@ -519,7 +519,7 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | POST | `/api/schedules/preview` | 校验 cron 并返回下次执行时间 `{cron}` |
 | POST | `/api/schedules/parse` | 自然语言 → cron 候选 `{text}`（规则解析） |
 | POST | `/api/schedules/parse-ai` | 自然语言 → AI 解析建议 `{text}`（一次性只读 agent，失败回退规则） |
-| POST | `/api/sessions/{id}/fork` | 分叉会话（claude / qoder） |
+| POST | `/api/sessions/{id}/fork` | 分叉会话（claude / qoder / codex） |
 | POST | `/api/sessions/{id}/rewind` | 回滚到某条用户消息 `{checkpoint}`（claude / opencode） |
 | POST | `/api/sessions/{id}/permissions/request` | 审批 helper 上报工具调用（阻塞等决策） |
 | POST | `/api/sessions/{id}/permissions/{pid}` | 审批决策 `{behavior: allow\|allow_tool_session\|deny, message?}` |
@@ -617,7 +617,7 @@ ssh user@remote 'GATEWAY_TOKEN=xxx ./agentdeck'
 <details>
 <summary>主 Agent 和 worker 必须用同一个引擎吗？</summary>
 
-不必。A2A 是引擎中立的：地址名与投递走 `/api/a2a/send`，接收方不需要常驻，也不依赖 claude 的 `SendMessage`。独有能力分别是：常驻进程与原生 peer 消息只属于 claude；文件 checkpoint 回滚是 claude / opencode；分叉是 claude / qoder。
+不必。A2A 是引擎中立的：地址名与投递走 `/api/a2a/send`，接收方不需要常驻，也不依赖 claude 的 `SendMessage`。独有能力分别是：常驻进程与原生 peer 消息只属于 claude；文件 checkpoint 回滚是 claude / opencode；分叉是 claude / qoder / codex。
 
 </details>
 

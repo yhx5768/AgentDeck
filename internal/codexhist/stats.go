@@ -114,6 +114,12 @@ func ScanSession(s *Session) statsagg.FileAgg {
 	var prevMs int64 = -1
 
 	for _, m := range s.Messages {
+		// Inherited prefix of a forked rollout (history_base): it replays as
+		// this session's history but was not spent by it, so keep it out of
+		// the aggregates (the source session already accounts for it).
+		if m.Inherited {
+			continue
+		}
 		if m.TS.IsZero() {
 			continue
 		}

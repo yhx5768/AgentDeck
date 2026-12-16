@@ -6934,13 +6934,14 @@ function setEngineUI(engine) {
 }
 
 // 会话菜单随目标会话（而非当前打开的会话）引擎过滤；菜单每次打开前重设。
-// fork 需要的是"可复制的 transcript 文件"，claude 与 qoder 都有；opencode /
-// mcode 的会话存在各自 CLI 的库里，复制不出来。
+// fork 需要引擎提供的官方分叉能力：claude / qoder 复制 transcript 文件，
+// codex 走 CLI 自己的 `codex exec fork`；opencode / mcode / dsh 的会话存在
+// 各自 CLI 的库里，没有分叉面。
 function syncMenuForEngine(s) {
   const forkItem = document.querySelector('#session-menu [data-action="fork"]');
   if (forkItem) {
     const kind = s.engine || 'claude';
-    forkItem.classList.toggle('hidden', kind !== 'claude' && kind !== 'qoder');
+    forkItem.classList.toggle('hidden', kind !== 'claude' && kind !== 'qoder' && kind !== 'codex');
   }
 }
 

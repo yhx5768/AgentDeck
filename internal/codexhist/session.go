@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -71,7 +72,11 @@ type Session struct {
 
 // SessionMessage is one displayable transcript step.
 type SessionMessage struct {
-	Kind      string // user | assistant | thinking | toolUse | toolResult | usage
+	Kind string // user | assistant | thinking | toolUse | toolResult | usage
+	// Inherited marks messages stitched in from a fork's history_base prefix
+	// (see ParseRollout). They replay with the session but are not counted in
+	// its own stats: the fork did not spend those tokens.
+	Inherited bool
 	TS        time.Time
 	TurnID    string
 	MessageID string
@@ -256,12 +261,42 @@ func FetchSession(home, sessionID string) (*Session, error) {
 
 // ParseRollout parses a rollout file. A truncated last line (a run still
 // writing) is tolerated.
+//
+// A forked thread's rollout only holds the turns after the fork; its
+// session_meta carries a history_base pointer into the source rollout
+// (thread_id + the ordinal/byte boundary at fork time). The replay view is the
+// inherited prefix followed by this file's own turns, and the source file is
+// read up to the recorded boundary so later turns of the source stay out of
+// the branch. The chain is followed recursively (a fork of a fork) with a
+// visited-set guard.
 func ParseRollout(path string) (*Session, error) {
+	return parseRollout(path, nil, map[string]bool{})
+}
+
+// rolloutCut bounds a prefix read of a rollout (history_base.end_*).
+type rolloutCut struct {
+	ordinal    int
+	byteOffset int64
+}
+
+func parseRollout(path string, cut *rolloutCut, seen map[string]bool) (*Session, error) {
+	clean := filepath.Clean(path)
+	if seen[clean] {
+		return nil, fmt.Errorf("codex rollout history cycle: %s", clean)
+	}
+	seen[clean] = true
+	defer delete(seen, clean)
+
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("读取 codex transcript 失败（%s）: %w", path, err)
 	}
 	defer f.Close()
+
+	var reader io.Reader = f
+	if cut != nil && cut.byteOffset > 0 {
+		reader = io.LimitReader(f, cut.byteOffset)
+	}
 
 	sess := &Session{ID: sessionIDFromPath(path)}
 	// seenTool records the call ids the response_item side already produced,
@@ -270,21 +305,15 @@ func ParseRollout(path string) (*Session, error) {
 	seenTool := map[string]bool{}
 	model := ""
 	prevMsgTs := time.Time{}
-	sc := bufio.NewScanner(f)
+	var histBase *historyBasePayload
+	sc := bufio.NewScanner(reader)
 	sc.Buffer(make([]byte, 1024*1024), 64*1024*1024)
 	for sc.Scan() {
 		var line rolloutLine
 		if json.Unmarshal(sc.Bytes(), &line) != nil {
 			continue
 		}
-		ts := parseTimestamp(line.Timestamp)
-		if ts.IsZero() {
-			ts = prevMsgTs
-		}
-		prevMsgTs = ts
-
-		switch line.Type {
-		case "session_meta":
+		if line.Type == "session_meta" {
 			var m metaPayload
 			if json.Unmarshal(line.Payload, &m) == nil {
 				if m.SessionID != "" {
@@ -295,7 +324,24 @@ func ParseRollout(path string) (*Session, error) {
 				if t := parseTimestamp(m.Timestamp); !t.IsZero() {
 					sess.Created = t
 				}
+				if m.HistoryBase != nil && m.HistoryBase.ThreadID != "" {
+					histBase = m.HistoryBase
+				}
 			}
+		}
+		// A prefix read stops at the recorded boundary; the session_meta line
+		// above is still examined when it falls beyond it so a nested fork
+		// keeps its own base pointer.
+		if cut != nil && cut.ordinal > 0 && line.Ordinal >= cut.ordinal {
+			continue
+		}
+		ts := parseTimestamp(line.Timestamp)
+		if ts.IsZero() {
+			ts = prevMsgTs
+		}
+		prevMsgTs = ts
+
+		switch line.Type {
 		case "turn_context":
 			var tc turnContextPayload
 			if json.Unmarshal(line.Payload, &tc) == nil {
@@ -326,6 +372,20 @@ func ParseRollout(path string) (*Session, error) {
 			sess.Updated = ts
 		}
 	}
+	if histBase != nil {
+		if srcPath, ok := findBaseRollout(path, histBase.ThreadID); ok {
+			base, err := parseRollout(srcPath, &rolloutCut{
+				ordinal:    histBase.EndOrdinalExclusive,
+				byteOffset: histBase.EndByteOffset,
+			}, seen)
+			if err == nil && base != nil && len(base.Messages) > 0 {
+				for i := range base.Messages {
+					base.Messages[i].Inherited = true
+				}
+				sess.Messages = append(base.Messages, sess.Messages...)
+			}
+		}
+	}
 	if sess.Created.IsZero() {
 		sess.Created = sess.Updated
 	}
@@ -339,6 +399,26 @@ func ParseRollout(path string) (*Session, error) {
 		sess.Title = "(untitled)"
 	}
 	return sess, nil
+}
+
+// findBaseRollout locates the rollout file of a history_base source thread in
+// the same sessions tree as path.
+func findBaseRollout(path, threadID string) (string, bool) {
+	dir := filepath.Dir(path)
+	root := ""
+	for {
+		if filepath.Base(dir) == SessionsRel {
+			root = dir
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
+	home := filepath.Dir(root)
+	return FindSessionPath(home, threadID)
 }
 
 func parseResponseItem(sess *Session, raw json.RawMessage, ts time.Time, model string, seenTool map[string]bool) {
@@ -557,16 +637,28 @@ func (s *Session) Preview(maxMessages int) []PreviewMessage {
 
 type rolloutLine struct {
 	Timestamp string          `json:"timestamp"`
+	Ordinal   int             `json:"ordinal"`
 	Type      string          `json:"type"`
 	Payload   json.RawMessage `json:"payload"`
 }
 
 type metaPayload struct {
-	SessionID     string `json:"session_id"`
-	ID            string `json:"id"`
-	Timestamp     string `json:"timestamp"`
-	Cwd           string `json:"cwd"`
-	ModelProvider string `json:"model_provider"`
+	SessionID     string              `json:"session_id"`
+	ID            string              `json:"id"`
+	Timestamp     string              `json:"timestamp"`
+	Cwd           string              `json:"cwd"`
+	ModelProvider string              `json:"model_provider"`
+	HistoryBase   *historyBasePayload `json:"history_base"`
+}
+
+// historyBasePayload is the fork/continuation pointer codex writes into
+// session_meta: the inherited history lives in the rollout of ThreadID up to
+// EndOrdinalExclusive / EndByteOffset (recorded when the fork was taken, so
+// later turns of the source thread stay out of the branch).
+type historyBasePayload struct {
+	ThreadID            string `json:"thread_id"`
+	EndOrdinalExclusive int    `json:"end_ordinal_exclusive"`
+	EndByteOffset       int64  `json:"end_byte_offset"`
 }
 
 type turnContextPayload struct {

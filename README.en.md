@@ -399,7 +399,7 @@ The five engines all have different event formats, but each adapter converts the
 - **Stop**: claude / qoder / mcode / codex kill the current process group (`Setpgid` at spawn, killing the whole tree); opencode calls the serve `interrupt` endpoint.
 - **Turn boundary**: the first four end with the child process or `result` / `turn.completed`; opencode is a shared long-lived process and closes turns on `/event`'s `session.status` (busy → idle), with a timed re-check as a backstop.
 - **Rewind**: Claude injects `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true` by default, scans the transcript after each turn for that user message's uuid (the file checkpoint) and writes it back onto the event; ⏪ runs `--rewind-files` first, then backs up and truncates the transcript and event log. opencode uses its own revert snapshots. Rewinding the first message leaves an empty transcript, so the next turn starts a new session.
-- **Fork**: claude / qoder copy the current transcript into a new session; the other engines have no independent transcript to copy, so the entry is hidden.
+- **Fork**: claude / qoder copy the current transcript into a new session; codex calls `codex exec fork <thread-id>` (the new rollout's `session_meta.history_base` points back to the source rollout and replay stitches the inherited prefix); the other engines have no fork surface, so the entry is hidden.
 
 ### Schedules
 
@@ -454,7 +454,7 @@ Every turn the server injects an output convention into the system prompt: full 
 | Scheduled tasks | “Scheduled” in the Personal Agent left rail: create from one sentence of natural language (rule parsing, or AI parsing that can read memory/tracking) or a cron expression; at the due time the prompt is delivered as an A2A message to the target session. Supports enable/disable, run now, edit, delete, one-shot tasks, and read-only listing / one-click import of Claude Code harness tasks (`.claude/scheduled_tasks.json`) per workspace (multi-directory scan, keyed by path + id). The scheduler is a Go implementation inside the AgentDeck process and **does not depend on the system crontab**; it works on Windows / macOS / Linux. |
 | Tool call visualization | Bash terminal view, Read/Write/Edit diffs, TodoWrite checklists, collapsed thinking blocks, collapsed subagent cards. |
 | HTML / Mermaid visualization | An `html` fence renders into a sandboxed iframe on click; a `mermaid` fence renders into a diagram and follows the theme. The iframe gets no `allow-same-origin`; pages are fully self-contained. Full reports are published as artifacts, with only links and conclusions in the chat. |
-| Session fork | claude / qoder can copy the current transcript into a new session, branching from the same context without touching the original. |
+| Session fork | claude / qoder can copy the current transcript into a new session; codex uses the official `codex exec fork`; branches from the same context without touching the original. |
 | Trajectory view | The “Trajectory” tab projects the same event stream into a per-turn ledger: fold/expand turns, filter by role, keyword search, and summary / preview / raw detail for each record. |
 | History search (main agent) | Long conversations load only the last N rounds by default (`main_agent.history_rounds`, default 100); older events page in from the archive via “load more”. A local SQLite FTS5 index (BM25, no model / embedding dependency) searches user / assistant / peer text plus tool names and command summaries, filterable by role and time range, with snippets / turn numbers and jump-to-position. The index can be deleted and rebuilt at any time, and the main agent can query it through the `search_session_history` MCP tool. |
 | Usage stats | Five engines merged (the page shows each engine's session count): 8 tiles plus a GitHub-style heatmap, with tokens by day and by model. Incremental cache — the first full scan is slow, later loads are instant. qoder's `usage` does not report tokens (billing is in credits), so its token tiles are meaningless; message counts / tool counts / active days are still accurate. |
@@ -497,7 +497,7 @@ Every turn the server injects an output convention into the system prompt: full 
 | POST | `/api/schedules/preview` | Validate cron and return the next run time `{cron}` |
 | POST | `/api/schedules/parse` | Natural language → cron candidates `{text}` (rule parsing) |
 | POST | `/api/schedules/parse-ai` | Natural language → AI suggestion `{text}` (one-shot read-only agent, falls back to rules) |
-| POST | `/api/sessions/{id}/fork` | Fork a session (claude / qoder) |
+| POST | `/api/sessions/{id}/fork` | Fork a session (claude / qoder / codex) |
 | POST | `/api/sessions/{id}/rewind` | Rewind to a user message `{checkpoint}` (claude / opencode) |
 | POST | `/api/sessions/{id}/permissions/request` | Approval helper reports a tool call (blocks until a decision) |
 | POST | `/api/sessions/{id}/permissions/{pid}` | Decide `{behavior: allow\|allow_tool_session\|deny, message?}` |
@@ -595,7 +595,7 @@ They share the same sessions and transcripts: a turn run in the Web UI is visibl
 <details>
 <summary>Must the main agent and workers use the same engine?</summary>
 
-No. A2A is engine-neutral: addresses and delivery go through `/api/a2a/send`, the receiver need not be resident, and claude's `SendMessage` is not required. Engine-only capabilities: resident process and native peer messages are claude-only; file-checkpoint rewind is claude / opencode; fork is claude / qoder.
+No. A2A is engine-neutral: addresses and delivery go through `/api/a2a/send`, the receiver need not be resident, and claude's `SendMessage` is not required. Engine-only capabilities: resident process and native peer messages are claude-only; file-checkpoint rewind is claude / opencode; fork is claude / qoder / codex.
 
 </details>
 
