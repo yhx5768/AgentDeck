@@ -682,7 +682,7 @@ async function main() {
   w.__apiCalls = [];
   es.listeners.board[0]();
   await new Promise((r) => setTimeout(r, 0));
-  check('看板 SSE 触发重新拉取快照', w.__apiCalls.includes('/api/agent-board'));
+  check('看板 SSE 触发重新拉取轻量快照', w.__apiCalls.includes('/api/agent-board?lite=1'));
   check('刷新后卡片列表更新',
     [...panel().querySelectorAll('.wc-card')].map((c) => c.dataset.taskId).join(',') === 'T-9,T-2');
   detailCard('T-9').querySelector('.wc-card-head').click();

@@ -93,7 +93,10 @@ async function api(path, o) {
   const method = o.method || 'GET';
   const body = o.body ? JSON.parse(o.body) : undefined;
   window.__calls.push({ method, path, body });
-  const h = window.__api[method + ' ' + path] || window.__api[path] || Object.entries(window.__api).find(([k]) => k.endsWith('*') && (method + ' ' + path).startsWith(k.slice(0, -1)))?.[1];
+  const bare = path.split('?')[0];
+  const h = window.__api[method + ' ' + path] || window.__api[path]
+    || window.__api[method + ' ' + bare] || window.__api[bare]
+    || Object.entries(window.__api).find(([k]) => k.endsWith('*') && (method + ' ' + path).startsWith(k.slice(0, -1)))?.[1];
   if (typeof h === 'function') return h(body, path);
   if (h !== undefined) return h;
   return {};

@@ -52,6 +52,7 @@ const pa = {
   freshAt: {},          // 条目 id -> 首次出现的时间（只记首屏之后新来的，队列里据此闪一下）
   foldOpen: {},         // 折叠组 key -> 是否展开
   boardEs: null,
+  boardEsOpen: false,   // /api/agent-board/events 已收到 ready（PA 侧常驻连接）
   tickTimer: 0,
 };
 
@@ -224,6 +225,9 @@ function paApplyMode(fromUser) {
   const nav = $('#pa-nav');
   if (nav) nav.classList.toggle('hidden', !on);
   if (on) {
+    // 进入 PA 模式时 PA 自己有一条常驻看板 SSE；先关掉看板 tab 可能开着的
+    // 那条，避免同一页维持两条 /api/agent-board/events 连接。
+    if (typeof boardDisconnect === 'function') boardDisconnect();
     paConnectBoard();
     paStartTick();
     agentRefreshNeeds();
@@ -450,7 +454,13 @@ function paSyncTitle() {
 let paBoardBusy = false;
 async function paEnsureBoard(force) {
   if (!agentModeOn() || paBoardBusy) return;
-  if (!force && state.agentBoard && Date.now() - (state.mainAgentBoardAt || 0) < 8000) return;
+  if (!force && state.agentBoard) {
+    const age = Date.now() - Math.max(state.boardLastFullAt || 0, state.mainAgentBoardAt || 0);
+    const sseUp = !!(pa.boardEs && pa.boardEsOpen) || !!(state.boardEs && state.boardEsOpen);
+    // 看板/PA 的 SSE 在线时由 delta 增量同步，全量快照只做 5 分钟兜底；
+    // SSE 断开时退到 60 秒一次。绝不跟着 5s 会话轮询反复拉全量快照。
+    if (sseUp ? age < 5 * 60 * 1000 : age < 60 * 1000) return;
+  }
   paBoardBusy = true;
   try {
     if (typeof boardShow === 'function') {
@@ -459,8 +469,9 @@ async function paEnsureBoard(force) {
       await boardShow(true);
       pa.boardErr = state.boardLastError || '';
     } else {
-      state.agentBoard = await api('/api/agent-board');
+      state.agentBoard = await api('/api/agent-board?lite=1');
       state.mainAgentBoardAt = Date.now();
+      state.boardLastFullAt = Date.now();
       pa.boardErr = '';
     }
   } catch (e) {
@@ -496,13 +507,19 @@ function paConnectBoard() {
     clearTimeout(paNeedsTimer);
     paNeedsTimer = setTimeout(agentRefreshNeeds, 250);
   };
-  es.addEventListener('ready', ingest('ready'));
+  es.addEventListener('ready', (ev) => {
+    pa.boardEsOpen = true;
+    ingest('ready')(ev);
+  });
   es.addEventListener('board', ingest('board'));
+  es.onerror = () => { pa.boardEsOpen = false; };
   pa.boardEs = es;
 }
 function paDisconnectBoard() {
   clearTimeout(paBoardTimer);
   clearTimeout(paNeedsTimer);
+  pa.boardEsOpen = false;
+  if (typeof state !== 'undefined') state.boardEsOpen = false;
   if (pa.boardEs) { pa.boardEs.close(); pa.boardEs = null; }
 }
 

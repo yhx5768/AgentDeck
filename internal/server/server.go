@@ -932,9 +932,26 @@ func (s *Server) resumeCommand(sess *store.Session) string {
 	return cmd
 }
 
+// viewLite is the sidebar/polling form of a session: the heavy per-session
+// fields (slash command list, role prompt, resume command) are only needed for
+// the open session (GET /api/sessions/{id}), not for every row in the 5s list
+// poll. SlashCommands alone can be hundreds of KB across a large session list.
+func (s *Server) viewLite(sess *store.Session) sessionView {
+	cp := *sess
+	cp.SlashCommands = nil
+	cp.RolePrompt = ""
+	return sessionView{
+		Session:     &cp,
+		Engine:      s.engineOf(sess),
+		Status:      s.mgr.GetStatus(sess.ID),
+		PendingAsks: s.pendingAsksOf(sess.ID),
+	}
+}
+
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	showArchived := q.Get("archived") == "true"
+	lite := q.Get("lite") == "1"
 	out := []sessionView{}
 	for _, sess := range s.st.List() {
 		// Shadow group-member sessions live under the group view, never in
@@ -945,7 +962,11 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 		if sess.Archived != showArchived {
 			continue
 		}
-		out = append(out, s.view(sess))
+		if lite {
+			out = append(out, s.viewLite(sess))
+		} else {
+			out = append(out, s.view(sess))
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
