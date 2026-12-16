@@ -2730,16 +2730,6 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 }
 .switch-pending-bar > svg { width: 14px; height: 14px; flex: none; color: var(--accent); }
 .switch-pending-bar .sp-text { flex: 1; min-width: 0; }
-.switch-pending-bar .sp-demo {
-  flex: none;
-  padding: 1px 5px;
-  border-radius: var(--r-sm);
-  background: var(--accent);
-  color: var(--bg);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: .04em;
-}
 .switch-pending-bar .sp-cancel {
   flex: none;
   padding: 2px 9px;
@@ -2801,7 +2791,7 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .round-send-btn.switch-build-btn .sb-label { display: inline; }
 .round-send-btn.switch-build-btn.is-busy { opacity: .7; cursor: progress; }
 
-/* 切换后插入聊天的分隔线（demo 里模拟落点） */
+/* 切换后插入聊天的分隔线 */
 .msg.engine-switch-msg {
   display: flex;
   align-items: center;

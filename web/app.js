@@ -620,11 +620,11 @@ const state = {
   sessions: [],
   archived: [],
   current: null,      // current session object
-  // 前端 Demo：跨引擎切换的待确认目标（不落库，确认时仅本地模拟重建）。
+  // 跨引擎切换的待确认目标（不落库，确认时调 switch-engine 由后端转换历史并重建）。
   // { sessionId, cli, kind, provider, model, effort, permission_mode,
   //   original:{cli,provider,model,effort,permission_mode,engine}, warn }
   pendingSwitch: null,
-  // 前端 Demo：本会话一旦使用过「切回」，后续分隔条不再提供按钮切回，
+  // 本会话一旦使用过「切回」，后续分隔条不再提供按钮切回，
   // 避免来回切换把段顺序/会话状态搞乱；想再切引擎走底部 CLI 选择。
   switchBackUsed: false,
   es: null,
@@ -12050,11 +12050,10 @@ $('#session-cwd').addEventListener('input', (e) => {
   }, 600);
 });
 
-// ---------- 跨引擎 CLI 切换（前端 Demo：不弹窗，草稿态 + 发送键变「重建会话」） ----------
-// 真正的后端 switch 接口尚未接入：这里只演示非打断式交互与目标配置选择。
-// 设计约定：选到不同 kind 的 CLI 时先不 PATCH 会话，也不弹 modal；右侧的
+// ---------- 跨引擎 CLI 切换（不弹窗，草稿态 + 发送键变「重建会话」） ----------
+// 选到不同 kind 的 CLI 时先不 PATCH 会话，也不弹 modal；右侧的
 // provider/model/effort 变成目标引擎的待选草稿，发送键临时变成「重建会话」，
-// 点取消原样恢复；点重建后本地模拟切换并插入一条分隔线。
+// 点取消原样恢复；点重建调后端 switch-engine 转换历史并重建会话，插入分隔线。
 const SWITCH_PROFILE_KEY = 'cc-webui:switch-profile:';
 
 function providersOfKind(kind) {
