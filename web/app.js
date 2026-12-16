@@ -2765,6 +2765,7 @@ async function openSession(id) {
   relocatePermCards();
   $('#chat-view').classList.remove('hidden');
   if (typeof agentOnSessionOpened === 'function') agentOnSessionOpened(s);
+  if (typeof agentUnreadOnSessionOpened === 'function') agentUnreadOnSessionOpened(s);
   renderGoalBar();
   // 清 DOM 前先摘 observer，防悬空引用 + 旧会话文本闪现
   hidePinnedPrompt();
@@ -2839,6 +2840,7 @@ function switchChatTab(tab) {
   // 进入轨迹/看板时 gate 会收起它，切回对话时按当前滚动位置恢复。
   syncPinnedVisibility();
   if (typeof agentOnTabSwitch === 'function') agentOnTabSwitch(tab);
+  if (typeof agentUnreadOnTabSwitch === 'function') agentUnreadOnTabSwitch(tab);
 }
 
 // 看板自动刷新：SSE 只负责「哪张卡变了」的轻量 delta，前端按 task_id 只重取
@@ -7576,6 +7578,7 @@ function connectEvents(id) {
     // a history marker via renderEvent.
     if (ev.kind === 'rewind' && !state.replaying) {
       applyRewindInUI(ev, false);
+      if (typeof agentUnreadOnLiveEvent === 'function') agentUnreadOnLiveEvent(ev);
       return;
     }
     // config 热加载广播：刷新 clis/providers 与模型下拉，不渲染为消息
@@ -7616,6 +7619,7 @@ function connectEvents(id) {
     }
     scrollBottom();
     updateStatsUI();
+    if (typeof agentUnreadOnLiveEvent === 'function') agentUnreadOnLiveEvent(ev);
   };
 }
 
@@ -7657,6 +7661,7 @@ function resetChatForReplay() {
   trajReset();
   syncTaskPanel();
   updateLoadMoreBtn();
+  if (typeof agentUnreadOnReplayStart === 'function') agentUnreadOnReplayStart();
 }
 
 // ---------- session stats (轮数 / 步数 / 累计耗时 / 最近一轮 tok/s) ----------
@@ -7867,6 +7872,7 @@ function flushHistory(endData) {
   updateLoadMoreBtn();
   updateStatsUI();
   refreshPinnedPrompt();
+  if (typeof agentUnreadOnHistoryFlushed === 'function') agentUnreadOnHistoryFlushed();
 }
 
 // Prepend the previous page of buffered history, keeping the viewport anchored
@@ -7893,6 +7899,7 @@ function renderPrevHistoryPage() {
   if (typeof agentFoldNow === 'function') agentFoldNow(); // 先折叠再量高度，视口锚点才不会被折叠挪走
   box.scrollTop += box.scrollHeight - prevHeight;
   updateLoadMoreBtn();
+  if (typeof agentUnreadOnDomChanged === 'function') agentUnreadOnDomChanged();
 }
 
 // Load the next older page: render what is already buffered, or fetch it from
@@ -8405,6 +8412,7 @@ let pinScrollRaf = 0;
 $('#messages').addEventListener('scroll', () => {
   const box = $('#messages');
   state.nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  if (typeof agentUnreadOnScroll === 'function') agentUnreadOnScroll();
   // 跳跃滚动（拖滚动条到顶部/Home）不会触发 observer 回调，显隐必须按几何
   // 位置自己重算；rAF 节流保证每帧最多一次 getBoundingClientRect。
   if (pinnedPrompt.target && !pinScrollRaf) {
@@ -8563,6 +8571,7 @@ function applyRewindInUI(ev, refill) {
   updateStatsUI();
   if (refill && d.draft_text) setDraftText(d.draft_text);
   refreshPinnedPrompt();
+  if (typeof agentUnreadOnDomChanged === 'function') agentUnreadOnDomChanged();
 }
 
 function setDraftText(text) {
@@ -13784,6 +13793,7 @@ document.addEventListener('visibilitychange', () => {
     loadSessions().catch(() => {});
     refreshProfiles();
     if (state.current) refreshCurrentStatus();
+    if (typeof agentUnreadOnVisibility === 'function') agentUnreadOnVisibility();
   }
 });
 

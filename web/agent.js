@@ -20,6 +20,7 @@ const PA_ASIDE_KEY = 'cc-webui:pa-aside';  // 'open'（默认）| 'closed'：右
 const PA_MAIN_KEY = 'cc-webui:pa-main';    // 多个主 Agent 时记住选的那个
 const PA_DONE_KEY = 'cc-webui:pa-done';    // 本机最近处理（含回执）
 const PA_UI_KEY = 'cc-webui:pa-ui';        // 队列视图偏好
+const PA_READ_KEY = 'cc-webui:pa-read';    // 主 Agent 会话已读位置：{ sid: 最后已读消息的毫秒时间戳 }
 const PA_DOCK_MIN = 1280;                  // 视口 ≥ 此宽度，右栏与主区并排；否则浮层
 const PA_DONE_MAX = 60;
 
@@ -47,7 +48,15 @@ const pa = {
   boardErr: '',
   asideOpen: true,
   asideShown: false,    // 窄屏浮层 / 手机整屏：当前是否被打开
-  unseen: 0,            // 主 Agent 会话不在前台时到达的折叠回报数
+  unseen: 0,            // 主 Agent 会话未读消息数（左栏 +N 与未读胶囊共用；旧版只数折叠回报）
+  // 未读位置/计数运行时状态：已读位置本身持久化在 localStorage（PA_READ_KEY）。
+  unread: {
+    sid: '', count: 0, firstTs: 0, latestTs: 0,
+    suppressScrollUntil: 0, // 程序性滚动（回放 / 切回会话滚到底）后短时间内不算「用户滚到底 = 已读」
+    suppressLiveUntil: 0,   // 切回会话带未读时，短时间内新到的消息也不自动吞掉未读
+    timer: 0,               // stream delta 合并重算
+    bufCache: null,         // paUnreadBuffered 缓存（同一个 historyBuf 前缀 + readTs 不重复扫）
+  },
   workerIds: [],
   freshAt: {},          // 条目 id -> 首次出现的时间（只记首屏之后新来的，队列里据此闪一下）
   foldOpen: {},         // 折叠组 key -> 是否展开
@@ -110,6 +119,7 @@ const PA_ICONS = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   chevR: '<path d="m9 18 6-6-6-6"/>',
   arrowUR: '<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',
+  arrowUp: '<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>',
   arrowR: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
   term: '<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>',
@@ -642,10 +652,337 @@ function paRenderNav() {
   const cnt = (n, cls, tip) => (n > 0 ? paEl('em', { class: 'pa-cnt ' + cls, text: String(n), title: tip || null }) : null);
   nav.append(
     item('queue', 'inbox', '需要你', hot ? paEl('i', { class: 'pa-live' }) : null, cnt(c.all, hot ? 'hot' : 'warm', '在等你处理的事')),
-    item('chat', 'bot', '主 Agent 会话', pa.unseen ? paEl('em', { class: 'pa-cnt', text: '+' + pa.unseen, title: '新回报已折叠，不打扰' }) : null),
+    item('chat', 'bot', '主 Agent 会话', pa.unseen ? paEl('em', {
+      class: 'pa-cnt',
+      text: pa.unseen > 99 ? '99+' : '+' + pa.unseen,
+      title: pa.unseen + ' 条未读消息，点开主 Agent 会话查看',
+    }) : null),
     item('board', 'kanban', '看板任务', cnt(boardN, 'warm', '看板任务总数（含新建/已完成）')),
     item('schedules', 'clock', '定时任务', paEl('span', { class: 'pa-nav-hint', text: 'cron 投递' })),
   );
+}
+
+// ---------- 主 Agent 会话：未读消息（已读位置 / 计数 / 跳到第一条未读） ----------
+// 已读位置 = 该主 Agent 会话最后一条「已读」消息的毫秒时间戳（消息节点上的 data-ts，
+// 来自事件 ts）。存在 localStorage 的 { sid: ts } 里，跨刷新 / 切视图保持。
+// 未读 = 当前会话里时间戳大于已读位置的可见消息气泡：用户 / 看板回复 / worker 回报 /
+// 主 Agent 正文回复都算；纯工具步骤、乐观气泡、折叠去重藏起来的重复回报不算。
+// 主 Agent 会话不在前台（看板 / 队列 / 别的会话 / 页签不可见）期间到达的消息不会被
+// 自动标已读，切回来显示「N 条未读消息」胶囊；点胶囊滚到第一条未读并标出分隔线。
+// 与旧 pa.unseen 合并：左栏「+N」和胶囊共用这一份计数。
+function paReadMap() {
+  const m = paJSON(PA_READ_KEY, {});
+  return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
+function paReadHas(sid) { return Object.prototype.hasOwnProperty.call(paReadMap(), sid); }
+function paReadTs(sid) { return Number(paReadMap()[sid]) || 0; }
+function paSetReadTs(sid, ts) {
+  if (!sid) return;
+  const m = paReadMap();
+  const has = Object.prototype.hasOwnProperty.call(m, sid);
+  const cur = Number(m[sid]) || 0;
+  if (has && !(ts > cur)) return; // 已读位置单调前进（首次写入即使 0 也要落盘，避免下次把历史当未读）
+  m[sid] = ts;
+  paSet(PA_READ_KEY, JSON.stringify(m));
+}
+function paUnreadFmt(n) { return n > 99 ? '99+' : String(n); }
+function paUnreadTargetSid() {
+  if (state.current && state.current.main_agent) return state.current.id;
+  // 主 Agent 不在前台（PA 看队列/看板/别的会话）时，左栏角标仍盯主 Agent 会话
+  if (typeof agentModeOn === 'function' && agentModeOn()) {
+    const m = paPrimaryMain();
+    return m ? m.id : '';
+  }
+  return '';
+}
+function paUnreadMsgCounted(m) {
+  if (!m || m.nodeType !== 1 || !m.classList.contains('msg')) return false;
+  if (m.classList.contains('msg-optimistic')) return false;
+  if (m.closest('.pa-rep.dup')) return false; // 折叠组里去重藏起来的重复回报不算
+  if (m.classList.contains('msg-assistant')) {
+    return typeof paHasVisibleText === 'function' ? paHasVisibleText(m) : true;
+  }
+  return m.classList.contains('msg-user') || m.classList.contains('msg-peer');
+}
+function paUnreadItems(box) {
+  const out = [];
+  if (!box) return out;
+  for (const m of box.querySelectorAll('.msg')) {
+    if (!paUnreadMsgCounted(m)) continue;
+    const ts = Number(m.dataset.ts || 0);
+    if (ts > 0) out.push({ el: m, ts });
+  }
+  return out;
+}
+function paUnreadLatestTs(items) {
+  let ts = 0;
+  for (const it of items) if (it.ts > ts) ts = it.ts;
+  return ts;
+}
+// 回放窗口里尚未渲染的旧页事件（flushHistory 只渲染最新一页，更早的在
+// state.historyBuf 前缀里）：按事件算未读条数，免得切回/刷新后漏数旧页的未读。
+function paUnreadEventInfo(ev) {
+  if (!ev || !ev.data) return null;
+  const d = ev.data;
+  const ts = Date.parse(ev.ts) || 0;
+  if (!ts) return null;
+  if (ev.kind === 'user') {
+    if (d.source === 'a2a') return { ts, count: 1 };
+    if (d.source === 'infoflow') return null; // 如流消息渲染成 .if-fold 分组行，不算进普通气泡未读
+    if (d.text || (Array.isArray(d.images) && d.images.length)) return { ts, count: 1 };
+    return null;
+  }
+  if (ev.kind !== 'stream' || d.parent_tool_use_id) return null;
+  if (d.type === 'assistant' && d.message && Array.isArray(d.message.content)) {
+    let n = 0;
+    for (const b of d.message.content) {
+      if (b && b.type === 'text' && b.text && String(b.text).trim()) n++;
+    }
+    return n ? { ts, count: n } : null;
+  }
+  if (d.type === 'user' && d.origin && d.origin.kind === 'peer') return { ts, count: 1 };
+  return null;
+}
+function paUnreadBuffered(sid, readTs) {
+  const buf = Array.isArray(state.historyBuf) ? state.historyBuf : [];
+  const from = Math.max(0, Math.min(Number(state.histRenderedFrom) || 0, buf.length));
+  const c = pa.unread.bufCache;
+  if (c && c.buf === buf && c.from === from && c.sid === sid && c.readTs === readTs) return c;
+  let count = 0, firstTs = 0, firstIndex = -1, latestTs = 0;
+  for (let i = 0; i < from; i++) {
+    const info = paUnreadEventInfo(buf[i]);
+    if (!info) continue;
+    if (info.ts > latestTs) latestTs = info.ts;
+    if (!(info.ts > readTs)) continue;
+    count += info.count;
+    if (firstIndex < 0 || info.ts < firstTs) { firstTs = info.ts; firstIndex = i; }
+  }
+  const out = { count, firstTs, firstIndex, latestTs, buf, from, sid, readTs };
+  pa.unread.bufCache = out;
+  return out;
+}
+function paUnreadChatShown() {
+  if (!state.current || !state.current.main_agent) return false;
+  const cv = $('#chat-view');
+  if (!cv || cv.classList.contains('hidden')) return false;
+  const mw = $('#msg-wrap');
+  if (!mw || mw.classList.contains('hidden')) return false;
+  if (typeof agentModeOn === 'function' && agentModeOn() && pa.view !== 'chat') return false;
+  const tab = typeof paActiveChatTab === 'function' ? paActiveChatTab() : 'chat';
+  return tab === 'chat';
+}
+function paUnreadChatActive() {
+  if (!paUnreadChatShown()) return false;
+  return document.visibilityState !== 'hidden';
+}
+function paUnreadPill() {
+  let el = document.getElementById('pa-unread-pill');
+  if (el) return el;
+  const host = $('#chat-tabs') || $('#msg-wrap');
+  if (!host) return null;
+  el = document.createElement('button');
+  el.type = 'button';
+  el.id = 'pa-unread-pill';
+  el.className = 'pa-unread-pill hidden';
+  el.addEventListener('click', paUnreadJump);
+  host.appendChild(el);
+  return el;
+}
+function paRenderUnreadPill() {
+  const el = paUnreadPill();
+  if (!el) return;
+  const n = pa.unread.count || 0;
+  const show = n > 0 && !state.replaying && !state.renderingHistory && paUnreadChatShown();
+  el.classList.toggle('hidden', !show);
+  if (!show) return;
+  const label = paUnreadFmt(n) + ' 条未读消息';
+  if (el.dataset.label === label) return;
+  el.dataset.label = label;
+  el.innerHTML = paSvg('arrowUp') + '<span></span>';
+  el.querySelector('span').textContent = label;
+  el.setAttribute('aria-label', label + '，点击跳到第一条未读');
+  el.title = label + '，点击跳到第一条未读';
+}
+function paUnreadSync() {
+  const sid = paUnreadTargetSid();
+  if (!sid) {
+    pa.unread.sid = ''; pa.unread.count = 0; pa.unread.firstTs = 0; pa.unread.latestTs = 0;
+    pa.unseen = 0;
+    paRenderUnreadPill();
+    if (agentModeOn()) paRenderNav();
+    return;
+  }
+  if (!state.current || state.current.id !== sid) {
+    // 主 Agent 会话当前没显示（在看别的会话）：保留上次算出的计数，只更新胶囊显隐
+    if (pa.unread.sid !== sid) {
+      pa.unread.sid = sid; pa.unread.count = 0; pa.unread.firstTs = 0; pa.unread.latestTs = 0;
+      pa.unseen = 0;
+    }
+    paRenderUnreadPill();
+    if (agentModeOn()) paRenderNav();
+    return;
+  }
+  if (state.replaying || state.renderingHistory) { paRenderUnreadPill(); return; }
+  const box = $('#messages');
+  if (!box) return;
+  const items = paUnreadItems(box);
+  const latestDom = paUnreadLatestTs(items);
+  if (!paReadHas(sid)) {
+    // 第一次见这个主 Agent：已有历史视为已读（含回放窗口里还没渲染的旧页）
+    paSetReadTs(sid, Math.max(latestDom, paUnreadBuffered(sid, 0).latestTs));
+  }
+  const readTs = paReadTs(sid);
+  const buffered = paUnreadBuffered(sid, readTs);
+  const unread = items.filter((it) => it.ts > readTs);
+  let firstTs = 0;
+  for (const it of unread) if (!firstTs || it.ts < firstTs) firstTs = it.ts;
+  if (buffered.firstTs && (!firstTs || buffered.firstTs < firstTs)) firstTs = buffered.firstTs;
+  pa.unread.sid = sid;
+  pa.unread.count = unread.length + buffered.count;
+  pa.unread.firstTs = firstTs;
+  pa.unread.latestTs = Math.max(latestDom, buffered.latestTs);
+  pa.unseen = pa.unread.count;
+  paRenderUnreadPill();
+  if (agentModeOn()) paRenderNav();
+}
+function paUnreadMarkAllRead() {
+  const sid = paUnreadTargetSid();
+  if (!sid || !state.current || state.current.id !== sid) return;
+  const box = $('#messages');
+  if (!box) return;
+  const latestTs = Math.max(paUnreadLatestTs(paUnreadItems(box)), paUnreadBuffered(sid, paReadTs(sid)).latestTs);
+  if (latestTs > 0) paSetReadTs(sid, latestTs);
+  paUnreadSync();
+}
+// 切回主 Agent 会话 / 回放完成 / 页签回到前台：先重算未读，有未读就停在最新处并显示胶囊。
+// 程序性滚动带来的 scroll 事件（以及刚回来 600ms 内到达的消息）不自动标已读，避免胶囊被瞬间吞掉。
+function paUnreadOnReturn() {
+  pa.unread.suppressScrollUntil = Date.now() + 600;
+  if (state.replaying || state.renderingHistory) { paRenderUnreadPill(); return; }
+  paUnreadSync();
+  if (pa.unread.count > 0) {
+    pa.unread.suppressLiveUntil = Date.now() + 600;
+    if (paUnreadChatShown()) {
+      const box = $('#messages');
+      if (box) { state.nearBottom = true; box.scrollTop = box.scrollHeight; }
+    }
+  }
+}
+async function paUnreadJump() {
+  const sid = paUnreadTargetSid();
+  if (!sid || !state.current || state.current.id !== sid) return;
+  let box = $('#messages');
+  if (!box) return;
+  const readTs = paReadTs(sid);
+  // 第一条未读可能还在回放窗口的未渲染旧页里：先把那一页渲染出来再定位
+  const buffered = paUnreadBuffered(sid, readTs);
+  if (buffered.firstIndex >= 0 && typeof historyLoadUntil === 'function') {
+    try { await historyLoadUntil(buffered.firstIndex); } catch (_) { /* 加载失败就退回已渲染范围里找 */ }
+    if (!state.current || state.current.id !== sid) return;
+    box = $('#messages');
+    if (!box) return;
+  }
+  paUnreadSync();
+  const items = paUnreadItems(box);
+  const unread = items.filter((it) => it.ts > readTs);
+  if (!unread.length) {
+    const latestTs = Math.max(paUnreadLatestTs(items), buffered.latestTs);
+    if (latestTs > 0) paSetReadTs(sid, latestTs);
+    paUnreadSync();
+    return;
+  }
+  let firstTs = 0;
+  for (const it of unread) if (!firstTs || it.ts < firstTs) firstTs = it.ts;
+  const first = (unread.find((it) => it.ts === firstTs) || unread[0]).el;
+  const count = Math.max(unread.length, pa.unread.count || 0);
+  // 第一条未读可能折在收起的回报组里：先展开，否则滚过去也看不见
+  const fold = first.closest('.pa-fold');
+  if (fold && !fold.classList.contains('open')) {
+    fold.classList.add('open');
+    const h = fold.querySelector(':scope > .pa-fold-h');
+    if (h) h.setAttribute('aria-expanded', 'true');
+    const fk = fold.dataset.key;
+    if (fk && pa.foldOpen) pa.foldOpen[fk] = true;
+  }
+  box.querySelectorAll('.pa-unread-divider').forEach((n) => n.remove());
+  const div = document.createElement('div');
+  div.className = 'pa-unread-divider';
+  const span = document.createElement('span');
+  span.textContent = '未读消息 · ' + count + ' 条';
+  div.appendChild(span);
+  const anchor = (fold && fold.parentNode === box) ? fold : first;
+  if (anchor.parentNode) anchor.parentNode.insertBefore(div, anchor);
+  if (typeof first.scrollIntoView === 'function') first.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  first.classList.add('msg-hit-flash');
+  setTimeout(() => first.classList.remove('msg-hit-flash'), 2200);
+  // 点击胶囊 = 从第一条未读开始看：清未读并推进已读位置到最新
+  const latestTs = Math.max(paUnreadLatestTs(items), paUnreadBuffered(sid, readTs).latestTs);
+  if (latestTs > 0) paSetReadTs(sid, latestTs);
+  paUnreadSync();
+}
+
+// ---------- app.js 挂点（typeof 守卫调用；普通对话模式也生效，只针对主 Agent 会话） ----------
+function agentUnreadOnSessionOpened() {
+  // 打开会话会清空 DOM 并回放；回放完成后由 agentUnreadOnHistoryFlushed 重算
+  paRenderUnreadPill();
+  if (agentModeOn()) paRenderNav();
+}
+function agentUnreadOnReplayStart() {
+  paRenderUnreadPill();
+}
+function agentUnreadOnHistoryFlushed() {
+  paUnreadOnReturn();
+}
+function agentUnreadOnDomChanged() {
+  paUnreadSync();
+}
+function agentUnreadOnTabSwitch(tab) {
+  if (tab === 'chat') paUnreadOnReturn();
+  else paUnreadSync();
+}
+function agentUnreadOnScroll() {
+  if (!state.nearBottom || !pa.unread.count) return;
+  if (state.replaying || state.renderingHistory) return;
+  if (!paUnreadChatActive()) return;
+  if (Date.now() < (pa.unread.suppressScrollUntil || 0)) return;
+  paUnreadMarkAllRead();
+}
+function agentUnreadOnVisibility() {
+  if (document.visibilityState === 'hidden') return;
+  if (state.current && state.current.main_agent) paUnreadOnReturn();
+  else paUnreadSync();
+}
+function paUnreadAfterLive() {
+  if (state.replaying || state.renderingHistory) { paRenderUnreadPill(); return; }
+  const sid = paUnreadTargetSid();
+  if (!sid || !state.current || state.current.id !== sid) return;
+  // 用户正看着主 Agent 会话且停在底部：新到的消息直接算已读
+  if (paUnreadChatActive() && state.nearBottom && Date.now() >= (pa.unread.suppressLiveUntil || 0)) {
+    const box = $('#messages');
+    if (box) {
+      const latestTs = Math.max(paUnreadLatestTs(paUnreadItems(box)), paUnreadBuffered(sid, paReadTs(sid)).latestTs);
+      if (latestTs > 0) paSetReadTs(sid, latestTs);
+    }
+  }
+  paUnreadSync();
+}
+function agentUnreadOnLiveEvent(ev) {
+  const d = ev && ev.data;
+  const delta = ev && ev.kind === 'stream' && d
+    && (d.type === 'stream_event' || d.type === 'oc_text_delta' || d.type === 'oc_reasoning_delta');
+  if (delta) {
+    // 流式增量很密：合并到下一次重算，别每条 delta 都扫一遍 DOM
+    if (!pa.unread.timer) {
+      pa.unread.timer = setTimeout(() => {
+        pa.unread.timer = 0;
+        paUnreadAfterLive();
+      }, 180);
+    }
+    return;
+  }
+  if (!ev || (ev.kind !== 'user' && ev.kind !== 'stream' && ev.kind !== 'rewind')) return;
+  if (ev.kind === 'rewind') { paUnreadSync(); return; }
+  paUnreadAfterLive();
 }
 
 // ---------- 左栏：主 Agent 头像簇 ----------
@@ -921,6 +1258,7 @@ function agentShowView(view) {
     if (typeof schedulesOpen !== 'function') return false;
     schedulesOpen();
     pa.view = 'schedules';
+    paUnreadSync();
     paRenderNav();
     agentRenderCluster();
     paSyncAside();
@@ -936,6 +1274,7 @@ function paShowQueue() {
   if (nv) nv.classList.remove('hidden');
   if (typeof isMobile === 'function' && isMobile() && typeof closeDrawer === 'function') closeDrawer();
   if (typeof agentRenderQueue === 'function') agentRenderQueue(true);
+  paUnreadSync();
   paRenderNav();
   agentRenderCluster();
   paSyncAside();
@@ -960,7 +1299,7 @@ async function paShowMain(view) {
   }
   pa.view = view;
   pa.resumeQueue = false;
-  if (view === 'chat') pa.unseen = 0;
+  paUnreadSync();
   if (typeof isMobile === 'function' && isMobile() && typeof closeDrawer === 'function') closeDrawer();
   paRenderNav();
   agentRenderCluster();
@@ -976,7 +1315,7 @@ function agentOnSessionOpened(s) {
   pa.resumeQueue = false;
   if (s && s.main_agent) paSet(PA_MAIN_KEY, s.id); // 点开哪个主 Agent，头像簇就跟着它
   pa.view = s && s.main_agent ? (paActiveChatTab() === 'board' ? 'board' : 'chat') : 'session';
-  if (pa.view === 'chat') pa.unseen = 0;
+  paUnreadSync();
   paRenderNav();
   agentRenderCluster();
   paSyncAside();
@@ -985,7 +1324,6 @@ function agentOnTabSwitch(tab) {
   if (!agentModeOn() || !state.current || !state.current.main_agent) return;
   if (tab !== 'chat' && tab !== 'board') return;
   pa.view = tab;
-  if (tab === 'chat') pa.unseen = 0;
   paRenderNav();
   agentRenderCluster();
 }
@@ -999,6 +1337,7 @@ function agentHideNeedsView() {
   if (wasQueue && pa.view === 'queue') pa.resumeQueue = true;
   if (pa.view === 'queue' || pa.view === 'chat' || pa.view === 'board' || pa.view === 'schedules') {
     pa.view = 'session';
+    paUnreadSync();
     paRenderNav();
     agentRenderCluster();
     paSyncAside();

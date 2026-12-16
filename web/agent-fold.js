@@ -20,7 +20,6 @@
  */
 'use strict';
 
-const paSeenPeers = new WeakSet();
 let paFoldRaf = 0;
 
 function paIsPeer(n) { return n.nodeType === 1 && n.classList.contains('msg-peer') && !n.closest('.pa-fold'); }
@@ -43,7 +42,7 @@ function paHasVisibleText(msg) {
 function paIsSilent(n) {
   if (n.nodeType !== 1) return true;
   const c = n.classList;
-  if (c.contains('meta-line') || c.contains('result-meta') || c.contains('hidden')) return true;
+  if (c.contains('meta-line') || c.contains('result-meta') || c.contains('hidden') || c.contains('pa-unread-divider')) return true;
   if (c.contains('msg-assistant')) return !paHasVisibleText(n);
   return false;
 }
@@ -150,9 +149,6 @@ function paMakeRow(node) {
     || /【(?:异常|错误)】/.test(String(text))
     || /(?:^|\n)\s*(?:错误|异常)[：:]/.test(String(text)));
   const tag = paTagOf(text);
-  const fresh = !paSeenPeers.has(node);
-  paSeenPeers.add(node);
-  if (fresh && !state.renderingHistory && !state.replaying && pa.view !== 'chat') pa.unseen++;
   const row = paEl('div', { class: 'pa-rep' + (sys ? ' sys' : '') + (sysError ? ' is-error' : ''), dataset: {
     from, sid: node.dataset.peerSid || '', ts: String(ts), dk: from + '\x00' + paNorm(paUntag(text)), sysError: sysError ? '1' : '',
   } });
@@ -637,7 +633,6 @@ function paFoldRun(members, kind) {
 // 连续助手步骤）。回报组对静默步骤透明（回报可以跨过静默步骤连成一轮）；静默组以回报组 / 用户输入 /
 // 正文回复为边界，不跨过去吞内容。
 function paFoldScan(box) {
-  let repRuns = 0;
   paWrapPartialSends(box);
   const process = (kind, isMember, isBarrier) => {
     const found = [];
@@ -674,7 +669,7 @@ function paFoldScan(box) {
     if (r.length === 1 && paIsA2aFold(r[0])) paUpdateA2a(r[0]);
     else paFoldRun(r, 'a2a');
   });
-  repRuns = process('rep',
+  process('rep',
     (n) => paIsPeer(n) || (paIsFold(n) && !paIsSilentFold(n) && !paIsA2aFold(n)),
     (n) => !(paIsSilent(n) || paIsSilentFold(n)));
   // 静默步骤：纯工具 / thinking 的连续步骤成组；带正文的步骤起新的一组（工具折到那条回复下面，
@@ -701,7 +696,6 @@ function paFoldScan(box) {
     if (r.length === 1 && paIsFold(r[0])) paUpdateSilent(r[0]);
     else paFoldRun(r, 'silent');
   });
-  if (repRuns && pa.unseen) paRenderNav();
 }
 
 // ---------- 对外挂点（app.js 里 typeof 守卫调用） ----------
