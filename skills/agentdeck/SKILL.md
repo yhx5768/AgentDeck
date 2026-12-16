@@ -87,7 +87,7 @@ opencode / mcode / qoder / codex 由各自 CLI 在运行时给出，`--fresh` �
 | `tail ID [--timeout S] [--follow]` | 跟随 SSE 事件流（默认本轮结束即退出） |
 | `stop ID` | 停止当前轮次 |
 | `goal ID TEXT [--max-turns N] [--max-hours H]` / `ungoal ID` | 自动续跑目标 |
-| `fork ID [--name N]` | 分叉（claude / qoder） |
+| `fork ID [--name N]` | 分叉（claude / qoder / codex） |
 | `rewind ID --checkpoint UUID` | 回滚（claude / opencode） |
 | `pending ID` / `answer ID PID --behavior allow\|deny [--message M]` | 看待回答的提问/审批卡并回复 |
 | `rm ID` | 删除 |
@@ -163,7 +163,7 @@ $AD group-get <gid>                       # 成员 id 在这里；改档用 grou
   先 `$AD efforts --cli C --provider P --model M` 问，别猜。留空 = 继承配置。
 - **常驻 / peer 消息（`--resident` / `--peer-name`）只有 claude 支持**，别的引擎 400。
 - **内嵌图片**只有 claude / qoder / opencode 支持；mcode / codex 只能走 `--file` 附件。
-- **fork** 只有 claude / qoder；**rewind** 只有 claude / opencode。
+- **fork** 支持 claude / qoder / codex；**rewind** 只有 claude / opencode。
 - 改 `--cli`/`--provider` 而没给新 `--model` 时，旧 model 会退回新 provider 的默认模型。
 
 ## 典型工作流

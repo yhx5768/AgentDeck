@@ -1538,7 +1538,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--verbose", action="store_true")
     sp.add_argument("--queue", action="store_true", help="会话忙时不等待，直接排队")
 
-    sp = add("fork", "分叉会话（claude/qoder）", cmd_fork)
+    sp = add("fork", "分叉会话（claude/qoder/codex）", cmd_fork)
     sp.add_argument("id")
     sp.add_argument("--name")
 

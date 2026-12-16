@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -242,5 +243,137 @@ func TestParseModelsCommand(t *testing.T) {
 	}
 	if len(cat.Models) != 3 || cat.Models[1].ID != "DeepSeek-V4-Pro" {
 		t.Fatalf("models = %+v", cat.Models)
+	}
+}
+
+// TestParseRolloutStitchesHistoryBase: codex's `exec fork` writes a new rollout
+// that only holds the post-fork turns; its session_meta carries history_base
+// pointing back into the source rollout up to a recorded ordinal/byte boundary.
+// ParseRollout must stitch the inherited prefix before the fork's own turns,
+// stop at the boundary (later source turns stay out of the branch), mark the
+// inherited messages, and keep them out of the fork's own stats.
+func jsonNum(v int64) string { b, _ := json.Marshal(v); return string(b) }
+
+func TestParseRolloutStitchesHistoryBase(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "16")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	srcID := "aaaaaaaa-1111-2222-3333-444444444444"
+	forkID := "bbbbbbbb-1111-2222-3333-444444444444"
+
+	srcLines := []string{
+		`{"timestamp":"2026-12-16T10:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + srcID + `","id":"` + srcID + `","timestamp":"2026-12-16T10:00:00.000Z","cwd":"/tmp/x","model_provider":"oneapi"}}`,
+		`{"timestamp":"2026-12-16T10:00:01.000Z","ordinal":1,"type":"turn_context","payload":{"model":"gpt-6-sol","cwd":"/tmp/x"}}`,
+		`{"timestamp":"2026-12-16T10:00:02.000Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"source question"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
+		`{"timestamp":"2026-12-16T10:00:03.000Z","ordinal":3,"type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_src","content":[{"type":"output_text","text":"source answer"}]}}`,
+		`{"timestamp":"2026-12-16T10:00:04.000Z","ordinal":4,"type":"token_usage_record","payload":{"usage":{"input_tokens":10,"output_tokens":2}}}`,
+		// Turns after the fork boundary must not leak into the fork.
+		`{"timestamp":"2026-12-16T10:05:00.000Z","ordinal":5,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"source later turn"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
+		`{"timestamp":"2026-12-16T10:05:01.000Z","ordinal":6,"type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_src2","content":[{"type":"output_text","text":"source later answer"}]}}`,
+	}
+	srcPath := filepath.Join(dir, "rollout-2026-12-16T10-00-00-"+srcID+".jsonl")
+	srcRaw := ""
+	for _, l := range srcLines {
+		srcRaw += l + "\n"
+	}
+	if err := os.WriteFile(srcPath, []byte(srcRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Boundary at ordinal 5 / end of line 4.
+	cutBytes := int64(len(srcLines[0] + "\n" + srcLines[1] + "\n" + srcLines[2] + "\n" + srcLines[3] + "\n" + srcLines[4] + "\n"))
+	forkLines := []string{
+		`{"timestamp":"2026-12-16T10:01:00.000Z","ordinal":5,"type":"session_meta","payload":{"session_id":"` + forkID + `","id":"` + forkID + `","forked_from_id":"` + srcID + `","forked_from_ordinal_exclusive":5,"timestamp":"2026-12-16T10:01:00.000Z","cwd":"/tmp/x","model_provider":"oneapi","history_base":{"thread_id":"` + srcID + `","end_ordinal_exclusive":5,"end_byte_offset":` + jsonNum(cutBytes) + `}}}`,
+		`{"timestamp":"2026-12-16T10:01:01.000Z","ordinal":6,"type":"turn_context","payload":{"model":"gpt-6-sol","cwd":"/tmp/x"}}`,
+		`{"timestamp":"2026-12-16T10:01:02.000Z","ordinal":7,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fork question"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
+		`{"timestamp":"2026-12-16T10:01:03.000Z","ordinal":8,"type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_fork","content":[{"type":"output_text","text":"fork answer"}]}}`,
+		`{"timestamp":"2026-12-16T10:01:04.000Z","ordinal":9,"type":"token_usage_record","payload":{"usage":{"input_tokens":4,"output_tokens":1}}}`,
+	}
+	forkRaw := ""
+	for _, l := range forkLines {
+		forkRaw += l + "\n"
+	}
+	forkPath := filepath.Join(dir, "rollout-2026-12-16T10-01-00-"+forkID+".jsonl")
+	if err := os.WriteFile(forkPath, []byte(forkRaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sess, err := FetchSession(home, forkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Title != "source question" {
+		t.Fatalf("title = %q, want inherited source prompt", sess.Title)
+	}
+	var userTexts []string
+	inherited := map[string]bool{}
+	for _, m := range sess.Messages {
+		if m.Kind == "user" || (m.Kind == "assistant") {
+			userTexts = append(userTexts, m.Kind+":"+m.Text)
+			inherited[m.Kind+":"+m.Text] = m.Inherited
+		}
+	}
+	want := []string{"user:source question", "assistant:source answer", "user:fork question", "assistant:fork answer"}
+	if strings.Join(userTexts, "|") != strings.Join(want, "|") {
+		t.Fatalf("messages = %v, want %v", userTexts, want)
+	}
+	if !inherited["user:source question"] || !inherited["assistant:source answer"] {
+		t.Fatalf("inherited flag missing on prefix: %v", inherited)
+	}
+	if inherited["user:fork question"] || inherited["assistant:fork answer"] {
+		t.Fatalf("fork's own turns must not be marked inherited: %v", inherited)
+	}
+
+	fa := ScanSession(sess)
+	// Only the fork's own user prompt + assistant reply count; the inherited
+	// prefix (incl. its source usage) stays out of the fork's aggregate.
+	if fa.Counted != 2 {
+		t.Fatalf("fork counted = %d, want 2 (own turns only)", fa.Counted)
+	}
+	if mu := fa.ModelUsage["oneapi/gpt-6-sol"]; mu.InputTokens != 4 || mu.OutputTokens != 1 {
+		t.Fatalf("fork model usage = %+v, want only its own usage", mu)
+	}
+
+	// The original source rollout still parses whole and unmarked.
+	srcSess, err := FetchSession(home, srcID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(srcSess.Messages) == 0 || srcSess.Messages[0].Inherited {
+		t.Fatalf("source messages should be unmarked: %+v", srcSess.Messages)
+	}
+	var srcUsers []string
+	for _, m := range srcSess.Messages {
+		if m.Kind == "user" {
+			srcUsers = append(srcUsers, m.Text)
+		}
+	}
+	if strings.Join(srcUsers, "|") != "source question|source later turn" {
+		t.Fatalf("source users = %v", srcUsers)
+	}
+}
+
+// TestParseRolloutHistoryBaseMissingSource: a dangling history_base (source
+// rollout gone) degrades to the fork's own turns instead of failing the replay.
+func TestParseRolloutHistoryBaseMissingSource(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "sessions", "2026", "12", "16")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	forkID := "cccccccc-1111-2222-3333-444444444444"
+	raw := `{"timestamp":"2026-12-16T10:01:00.000Z","ordinal":5,"type":"session_meta","payload":{"session_id":"` + forkID + `","id":"` + forkID + `","history_base":{"thread_id":"dddddddd-1111-2222-3333-444444444444","end_ordinal_exclusive":5,"end_byte_offset":100}}}` + "\n" +
+		`{"timestamp":"2026-12-16T10:01:02.000Z","ordinal":7,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fork only"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}` + "\n"
+	path := filepath.Join(dir, "rollout-2026-12-16T10-01-00-"+forkID+".jsonl")
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := FetchSession(home, forkID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sess.Messages) != 1 || sess.Messages[0].Text != "fork only" {
+		t.Fatalf("messages = %+v", sess.Messages)
 	}
 }

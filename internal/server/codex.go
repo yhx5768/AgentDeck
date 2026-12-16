@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"cc-webui/internal/codexhist"
 	"cc-webui/internal/config"
+	"cc-webui/internal/store"
 )
 
 // codexHome resolves the home directory of a codex-kind cli.
@@ -119,4 +121,57 @@ func (s *Server) handleCodexSessionPreview(w http.ResponseWriter, r *http.Reques
 		"updated_at": cx.Updated,
 		"messages":   cx.Preview(8),
 	})
+}
+
+// handleCodexFork forks a codex session through the CLI's own fork command
+// (`codex exec fork <thread-id>`). The CLI writes a new rollout whose
+// session_meta carries a history_base pointer into the source rollout; the
+// codexhist replay path follows that pointer, so the new session shows the
+// inherited history and continues with `exec resume <new-thread-id>`.
+func (s *Server) handleCodexFork(w http.ResponseWriter, r *http.Request, src *store.Session) {
+	cli := s.cfg().CLIByName(src.CLI)
+	if cli == nil {
+		writeErr(w, http.StatusInternalServerError, "cli not found: "+src.CLI)
+		return
+	}
+	if src.ClaudeSessionID == "" {
+		writeErr(w, http.StatusBadRequest, "source session has no codex session id yet (send first message to initialize)")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	_ = decode(r, &body)
+	name := body.Name
+	if name == "" {
+		name = src.Name + " (fork)"
+	}
+	forkedID, err := s.mgr.ForkCodex(src)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := time.Now()
+	sess := &store.Session{
+		ID:              newID(),
+		Name:            name,
+		CLI:             src.CLI,
+		Provider:        src.Provider,
+		ModelOverride:   src.ModelOverride,
+		EffortOverride:  src.EffortOverride,
+		PermissionMode:  src.PermissionMode,
+		RolePrompt:      src.RolePrompt,
+		MainAgent:       src.MainAgent,
+		ParentID:        src.ParentID,
+		Cwd:             src.Cwd,
+		ClaudeSessionID: forkedID,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	// 刻意不复制 Goal（与 claude/qoder fork 同一语义）：fork 是一条新分支。
+	if err := s.st.Upsert(sess, nil); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, s.view(sess))
 }
