@@ -34,6 +34,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"cc-webui/internal/config"
 )
 
 // SessionInfo mirrors opencodehist.SessionInfo (same JSON shape).
@@ -113,13 +115,14 @@ const execTimeout = 45 * time.Second
 
 // runCLI executes the opencode binary with args (already including
 // --standalone) and returns stdout. stderr is folded into the error.
-func runCLI(cliPath string, dir string, args ...string) ([]byte, error) {
+func runCLI(cliPath string, dir string, env map[string]string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cliPath, args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	cmd.Env = config.ExecEnv(env)
 	// Capture stdout to a temp file: a large export exceeds the 64KiB pipe
 	// buffer and the CLI exits before flushing the rest (same fix as
 	// opencodehist).
@@ -147,7 +150,12 @@ func runCLI(cliPath string, dir string, args ...string) ([]byte, error) {
 // List returns the sessions of one project bucket (the process cwd's project),
 // newest first. dir selects the bucket; empty keeps cc-webui's own cwd.
 func List(cliPath, dir string) ([]SessionInfo, error) {
-	raw, err := runCLI(cliPath, dir, "session", "list", "--format", "json", "--standalone")
+	return ListWithEnv(cliPath, dir, nil)
+}
+
+// ListWithEnv is List with the cli's effective env overlaid.
+func ListWithEnv(cliPath, dir string, env map[string]string) ([]SessionInfo, error) {
+	raw, err := runCLI(cliPath, dir, env, "session", "list", "--format", "json", "--standalone")
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +190,12 @@ func List(cliPath, dir string) ([]SessionInfo, error) {
 //
 // `parentID=null` hides subagent (child) sessions, matching `session list`.
 func ListAll(cliPath string) ([]SessionInfo, error) {
-	raw, err := runCLI(cliPath, "", "api", "session.list", "--param", "parentID=null", "--standalone")
+	return ListAllWithEnv(cliPath, nil)
+}
+
+// ListAllWithEnv is ListAll with the cli's effective env overlaid.
+func ListAllWithEnv(cliPath string, env map[string]string) ([]SessionInfo, error) {
+	raw, err := runCLI(cliPath, "", env, "api", "session.list", "--param", "parentID=null", "--standalone")
 	if err != nil {
 		return nil, err
 	}
@@ -218,7 +231,12 @@ func ListAll(cliPath string) ([]SessionInfo, error) {
 
 // FetchSession exports one session (`session export <id> --standalone`).
 func FetchSession(cliPath, sessionID string) (*Session, error) {
-	raw, err := runCLI(cliPath, "", "session", "export", sessionID, "--standalone")
+	return FetchSessionWithEnv(cliPath, sessionID, nil)
+}
+
+// FetchSessionWithEnv is FetchSession with the cli's effective env overlaid.
+func FetchSessionWithEnv(cliPath, sessionID string, env map[string]string) (*Session, error) {
+	raw, err := runCLI(cliPath, "", env, "session", "export", sessionID, "--standalone")
 	if err != nil {
 		return nil, err
 	}

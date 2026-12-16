@@ -332,7 +332,8 @@ func credentialEnv(k string) bool {
 		"GEMINI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY", "COHERE_API_KEY",
 		"AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
 		"AZURE_OPENAI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI",
-		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+		"http_proxy", "https_proxy", "all_proxy", "no_proxy",
 		"HTTP_PROXY_URL", "HTTPS_PROXY_URL":
 		return true
 	}

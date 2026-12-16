@@ -50,11 +50,18 @@ type Catalog struct {
 // server's stale-while-revalidate memo, which serves the cheap cached read on
 // the hot path and pays for the refresh in the background.
 func ProviderCatalog(cliPath, providerID string, refresh bool) (*Catalog, error) {
+	return ProviderCatalogWithEnv(cliPath, providerID, refresh, nil)
+}
+
+// ProviderCatalogWithEnv is ProviderCatalog with the cli's effective env
+// overlaid (a --refresh needs network access to models.dev, so a proxy
+// configured on the cli must reach this command too).
+func ProviderCatalogWithEnv(cliPath, providerID string, refresh bool, env map[string]string) (*Catalog, error) {
 	args := []string{"models", providerID, "--verbose"}
 	if refresh {
 		args = append(args, "--refresh")
 	}
-	raw, err := runCLI(cliPath, args...)
+	raw, err := runCLI(cliPath, env, args...)
 	if err != nil {
 		return nil, err
 	}

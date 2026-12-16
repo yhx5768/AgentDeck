@@ -20,10 +20,11 @@ func ocIsV2(cli *config.CLI) bool {
 
 // ocList lists one project bucket, whichever protocol the binary speaks.
 func ocList(cli *config.CLI, dir string) ([]opencodehist.SessionInfo, error) {
+	env := cli.EffectiveEnv(nil, "")
 	if !ocIsV2(cli) {
-		return opencodehist.List(cli.Path, dir)
+		return opencodehist.ListWithEnv(cli.Path, dir, env)
 	}
-	rows, err := opencodev2.List(cli.Path, dir)
+	rows, err := opencodev2.ListWithEnv(cli.Path, dir, env)
 	if err != nil {
 		return nil, err
 	}
@@ -32,10 +33,11 @@ func ocList(cli *config.CLI, dir string) ([]opencodehist.SessionInfo, error) {
 
 // ocListAll lists every top-level session across projects.
 func ocListAll(cli *config.CLI) ([]opencodehist.SessionInfo, error) {
+	env := cli.EffectiveEnv(nil, "")
 	if !ocIsV2(cli) {
-		return opencodehist.ListAll(cli.Path)
+		return opencodehist.ListAllWithEnv(cli.Path, env)
 	}
-	rows, err := opencodev2.ListAll(cli.Path)
+	rows, err := opencodev2.ListAllWithEnv(cli.Path, env)
 	if err != nil {
 		return nil, err
 	}
@@ -55,14 +57,15 @@ func toHistInfo(rows []opencodev2.SessionInfo) []opencodehist.SessionInfo {
 
 // ocReplayEvents converts a session's transcript into canonical replay events.
 func ocReplayEvents(cli *config.CLI, id string) ([]*store.Event, error) {
+	env := cli.EffectiveEnv(nil, "")
 	if !ocIsV2(cli) {
-		s, err := opencodehist.FetchSession(cli.Path, id)
+		s, err := opencodehist.FetchSessionWithEnv(cli.Path, id, env)
 		if err != nil {
 			return nil, err
 		}
 		return s.ToEvents(), nil
 	}
-	s, err := opencodev2.FetchSession(cli.Path, id)
+	s, err := opencodev2.FetchSessionWithEnv(cli.Path, id, env)
 	if err != nil {
 		return nil, err
 	}
@@ -72,14 +75,15 @@ func ocReplayEvents(cli *config.CLI, id string) ([]*store.Event, error) {
 // ocImportModel returns the model a session ran on (for import alignment) and
 // doubles as the readability check.
 func ocImportModel(cli *config.CLI, id string) (string, error) {
+	env := cli.EffectiveEnv(nil, "")
 	if !ocIsV2(cli) {
-		s, err := opencodehist.FetchSession(cli.Path, id)
+		s, err := opencodehist.FetchSessionWithEnv(cli.Path, id, env)
 		if err != nil {
 			return "", err
 		}
 		return s.ModelID, nil
 	}
-	s, err := opencodev2.FetchSession(cli.Path, id)
+	s, err := opencodev2.FetchSessionWithEnv(cli.Path, id, env)
 	if err != nil {
 		return "", err
 	}
@@ -88,14 +92,15 @@ func ocImportModel(cli *config.CLI, id string) (string, error) {
 
 // ocPreview returns the import-preview fields (id, cwd, updated, messages).
 func ocPreview(cli *config.CLI, id string) (string, string, time.Time, []opencodehist.PreviewMessage, error) {
+	env := cli.EffectiveEnv(nil, "")
 	if !ocIsV2(cli) {
-		s, err := opencodehist.FetchSession(cli.Path, id)
+		s, err := opencodehist.FetchSessionWithEnv(cli.Path, id, env)
 		if err != nil {
 			return "", "", time.Time{}, nil, err
 		}
 		return s.ID, s.Directory, s.UpdatedAt, s.Preview(8), nil
 	}
-	s, err := opencodev2.FetchSession(cli.Path, id)
+	s, err := opencodev2.FetchSessionWithEnv(cli.Path, id, env)
 	if err != nil {
 		return "", "", time.Time{}, nil, err
 	}
@@ -109,11 +114,13 @@ func ocPreview(cli *config.CLI, id string) (string, string, time.Time, []opencod
 // readOpenCodeCatalog reads a provider's model catalog for the binary's
 // protocol, normalizing onto opencodehist.Catalog so the memo and the two
 // endpoints stay protocol-agnostic.
-func readOpenCodeCatalog(cli *config.CLI, providerID string, refresh bool) (*opencodehist.Catalog, error) {
+func readOpenCodeCatalog(cli *config.CLI, prov *config.Provider, refresh bool) (*opencodehist.Catalog, error) {
+	providerID := prov.Name
+	env := cli.EffectiveEnv(prov, "")
 	if !ocIsV2(cli) {
-		return opencodehist.ProviderCatalog(cli.Path, providerID, refresh)
+		return opencodehist.ProviderCatalogWithEnv(cli.Path, providerID, refresh, env)
 	}
-	c, err := opencodev2.ProviderCatalog(cli.Path, providerID, refresh)
+	c, err := opencodev2.ProviderCatalogWithEnv(cli.Path, providerID, refresh, env)
 	if err != nil {
 		return nil, err
 	}

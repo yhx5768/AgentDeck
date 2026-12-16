@@ -349,6 +349,30 @@ providers:
 
 Full fields: `config.example.yaml` (the trimmed Claude Code / Codex variant is `du_int.config.example.yaml`). `html_render_hint: false` turns off the per-turn report / visualization convention injected into the model.
 
+### Per-CLI proxy
+
+A CLI that needs a proxy can declare `proxy` on its `cli` (or on a `provider` / `model`) instead of changing the system environment:
+
+```yaml
+clis:
+  - name: "codex"
+    kind: "codex"
+    path: "codex"
+    proxy: "http://127.0.0.1:7890"        # shorthand: http/https/all all use this URL
+```
+
+Per-protocol form (equivalent to `export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890 all_proxy=socks5://127.0.0.1:7890`):
+
+```yaml
+    proxy:
+      http: "http://127.0.0.1:7890"
+      https: "http://127.0.0.1:7890"
+      all: "socks5://127.0.0.1:7890"
+      no_proxy: "localhost,127.0.0.1,::1"
+```
+
+`proxy` expands into both lowercase and uppercase spellings of `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy` (CLIs and the tools they spawn disagree on case), and reaches every CLI invocation: each turn's process and its children, model-catalog queries, transcript reads and `opencode serve`. Layers still merge `cli → provider → model`; an explicit `env` entry in the same layer wins over `proxy`, and you can also write those variables directly under `env`. Resident Claude processes fix their environment at spawn — restart the resident (toggle off/on) after changing the proxy.
+
 ### Engine differences
 
 | `kind` | Typical binary | Notes |

@@ -371,6 +371,30 @@ providers:
 
 完整字段见 `config.example.yaml`（只保留 Claude Code / Codex 的精简版见 `du_int.config.example.yaml`）。`html_render_hint: false` 可关掉每轮向模型注入的报告 / 可视化输出约定。
 
+### 给 CLI 配代理
+
+需要走代理的 CLI 在 `cli`（或 `provider` / `model`）上加 `proxy`，不用改系统环境：
+
+```yaml
+clis:
+  - name: "codex"
+    kind: "codex"
+    path: "codex"
+    proxy: "http://127.0.0.1:7890"        # 简写：http/https/all 都用这个地址
+```
+
+也可以按协议分别指定（等价于 `export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890 all_proxy=socks5://127.0.0.1:7890`）：
+
+```yaml
+    proxy:
+      http: "http://127.0.0.1:7890"
+      https: "http://127.0.0.1:7890"
+      all: "socks5://127.0.0.1:7890"
+      no_proxy: "localhost,127.0.0.1,::1"
+```
+
+`proxy` 会展开成 `http_proxy` / `HTTP_PROXY`、`https_proxy` / `HTTPS_PROXY`、`all_proxy` / `ALL_PROXY`、`no_proxy` / `NO_PROXY` 两套大小写变量（不同 CLI 和子工具读的大小写不一致）。除了每轮 CLI 进程及其子进程，模型清单、会话读取、opencode serve 等辅助调用也会带上同一份环境。层间仍按 `cli → provider → model` 覆盖，同层显式 `env` 里的同名键优先于 `proxy`；也可以直接在 `env` 里写这些变量。常驻 Claude 进程在启动时固定环境，改完配置后需重启常驻（关掉再开）生效。
+
 ### 引擎差异
 
 | `kind` | 典型二进制 | 差异要点 |
