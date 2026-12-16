@@ -886,7 +886,7 @@ func (m *Manager) runOpenCodeTurnV2(sessionID string, msg Message, sess *store.S
 		return st.Time.Busy, st.Time.Idle, nil
 	}
 
-	prompt := opencodev2.PromptInput{Text: msg.Text}
+	prompt := opencodev2.PromptInput{Text: withHandoff(msg.Handoff, msg.Text)}
 	for _, img := range msg.Images {
 		prompt.Files = append(prompt.Files, opencodev2.PromptFile{
 			URI: "data:" + img.MediaType + ";base64," + img.Data,

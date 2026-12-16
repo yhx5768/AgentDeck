@@ -1,7 +1,12 @@
 // Model catalog discovery for the codex engine.
 //
-// Native codex ships its model metadata inside the binary: `codex debug models
-// --bundled` dumps it as JSON without touching the network (slug, display
+// Native codex exposes its model catalog as JSON via `codex debug models`.
+// Without `--bundled` this is the account-scoped live catalog (it refreshes
+// from the server and caches the result in $CODEX_HOME/models_cache.json);
+// different accounts see different models. With `--bundled` it dumps the
+// catalog compiled into the binary without touching the network — that stays
+// as the offline fallback for older CLIs or when the live query fails, times
+// out, or yields no visible models. Both shapes are the same (slug, display
 // name, supported reasoning levels, input modalities, context window).
 //
 // A launcher wrapper is different. `ducx` (Baidu's codex fork) serves its own
@@ -84,7 +89,11 @@ func (c *Catalog) EffortOK(id, effort string) bool {
 
 // ---- CLI invocation + memo ----
 
-const catalogTTL = 10 * time.Minute
+const (
+	catalogTTL            = 10 * time.Minute
+	liveCatalogTimeout    = 15 * time.Second
+	bundledCatalogTimeout = 20 * time.Second
+)
 
 var (
 	catalogMu    sync.Mutex
@@ -129,31 +138,68 @@ func LoadCatalogFor(cliPath, home, modelProvider string, fresh bool) (*Catalog, 
 	return cat, nil
 }
 
-// fetchCatalog tries the wrapper's own catalog first, then the bundled dump,
-// then the wrapper's id-only `models` command.
+// fetchCatalog tries the wrapper's own catalog first. For native codex it
+// then prefers the account-scoped live catalog (`debug models`) and falls
+// back to the offline bundled dump (`debug models --bundled`) when the live
+// query fails, times out, or reports no visible models. A wrapper that has
+// not materialized its catalog file yet falls back to the bundled dump (when
+// recognized) and then its id-only `models` command.
 func fetchCatalog(cliPath, home, modelProvider string) (*Catalog, error) {
 	if cat, err := loadWrapperCatalog(home, modelProvider); err == nil {
 		return cat, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, cliPath, "debug", "models", "--bundled")
-	if raw, err := cmd.Output(); err == nil {
-		if cat, perr := ParseModels(raw); perr == nil {
+	if !isCodexWrapper(cliPath) {
+		if cat, err := runModelsDump(cliPath, home, liveCatalogTimeout); err == nil {
 			return cat, nil
 		}
+	}
+	if cat, err := runModelsDump(cliPath, home, bundledCatalogTimeout, "--bundled"); err == nil {
+		return cat, nil
 	}
 	// Native codex has no `models` subcommand — passing it would run a prompt
 	// with that text. Only launcher wrappers implement it.
 	if isCodexWrapper(cliPath) {
-		cmd = exec.CommandContext(ctx, cliPath, "models")
+		ctx, cancel := context.WithTimeout(context.Background(), bundledCatalogTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, cliPath, "models")
 		if raw, err := cmd.Output(); err == nil {
 			if cat, perr := parseModelsCommand(raw); perr == nil {
 				return cat, nil
 			}
 		}
 	}
-	return nil, fmt.Errorf("读取 codex 模型目录失败（%s）: 既没有 wrapper catalog，也没有 bundled catalog", cliPath)
+	return nil, fmt.Errorf("读取 codex 模型目录失败（%s）: 既没有 wrapper catalog，也没有可用模型目录", cliPath)
+}
+
+// runModelsDump runs `codex debug models [extraArgs...]` with its own timeout.
+// home is passed as CODEX_HOME so the live catalog reads the same account/cache
+// the cli uses (the bundled dump ignores it).
+func runModelsDump(cliPath, home string, timeout time.Duration, extraArgs ...string) (*Catalog, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	args := append([]string{"debug", "models"}, extraArgs...)
+	cmd := exec.CommandContext(ctx, cliPath, args...)
+	if strings.TrimSpace(home) != "" {
+		cmd.Env = envWithCodexHome(home)
+	}
+	raw, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	return ParseModels(raw)
+}
+
+// envWithCodexHome returns os.Environ() with CODEX_HOME replaced by home.
+func envWithCodexHome(home string) []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, HomeEnv+"=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, HomeEnv+"="+home)
 }
 
 // loadWrapperCatalog reads a launcher's materialized gateway catalog:
@@ -222,9 +268,9 @@ func parseModelsCommand(raw []byte) (*Catalog, error) {
 	return catalog, nil
 }
 
-// bundledOutput is the subset of `debug models --bundled` we read. The real
-// document is ~650 KB of model metadata (base instructions included); defining
-// only the keys we need keeps the parse cheap.
+// bundledOutput is the subset of `debug models` (live or --bundled; same
+// shape) we read. The real document is up to ~1 MB of model metadata (base
+// instructions included); defining only the keys we need keeps the parse cheap.
 type bundledOutput struct {
 	Models []bundledModel `json:"models"`
 }
@@ -291,7 +337,7 @@ func ParseModels(raw []byte) (*Catalog, error) {
 		})
 	}
 	if len(catalog.Models) == 0 {
-		return nil, fmt.Errorf("codex 模型目录为空（CLI 是否支持 debug models --bundled？）")
+		return nil, fmt.Errorf("codex 模型目录为空（CLI 是否支持 debug models？）")
 	}
 	return catalog, nil
 }

@@ -325,6 +325,10 @@ func (s *Server) handlePatchGroupMember(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusNotFound, "member session not found")
 		return
 	}
+	if cli.Kind != s.engineOf(sess) {
+		writeErr(w, http.StatusBadRequest, "成员会话暂不支持跨引擎切换，请改用单聊会话")
+		return
+	}
 	if err := s.st.Upsert(sess, func(cur *store.Session) {
 		cur.CLI = cli.Name
 		cur.Provider = prov.Name

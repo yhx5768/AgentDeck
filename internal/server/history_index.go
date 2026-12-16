@@ -76,6 +76,7 @@ func (s *Server) historyIndexFingerprintFast(sess *store.Session) (string, bool)
 	if fi, err := os.Stat(s.st.EventPath(sess.ID)); err == nil {
 		parts = append(parts, fmt.Sprintf("e=%d:%d", fi.Size(), fi.ModTime().UnixNano()))
 	}
+	parts = append(parts, s.st.CanonicalFingerprint(sess.ID))
 	return strings.Join(parts, "|"), true
 }
 
@@ -90,6 +91,7 @@ func (s *Server) historyIndexFingerprintMerged(sess *store.Session, merged []*st
 	if fi, err := os.Stat(s.st.EventPath(sess.ID)); err == nil {
 		parts = append(parts, fmt.Sprintf("e=%d:%d", fi.Size(), fi.ModTime().UnixNano()))
 	}
+	parts = append(parts, s.st.CanonicalFingerprint(sess.ID))
 	return strings.Join(parts, "|")
 }
 
@@ -106,6 +108,12 @@ func (s *Server) ensureHistoryIndex(sess *store.Session, wait bool) (histindex.S
 	idx, err := s.historyIndexStore()
 	if err != nil {
 		return histindex.SessionInfo{}, false, err
+	}
+	s.ensureCanonicalMaterialized(sess.ID)
+	if s.st != nil {
+		if cur := s.st.Get(sess.ID); cur != nil {
+			sess = cur
+		}
 	}
 	fp, fast := s.historyIndexFingerprintFast(sess)
 	var merged []*store.Event
