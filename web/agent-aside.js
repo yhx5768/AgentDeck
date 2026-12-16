@@ -263,6 +263,12 @@ function agentRenderAside(force) {
     root.append(main, paEl('div', { class: 'pa-acmp', id: 'pa-acmp' }));
   }
   const m = paAsideModel();
+  // 看板轻量快照不带时间线：右栏聚焦的卡如果是还没取过详情的卡，拉一次完整
+  // 任务（合并进 state.agentBoard 后签名里的 timeline 长度会变，下面会重绘）。
+  if (m.task && typeof boardTaskNeedsDetail === 'function' && boardTaskNeedsDetail(m.task)
+    && typeof boardFetchTaskDetail === 'function') {
+    boardFetchTaskDetail(m.task.id).then(() => agentRenderAside(false));
+  }
   const sig = paAsideSig(m);
   if (force || main.dataset.sig !== sig) {
     const keyOf = m.taskId + '|' + pa.ui.tab + '|' + pa.ui.sel;

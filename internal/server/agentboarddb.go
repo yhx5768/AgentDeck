@@ -55,7 +55,16 @@ func (s *Server) handleAgentBoardDB(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	snapshot, err := st.Snapshot()
+	var snapshot map[string]any
+	var err error
+	// lite=1 omits per-task timeline/artifacts: the board page renders cards
+	// from the snapshot and SSE deltas, and fetches one task's full detail on
+	// demand (GET /api/agent-board/tasks/{id}).
+	if r.URL.Query().Get("lite") == "1" {
+		snapshot, err = st.SnapshotLite()
+	} else {
+		snapshot, err = st.Snapshot()
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "读取看板数据库失败: "+err.Error())
 		return

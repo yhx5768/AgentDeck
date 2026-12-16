@@ -779,15 +779,11 @@ function renderIcons(root) {
     s.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())
      .replace(/^[a-z]/, (c) => c.toUpperCase());
   const icons = {};
-  const missing = [];
   for (const k of wanted) {
     // lucide 把 "chevron-down" 转 "ChevronDown" 后查 icons map，map 必须用 PascalCase key
     const pascal = toPascal(k);
     if (all[pascal]) icons[pascal] = all[pascal];
-    else missing.push(k);
   }
-  const matches = scope.querySelectorAll('[data-lucide]').length;
-  console.log('[lucide] found', matches, 'data-lucide elements; icons:', Object.keys(icons).length, 'missing:', missing);
   window.lucide.createIcons({
     icons,
     attrs: { 'stroke-width': 1.75 },
@@ -1211,9 +1207,11 @@ function applyPreviewWorkers() {
 }
 
 async function loadSessions() {
+  // lite=1 省掉全量会话里的 slash_commands / role_prompt / resume_command：
+  // 这些只有当前打开的会话用得到（openSession 走 GET /api/sessions/{id} 拿完整版）。
   const [active2, archived] = await Promise.all([
-    api('/api/sessions'),
-    api('/api/sessions?archived=true').catch(() => []),
+    api('/api/sessions?lite=1'),
+    api('/api/sessions?archived=true&lite=1').catch(() => []),
   ]);
   state.sessions = active2;
   state.archived = archived;
@@ -1810,11 +1808,20 @@ function renderMainAgents() {
 async function ensureMainAgentBoard() {
   if (state.previewWorkers || !mainAgentSessions().length) return;
   if (state.mainAgentBoardLoading) return;
-  if (state.agentBoard && Date.now() - (state.mainAgentBoardAt || 0) < 10000) return;
+  if (state.agentBoard) {
+    const age = Date.now() - Math.max(state.boardLastFullAt || 0, state.mainAgentBoardAt || 0);
+    // 看板走了 SSE 增量（看板 tab / PA / worker 卡片任一连接在线）时，全量只做
+    // 5 分钟兜底；没有 SSE 连接时退到 60 秒一次轻量快照。不要每 10s 拉全量。
+    const sseUp = !!((state.boardEs && state.boardEsOpen)
+      || (typeof pa !== 'undefined' && pa.boardEs && pa.boardEsOpen));
+    if (age < (sseUp ? 5 * 60 * 1000 : 60 * 1000)) return;
+  }
   state.mainAgentBoardLoading = true;
   try {
-    state.agentBoard = await api('/api/agent-board');
-    state.mainAgentBoardAt = Date.now();
+    // lite=1：卡片元数据足够画头像条；单卡时间线按需取（后端仍保留完整快照）。
+    const data = await api('/api/agent-board?lite=1');
+    if (typeof boardApplySnapshotData === 'function') boardApplySnapshotData(data);
+    else { state.agentBoard = data; state.mainAgentBoardAt = Date.now(); }
     renderMainAgents();
   } catch (_) {
     state.mainAgentBoardAt = Date.now();
@@ -1952,7 +1959,9 @@ function renderSessionList() {
     header.innerHTML = `<span class="chev"><i data-lucide="chevron-down"></i></span><i data-lucide="folder" class="dir-icon"></i><span class="dir"></span><span class="count"></span><button class="group-migrate-btn icon-btn" title="迁移/修改工作区路径"><i data-lucide="settings"></i></button><button class="group-add-btn icon-btn" title="新建单聊 / 群聊"><i data-lucide="plus"></i></button>`;
     header.querySelector('.dir').textContent = shortenPath(cwd);
     header.title = cwd;
-    renderIcons(header);
+    // 不在每个项目组上单独 renderIcons：lucide 每次调用 ~20-30ms，几十个
+    // 工作区分组会阻塞主线程近 1 秒（5s 轮询每轮都卡）；循环结束后统一一次
+    // renderIcons(el) 处理整棵子树。
     header.onclick = (e) => {
       if (e.target.closest('.group-add-btn') || e.target.closest('.group-migrate-btn')) return;
       if (collapsedGroups.has(cwd)) {
@@ -2817,7 +2826,14 @@ function switchChatTab(tab) {
   $('#composer').classList.toggle('hidden', isTraj || isBoard);
   if (!isBoard) { boardCloseDrawer(); boardDisconnect(); }
   if (isTraj) trajShow();
-  if (isBoard) { boardConnect(); boardShow(); }
+  if (isBoard) {
+    // Personal Agent 模式已经有一条常驻 /api/agent-board/events（pa.boardEs）
+    // 在同步同一份 state.agentBoard，不必再开第二条重复连接（还会在 ready 时
+    // 多触发一次全量补拉）。
+    const paSse = typeof agentModeOn === 'function' && agentModeOn() && typeof pa !== 'undefined' && pa.boardEs;
+    if (!paSse) boardConnect();
+    boardShow();
+  }
   // display:none 的恢复/进入都不会产生 IntersectionObserver 的阈值变化（目标若
   // 在视口上方，隐藏前后相交比例都是 0），切 tab 时必须主动按几何位置重算：
   // 进入轨迹/看板时 gate 会收起它，切回对话时按当前滚动位置恢复。
@@ -2845,6 +2861,7 @@ function boardConnect() {
 
 function boardDisconnect() {
   boardStopFallback();
+  if (!state.boardEs) return; // PA 模式的 SSE 不走 state.boardEs，别清共享去重状态
   if (state.boardSyncTimer) {
     clearTimeout(state.boardSyncTimer);
     state.boardSyncTimer = 0;
@@ -2853,7 +2870,6 @@ function boardDisconnect() {
   state.boardPending.clear();
   state.boardNeedFull = false;
   state.boardSeenSeq.clear();
-  if (!state.boardEs) return;
   state.boardEs.close();
   state.boardEs = null;
 }
@@ -2866,6 +2882,10 @@ function boardOnReady() {
     if (!state.agentBoardLoading) boardLoadSnapshot();
     return;
   }
+  // 正在拉 / 刚拉过快照时不重复补全量（例如 PA 常驻 SSE 与看板 tab 首次
+  // ready 恰好在同一拍）。真正断线重连时 boardLastFullAt 已经老了，照常补。
+  if (state.agentBoardLoading || state.boardSyncing) return;
+  if (Date.now() - Math.max(state.boardLastFullAt || 0, state.mainAgentBoardAt || 0) < 1500) return;
   // 重连期间可能漏过事件：静默补一次全量，不闪 loading。
   state.boardNeedFull = true;
   boardSchedule(50);
@@ -2961,6 +2981,7 @@ async function boardLoadDeltas(changes) {
     state.mainAgentBoardAt = Date.now();
     renderMainAgents();
     if (typeof paAfterBoard === 'function') paAfterBoard();
+    if (typeof wcOnBoardChange === 'function') wcOnBoardChange();
   } catch (err) {
     // 单卡拉取失败（网络/404/已归档）→ 回退一次静默全量刷新；已有看板保持不动。
     state.boardNeedFull = true;
@@ -3862,6 +3883,13 @@ function wcRender(s) {
       body.className = 'wc-body wc-detail-scroll';
       body.append(wcTaskDetail(detailTask));
       panel.append(wcDetailHead(s, detailTask), body, wcDetailFooter(s, detailTask));
+      if (typeof boardTaskNeedsDetail === 'function' && boardTaskNeedsDetail(detailTask)
+        && typeof boardFetchTaskDetail === 'function') {
+        boardFetchTaskDetail(detailTask.id).then(() => {
+          if (state.wcDetail.taskId !== detailTask.id) return;
+          if (state.current && state.current.id === s.id) wcRender(state.current);
+        });
+      }
     } else {
       if (detailId) wcCloseDetail();
       panel.append(wcHead(s, tasks));
@@ -3899,11 +3927,29 @@ function wcConnect(s) {
   if (state.workerCardsEs && state.workerCardsSid === s.id) return;
   wcDisconnect();
   const es = new EventSource('/api/agent-board/events');
-  const refresh = () => wcRefresh(s.id);
-  es.addEventListener('ready', refresh);
-  es.addEventListener('board', refresh);
+  es.addEventListener('ready', () => wcRefresh(s.id));
+  es.addEventListener('board', (ev) => {
+    // 有 task_id delta 时走看板和 PA 同一套增量路径：只取受影响的那张卡，
+    // 重绘由 boardLoadDeltas/boardLoadSnapshot 末尾的 wcOnBoardChange 触发。
+    // 不能用整份快照响应每条看板事件（大看板每条事件都是 4-5 MB）。
+    let payload = null;
+    try { payload = JSON.parse((ev && ev.data) || '{}'); } catch (_) { payload = null; }
+    if (payload && !payload.full && Array.isArray(payload.changes) && payload.changes.length
+      && typeof boardIngestEvent === 'function') {
+      boardIngestEvent(ev);
+      return;
+    }
+    wcRefresh(s.id);
+  });
   state.workerCardsEs = es;
   state.workerCardsSid = s.id;
+}
+
+// 看板 state 更新后同步重绘当前 worker 的绑定卡片面板（没有面板/在 PA 模式时不做事）。
+function wcOnBoardChange() {
+  const cur = state.current;
+  if (!cur || cur.main_agent || !state.workerCardsEs) return;
+  if (typeof wcRender === 'function') wcRender(cur);
 }
 
 async function wcRefresh(sid) {
@@ -3911,8 +3957,9 @@ async function wcRefresh(sid) {
   if (state.agentBoardLoading) return;
   state.agentBoardLoading = true;
   try {
-    state.agentBoard = await api('/api/agent-board');
-    state.mainAgentBoardAt = Date.now();
+    const data = await api('/api/agent-board?lite=1');
+    if (typeof boardApplySnapshotData === 'function') boardApplySnapshotData(data);
+    else { state.agentBoard = data; state.mainAgentBoardAt = Date.now(); }
   } catch (_) {
     // 看板接口失败时保留旧快照，面板不闪空；记时间戳避免每次会话刷新都重试。
     state.mainAgentBoardAt = Date.now();
@@ -3939,7 +3986,7 @@ function wcOnSession(s) {
   wcRender(s);
   if (wcIsOpen(s)) wcConnect(s);
   else wcDisconnect();
-  const fresh = state.agentBoard && Date.now() - (state.mainAgentBoardAt || 0) < 10000;
+  const fresh = state.agentBoard && Date.now() - (state.mainAgentBoardAt || 0) < 60000;
   if (!fresh) wcRefresh(s.id);
 }
 
@@ -4118,7 +4165,87 @@ function boardPaneRow(label, value, copyValue) {
   return row;
 }
 
+// ---------- 看板轻量快照与按需详情 ----------
+// GET /api/agent-board?lite=1 只带卡片元数据、不带每张卡的时间线（大看板从
+// 4-5 MB 降到几百 KB，也省掉 N 次事件查询）。时间线由抽屉 / PA 右栏 /
+// worker 卡片详情打开时按需取 GET /api/agent-board/tasks/{id}；SSE delta 拉回
+// 的本来就是完整任务，合并后自然补齐。
+const boardTaskDetailInflight = new Map();
+function boardTaskNeedsDetail(task) {
+  if (!task) return false;
+  const timelinePending = !!(task.timeline_omitted && !Array.isArray(task.timeline));
+  // lite 快照给 artifacts 的是 [] 占位 + 标记，所以只看标记。
+  const artifactsPending = !!task.artifacts_omitted;
+  return timelinePending || artifactsPending;
+}
+function boardMergeTaskDetail(task) {
+  const data = state.agentBoard;
+  if (!data || !task || !task.id) return false;
+  const tasks = data.tasks || (data.tasks = []);
+  const idx = tasks.findIndex((t) => t.id === task.id);
+  if (idx < 0) return false;
+  const merged = Object.assign({}, tasks[idx], task);
+  if (Array.isArray(task.timeline)) delete merged.timeline_omitted;
+  if (Array.isArray(task.artifacts)) delete merged.artifacts_omitted;
+  tasks[idx] = merged;
+  return true;
+}
+function boardFetchTaskDetail(id, force) {
+  if (!id) return Promise.resolve(null);
+  const tasks = ((state.agentBoard && state.agentBoard.tasks) || []);
+  const cur = tasks.find((t) => t.id === id);
+  if (!cur) return Promise.resolve(null);
+  if (!force && !boardTaskNeedsDetail(cur)) return Promise.resolve(cur);
+  if (boardTaskDetailInflight.has(id)) return boardTaskDetailInflight.get(id);
+  const p = api('/api/agent-board/tasks/' + encodeURIComponent(id))
+    .then((res) => {
+      const task = res && res.task;
+      if (!task) throw new Error('empty task');
+      // SSE delta 可能已在这期间把完整任务合并进来了：别用更早发出的详情
+      // 响应把更新的时间线覆盖回去（force 是手动刷新，可以覆盖）。
+      const latest = ((state.agentBoard && state.agentBoard.tasks) || []).find((t) => t.id === id);
+      if (force || !latest || boardTaskNeedsDetail(latest)) boardMergeTaskDetail(task);
+      return latest || task;
+    })
+    .catch(() => {
+      // 取不到详情时别让每次渲染都重试：退化成空时间线 / 空产物列表。
+      const latest = ((state.agentBoard && state.agentBoard.tasks) || []).find((t) => t.id === id);
+      if (latest && boardTaskNeedsDetail(latest)) {
+        if (!Array.isArray(latest.timeline)) latest.timeline = [];
+        if (!Array.isArray(latest.artifacts)) latest.artifacts = [];
+        delete latest.timeline_omitted;
+        delete latest.artifacts_omitted;
+      }
+      return null;
+    })
+    .finally(() => boardTaskDetailInflight.delete(id));
+  boardTaskDetailInflight.set(id, p);
+  return p;
+}
+function boardApplySnapshotData(data) {
+  if (!data) return;
+  const old = new Map((((state.agentBoard || {}).tasks) || []).map((t) => [t.id, t]));
+  for (const t of (data.tasks || [])) {
+    if (!t) continue;
+    const prev = old.get(t.id);
+    if (!prev) continue;
+    if (t.timeline_omitted && !Array.isArray(t.timeline) && Array.isArray(prev.timeline)) {
+      t.timeline = prev.timeline;
+      delete t.timeline_omitted;
+    }
+    if (t.artifacts_omitted && Array.isArray(prev.artifacts) && !prev.artifacts_omitted) {
+      t.artifacts = prev.artifacts;
+      delete t.artifacts_omitted;
+    }
+  }
+  state.agentBoard = data;
+  state.mainAgentBoardAt = Date.now();
+  state.boardLastFullAt = Date.now();
+}
+
 function boardTaskEvents(task) {
+  // lite 快照的卡还没取时间线：返回空数组，别拿 progress 伪造一条「最近进度」
+  if (task && task.timeline_omitted && !Array.isArray(task.timeline)) return [];
   let events = Array.isArray(task.timeline) ? task.timeline.slice() : [];
   if (!events.length && task.progress) {
     events = [{ at: task.updated_at || '', kind: '最近进度', text: task.progress }];
@@ -4192,7 +4319,9 @@ function boardRenderOverview(task) {
     artifacts.innerHTML = '';
     artifacts.classList.remove('board-artifacts-grouped');
     const list = Array.isArray(task.artifacts) ? task.artifacts : [];
-    if (list.length) {
+    if (task.artifacts_omitted) {
+      artifacts.append(boardMuted('读取产物…'));
+    } else if (list.length) {
       artifacts.classList.add('board-artifacts-grouped');
       boardArtifactGroups(list).forEach((group, index) => {
         artifacts.append(boardArtifactRoundCard(group, index === 0));
@@ -4231,12 +4360,14 @@ function boardRenderOverview(task) {
 
   const stats = $('#board-drawer-stats');
   if (stats) {
+    const pendingDetail = !!(task && task.timeline_omitted && !Array.isArray(task.timeline));
     const events = boardTaskEvents(task);
     const replies = events.filter((e) => boardReplyKind(e.kind)).length;
     const users = events.filter((e) => e.kind === '用户消息').length;
     stats.innerHTML = '';
-    [['事件', events.length], ['回复', replies], ['用户消息', users],
-     ['存续', boardTaskAge(events)]].forEach(([label, value]) => {
+    [['事件', pendingDetail ? '…' : events.length], ['回复', pendingDetail ? '…' : replies],
+     ['用户消息', pendingDetail ? '…' : users],
+     ['存续', pendingDetail ? '…' : boardTaskAge(events)]].forEach(([label, value]) => {
       const box = document.createElement('div');
       box.className = 'board-stat';
       const num = document.createElement('b');
@@ -5243,10 +5374,17 @@ function boardRenderTimeline(task, opts) {
   const timeline = o.timeline || $('#board-drawer-timeline');
   const filters = o.filters || $('#board-drawer-filters');
   if (!timeline || !filters) return;
-  const events = boardTaskEvents(task);
+  const pendingDetail = !!(task && task.timeline_omitted && !Array.isArray(task.timeline));
+  const events = pendingDetail ? [] : boardTaskEvents(task);
   const count = o.timeline ? null : $('#board-drawer-timeline-count');
-  if (count) count.textContent = String(events.length);
+  if (count) count.textContent = pendingDetail ? '…' : String(events.length);
   const current = o.filter != null ? o.filter : boardTimelineFilter;
+  if (pendingDetail) {
+    filters.innerHTML = '';
+    timeline.innerHTML = '';
+    timeline.append(boardMuted('读取时间线…'));
+    return;
+  }
   if (!events.length) {
     filters.innerHTML = '';
     timeline.innerHTML = '';
@@ -5438,6 +5576,17 @@ function boardOpenDrawer(task, opts) {
   if (keepScroll && !changed && !revealed && timelineEl) timelineEl.scrollTop = timelineScroll;
   $('#board-drawer-mask').classList.add('open');
   $('#board-drawer').classList.add('open');
+  // 轻量快照的时间线是按需的：打开抽屉时若还没加载，拉完整任务后重绘一次。
+  if (typeof boardTaskNeedsDetail === 'function' && boardTaskNeedsDetail(task)
+    && typeof boardFetchTaskDetail === 'function') {
+    boardFetchTaskDetail(task.id).then(() => {
+      if (state.boardSelectedId !== task.id) return;
+      if (typeof agentModeOn === 'function' && agentModeOn()) return;
+      if (!$('#board-drawer').classList.contains('open')) return;
+      const cur = (((state.agentBoard || {}).tasks) || []).find((t) => t.id === task.id);
+      if (cur) boardOpenDrawer(cur, { keepScroll: true });
+    });
+  }
 }
 
 // ---------- 抽屉输入框：复用主对话的消息链路 ----------
@@ -6569,6 +6718,8 @@ function boardApplyTaskUpdates(results) {
       continue;
     }
     const task = Object.assign({}, prev || {}, result.task);
+    if (Array.isArray(task.timeline)) delete task.timeline_omitted;
+    if (Array.isArray(task.artifacts)) delete task.artifacts_omitted;
     if (prev) tasks[index] = task;
     else tasks.push(task);
     if (prev) affected.add(prev.status || '其他');
@@ -6679,10 +6830,14 @@ async function boardLoadSnapshot(opts) {
     updated.textContent = '刷新中…';
   }
   try {
-    const data = await api('/api/agent-board');
-    state.agentBoard = data;
-    state.mainAgentBoardAt = Date.now();
-    state.boardLastFullAt = Date.now();
+    // lite=1：不随快照传所有卡的时间线；卡片元数据 + 选中卡按需详情足够。
+    const data = await api('/api/agent-board?lite=1');
+    if (typeof boardApplySnapshotData === 'function') boardApplySnapshotData(data);
+    else {
+      state.agentBoard = data;
+      state.mainAgentBoardAt = Date.now();
+      state.boardLastFullAt = Date.now();
+    }
     state.boardLastError = '';
     const view = $('#board-view');
     const visible = view && !view.classList.contains('hidden');
@@ -6690,6 +6845,17 @@ async function boardLoadSnapshot(opts) {
     if (visible) renderBoard({ preserveScroll: !initial });
     renderMainAgents();
     if (typeof paAfterBoard === 'function') paAfterBoard();
+    if (typeof wcOnBoardChange === 'function') wcOnBoardChange();
+    // 手动刷新时把当前抽屉选中的卡也重取一次完整详情（轻量快照本身不带时间线）。
+    if (o.manual && state.boardSelectedId) {
+      boardFetchTaskDetail(state.boardSelectedId, true).then((task) => {
+        if (!task || state.boardSelectedId !== task.id) return;
+        if (typeof agentModeOn === 'function' && agentModeOn()) return;
+        if (!$('#board-drawer').classList.contains('open')) return;
+        const cur = ((state.agentBoard && state.agentBoard.tasks) || []).find((t) => t.id === task.id);
+        if (cur) boardOpenDrawer(cur, { keepScroll: true });
+      });
+    }
     return true;
   } catch (err) {
     state.boardLastError = (err && err.message) || String(err);
@@ -14301,8 +14467,12 @@ document.addEventListener('keydown', (e) => {
   updateMobileInputHint();
   setInterval(() => {
     loadSessions().catch(() => {});
-    refreshProfiles(); // config 热加载的轮询兜底（无 SSE 连接或广播丢失时）
   }, 5000);
+  // config 热加载有 session SSE 的 config_changed 广播；这里只留 60s 低频兜底
+  // （队列页没有 session SSE 连接时也能看到配置变化），不必跟随 5s 轮询每轮拉。
+  setInterval(() => {
+    refreshProfiles();
+  }, 60000);
 })();
 
 // ---------- Session Goals（自动续跑） ----------

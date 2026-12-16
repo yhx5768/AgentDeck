@@ -639,6 +639,19 @@ func (r *taskRow) toMap(events []map[string]any, artifacts []map[string]any) map
 	return task
 }
 
+// toMapLite returns the card metadata without the heavy detail (timeline and
+// artifact list). The board list only needs these fields; a card's full detail
+// is fetched on demand through GetTask. *_omitted tells the client that an
+// empty/missing field is "not loaded" rather than "no events / no artifacts".
+func (r *taskRow) toMapLite(artifacts []map[string]any) map[string]any {
+	task := r.toMap(nil, artifacts)
+	delete(task, "timeline")
+	task["timeline_omitted"] = true
+	task["artifacts"] = []map[string]any{}
+	task["artifacts_omitted"] = true
+	return task
+}
+
 func (s *Store) taskEvents(taskID string) ([]map[string]any, error) {
 	rows, err := s.db.Query(`SELECT at,kind,text,data FROM task_events WHERE task_id=?
 		ORDER BY at DESC, position ASC, seq ASC`, taskID)
@@ -1192,7 +1205,22 @@ func (s *Store) RevokeShare(id string) (map[string]any, error) {
 	return share.toMap(), nil
 }
 
+// Snapshot returns the full board snapshot, including every visible task's
+// complete timeline.
 func (s *Store) Snapshot() (map[string]any, error) {
+	return s.snapshot(false)
+}
+
+// SnapshotLite returns the board snapshot without per-task timelines. The
+// board page is SSE-driven: it needs card metadata once (and on resync) and
+// fetches one task's timeline on demand. Skipping every task's events keeps
+// this response an order of magnitude smaller than Snapshot (and avoids the
+// per-task event queries).
+func (s *Store) SnapshotLite() (map[string]any, error) {
+	return s.snapshot(true)
+}
+
+func (s *Store) snapshot(lite bool) (map[string]any, error) {
 	// Archived tasks are hidden from the board (and its counts) — the read-only
 	// UI has no "show archived" toggle, so surfacing them only inflates the
 	// columns and status counts.
@@ -1220,16 +1248,24 @@ func (s *Store) Snapshot() (map[string]any, error) {
 	tasks := make([]any, 0, len(taskRows))
 	counts := map[string]int{}
 	projectSet := map[string]bool{}
-	artifactsByTask, err := s.allArtifacts()
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range taskRows {
-		events, err := s.taskEvents(row.id)
+	var artifactsByTask map[string][]map[string]any
+	if !lite {
+		var err error
+		artifactsByTask, err = s.allArtifacts()
 		if err != nil {
 			return nil, err
 		}
-		tasks = append(tasks, row.toMap(events, artifactsByTask[row.id]))
+	}
+	for _, row := range taskRows {
+		if lite {
+			tasks = append(tasks, row.toMapLite(nil))
+		} else {
+			events, err := s.taskEvents(row.id)
+			if err != nil {
+				return nil, err
+			}
+			tasks = append(tasks, row.toMap(events, artifactsByTask[row.id]))
+		}
 		counts[row.status]++
 		if row.project != "" {
 			projectSet[row.project] = true
