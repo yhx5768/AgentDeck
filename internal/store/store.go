@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,7 +12,40 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	_ "modernc.org/sqlite"
 )
+
+// SessionSegment is one engine-bound slice of a conversation. The first
+// segment is created with the session; cross-engine switches close the current
+// segment and append a new one. NativeSessionID is the engine's own session id
+// for this segment (claude --resume / codex thread / opencode ses_...).
+// Materialized means the durable event history for this segment is already in
+// cc-webui's canonical event store (or there is nothing legacy to import).
+type SessionSegment struct {
+	Engine          string     `json:"engine,omitempty"`
+	CLI             string     `json:"cli,omitempty"`
+	Provider        string     `json:"provider,omitempty"`
+	Model           string     `json:"model,omitempty"`
+	Effort          string     `json:"effort,omitempty"`
+	PermissionMode  string     `json:"permission_mode,omitempty"`
+	NativeSessionID string     `json:"native_session_id,omitempty"`
+	Cwd             string     `json:"cwd,omitempty"`
+	StartedAt       time.Time  `json:"started_at,omitempty"`
+	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	Materialized    bool       `json:"materialized,omitempty"`
+	// MaterializeError records the last import failure for a legacy segment.
+	// Failed segments stay un-materialized and are retried after a backoff;
+	// they must never be marked Materialized on failure.
+	MaterializeError    string     `json:"materialize_error,omitempty"`
+	MaterializeFailedAt *time.Time `json:"materialize_failed_at,omitempty"`
+	// Resident snapshots whether this segment had a resident peer process at
+	// its end, so an immediate rollback can restore it.
+	Resident bool `json:"resident,omitempty"`
+	// SwitchID is the id of the persisted switch event that opened this
+	// segment. Empty for the initial segment.
+	SwitchID string `json:"switch_id,omitempty"`
+}
 
 // Session is the metadata of one managed chat session.
 type Session struct {
@@ -76,6 +110,13 @@ type Session struct {
 	// revisit. Cleared automatically when the user sends a follow-up message,
 	// signalling the revisit happened.
 	Todo bool `json:"todo"`
+	// SwitchBackUsed records that this conversation already used its one-shot
+	// rollback from a switch divider. Later switches are no longer rollbackable
+	// from the divider; users switch back through the CLI picker instead.
+	SwitchBackUsed bool `json:"switch_back_used,omitempty"`
+	// Segments is the ordered list of engine segments in this conversation.
+	// Legacy sessions without it are treated as one synthesized segment.
+	Segments []SessionSegment `json:"segments,omitempty"`
 	// Goal is a session-scoped "keep working until this is true" contract. See
 	// the Goal type. Nil when the session has none. Copied by Get/List so a
 	// caller holding a *Session can never write through to the stored goal.
@@ -198,7 +239,65 @@ func WithClaudeSID(new string) func(*Session) {
 			s.PreviousClaudeSessionIDs = append(s.PreviousClaudeSessionIDs, old)
 		}
 		s.ClaudeSessionID = new
+		if n := len(s.Segments); n > 0 {
+			s.Segments[n-1].NativeSessionID = new
+		}
 	}
+}
+
+func cloneSegment(seg SessionSegment) SessionSegment {
+	if seg.EndedAt != nil {
+		t := *seg.EndedAt
+		seg.EndedAt = &t
+	}
+	if seg.MaterializeFailedAt != nil {
+		t := *seg.MaterializeFailedAt
+		seg.MaterializeFailedAt = &t
+	}
+	return seg
+}
+
+func cloneSession(sess *Session) *Session {
+	cp := *sess
+	cp.Goal = cloneGoal(sess.Goal)
+	if sess.PreviousClaudeSessionIDs != nil {
+		cp.PreviousClaudeSessionIDs = append([]string(nil), sess.PreviousClaudeSessionIDs...)
+	}
+	if sess.SlashCommands != nil {
+		cp.SlashCommands = append([]string(nil), sess.SlashCommands...)
+	}
+	if sess.Segments != nil {
+		cp.Segments = make([]SessionSegment, len(sess.Segments))
+		for i, seg := range sess.Segments {
+			cp.Segments[i] = cloneSegment(seg)
+		}
+	}
+	return &cp
+}
+
+// SegmentsOf returns a deep copy of the session's segments, synthesizing a
+// legacy single segment when the session predates segment tracking.
+func SegmentsOf(sess *Session) []SessionSegment {
+	if sess == nil {
+		return nil
+	}
+	if len(sess.Segments) > 0 {
+		out := make([]SessionSegment, len(sess.Segments))
+		for i, seg := range sess.Segments {
+			out[i] = cloneSegment(seg)
+		}
+		return out
+	}
+	return []SessionSegment{{
+		CLI:             sess.CLI,
+		Provider:        sess.Provider,
+		Model:           sess.ModelOverride,
+		Effort:          sess.EffortOverride,
+		PermissionMode:  sess.PermissionMode,
+		NativeSessionID: sess.ClaudeSessionID,
+		Cwd:             sess.Cwd,
+		StartedAt:       sess.CreatedAt,
+	}}
 }
 
 // Event is one line in a session's event log.
@@ -240,6 +339,12 @@ type Store struct {
 	eventsMu sync.Mutex
 	events   map[string][]*Event // lazily loaded, append-only
 
+	// Canonical durable conversation events (assistant/tool/peer etc.) live in
+	// SQLite so replay does not have to re-parse engine transcripts and large
+	// sessions do not sit in the in-memory control-event map.
+	canonMu sync.Mutex
+	db      *sql.DB
+
 	notesMu sync.Mutex // protects notes.json (temp path collision + lost updates)
 }
 
@@ -248,6 +353,20 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{dir: dir, sessions: map[string]*Session{}, events: map[string][]*Event{}}
+	cdb, err := sql.Open("sqlite", filepath.Join(dir, "canonical-events.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, fmt.Errorf("open canonical events db: %w", err)
+	}
+	cdb.SetMaxOpenConns(4)
+	if _, err := cdb.Exec(`PRAGMA journal_mode = WAL`); err != nil {
+		cdb.Close()
+		return nil, fmt.Errorf("canonical events pragma: %w", err)
+	}
+	if _, err := cdb.Exec(canonicalSchema); err != nil {
+		cdb.Close()
+		return nil, fmt.Errorf("canonical events schema: %w", err)
+	}
+	s.db = cdb
 	raw, err := os.ReadFile(s.dbPath())
 	if err == nil {
 		var d db
@@ -261,6 +380,33 @@ func Open(dir string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+const canonicalSchema = `
+CREATE TABLE IF NOT EXISTS canonical_events (
+  session_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  ts INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (session_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_canonical_events_session_ts
+  ON canonical_events(session_id, ts, seq);
+CREATE TABLE IF NOT EXISTS session_handoff (
+  session_id TEXT PRIMARY KEY,
+  switch_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+`
+
+// Close releases the canonical event database handle.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
 }
 
 func (s *Store) dbPath() string { return filepath.Join(s.dir, "db.json") }
@@ -289,9 +435,7 @@ func (s *Store) List() []*Session {
 	defer s.mu.Unlock()
 	out := make([]*Session, 0, len(s.sessions))
 	for _, sess := range s.sessions {
-		cp := *sess
-		cp.Goal = cloneGoal(sess.Goal)
-		out = append(out, &cp)
+		out = append(out, cloneSession(sess))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		// Manual sort: stable order by sort_order; fallback to updated_at.
@@ -309,9 +453,7 @@ func (s *Store) Get(id string) *Session {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if sess, ok := s.sessions[id]; ok {
-		cp := *sess
-		cp.Goal = cloneGoal(sess.Goal)
-		return &cp
+		return cloneSession(sess)
 	}
 	return nil
 }
@@ -423,6 +565,9 @@ func (s *Store) Delete(id string) error {
 	s.eventsMu.Lock()
 	delete(s.events, id)
 	s.eventsMu.Unlock()
+	if err := s.DeleteCanonicalSession(id); err != nil {
+		return err
+	}
 	return os.RemoveAll(s.eventPath(id))
 }
 
@@ -594,4 +739,170 @@ func (s *Store) loadEventsLocked(sessionID string) ([]*Event, error) {
 	}
 	s.events[sessionID] = events
 	return events, nil
+}
+
+// ---- canonical durable event store ----
+
+// AppendCanonicalEvents appends durable conversation events (user prompt
+// imports, assistant/tool/peer stream events) to the canonical SQLite store.
+// Assigns per-session seqs in one transaction.
+func (s *Store) AppendCanonicalEvents(sessionID string, evs []*Event) error {
+	if s == nil || s.db == nil || sessionID == "" || len(evs) == 0 {
+		return nil
+	}
+	s.canonMu.Lock()
+	defer s.canonMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var maxSeq int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM canonical_events WHERE session_id=?`, sessionID).Scan(&maxSeq); err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO canonical_events(session_id, seq, ts, kind, data) VALUES(?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, ev := range evs {
+		if ev == nil {
+			continue
+		}
+		ts := ev.Ts
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		data := string(ev.Data)
+		if data == "" {
+			data = "null"
+		}
+		maxSeq++
+		if _, err := stmt.Exec(sessionID, maxSeq, ts.UnixNano(), ev.Kind, data); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// CanonicalEvents returns a session's canonical events ordered by time/seq.
+func (s *Store) CanonicalEvents(sessionID string) ([]*Event, error) {
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	rows, err := s.db.Query(
+		`SELECT seq, ts, kind, data FROM canonical_events WHERE session_id=? ORDER BY ts ASC, seq ASC`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Event
+	for rows.Next() {
+		var seq, ts int64
+		var kind, data string
+		if err := rows.Scan(&seq, &ts, &kind, &data); err != nil {
+			return nil, err
+		}
+		out = append(out, &Event{
+			Seq:  seq,
+			Ts:   time.Unix(0, ts),
+			Kind: kind,
+			Data: json.RawMessage(data),
+		})
+	}
+	return out, rows.Err()
+}
+
+// TruncateCanonicalFrom removes canonical events at/after ts (rewind).
+func (s *Store) TruncateCanonicalFrom(sessionID string, ts time.Time) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.canonMu.Lock()
+	defer s.canonMu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM canonical_events WHERE session_id=? AND ts >= ?`, sessionID, ts.UnixNano())
+	return err
+}
+
+// DeleteCanonicalSession removes all canonical events and pending handoff of a
+// deleted session.
+func (s *Store) DeleteCanonicalSession(sessionID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.canonMu.Lock()
+	defer s.canonMu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM canonical_events WHERE session_id=?`, sessionID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM session_handoff WHERE session_id=?`, sessionID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// CanonicalFingerprint is a cheap change detector for the canonical event
+// store (used by the search index).
+func (s *Store) CanonicalFingerprint(sessionID string) string {
+	if s == nil || s.db == nil {
+		return ""
+	}
+	var count, maxSeq, maxTs int64
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*), COALESCE(MAX(seq),0), COALESCE(MAX(ts),0) FROM canonical_events WHERE session_id=?`,
+		sessionID,
+	).Scan(&count, &maxSeq, &maxTs); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("c=%d:%d:%d", count, maxSeq, maxTs)
+}
+
+// SetHandoff stores the one-shot context handoff for the next turn of a
+// switched segment, keyed by the opening switch event id.
+func (s *Store) SetHandoff(sessionID, switchID, text string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.canonMu.Lock()
+	defer s.canonMu.Unlock()
+	_, err := s.db.Exec(
+		`INSERT INTO session_handoff(session_id, switch_id, text, created_at) VALUES(?,?,?,?)
+		 ON CONFLICT(session_id) DO UPDATE SET switch_id=excluded.switch_id, text=excluded.text, created_at=excluded.created_at`,
+		sessionID, switchID, text, time.Now().UnixNano(),
+	)
+	return err
+}
+
+// PeekHandoff returns the pending handoff for a session, if any.
+func (s *Store) PeekHandoff(sessionID string) (switchID, text string, ok bool, err error) {
+	if s == nil || s.db == nil {
+		return "", "", false, nil
+	}
+	err = s.db.QueryRow(`SELECT switch_id, text FROM session_handoff WHERE session_id=?`, sessionID).Scan(&switchID, &text)
+	if err == sql.ErrNoRows {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return switchID, text, true, nil
+}
+
+// ClearHandoff drops a session's pending handoff.
+func (s *Store) ClearHandoff(sessionID string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	s.canonMu.Lock()
+	defer s.canonMu.Unlock()
+	_, err := s.db.Exec(`DELETE FROM session_handoff WHERE session_id=?`, sessionID)
+	return err
 }

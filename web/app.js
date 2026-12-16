@@ -620,6 +620,13 @@ const state = {
   sessions: [],
   archived: [],
   current: null,      // current session object
+  // 前端 Demo：跨引擎切换的待确认目标（不落库，确认时仅本地模拟重建）。
+  // { sessionId, cli, kind, provider, model, effort, permission_mode,
+  //   original:{cli,provider,model,effort,permission_mode,engine}, warn }
+  pendingSwitch: null,
+  // 前端 Demo：本会话一旦使用过「切回」，后续分隔条不再提供按钮切回，
+  // 避免来回切换把段顺序/会话状态搞乱；想再切引擎走底部 CLI 选择。
+  switchBackUsed: false,
   es: null,
   pendingBySid: {},   // sessionId -> 待发送队列 [{id,text,images,files,status,error,at}]；本轮结束后逐条提交
   boardMockBusyAvailable: false, // 测试实例：显示「模拟忙碌」开关
@@ -2721,6 +2728,9 @@ $('#modal-role-prompt').addEventListener('keydown', (e) => {
 async function openSession(id) {
   const s = await api(`/api/sessions/${id}`);
   state.current = s;
+  state.pendingSwitch = null;
+  state.switchBackUsed = !!s.switch_back_used;
+  state._switching = false;
   syncMainAgentTabs(s);
   if (typeof wcOnSession === 'function') wcOnSession(s);
   // 待发送消息按会话留在 pendingBySid 里，切换不清空；下面随视图重建恢复显示。
@@ -2764,12 +2774,15 @@ async function openSession(id) {
   renderPendingBubble();
   syncTaskPanel(); // 清空上一会话的任务面板（回放 flush 后用新会话的事件重建）
   $('#error-banner').classList.add('hidden');
+  setHistoryMigrating(!!s.history_pending, '正在把历史对话转换为新格式，首次可能需要几秒…');
   $('#session-name').value = s.name;
   $('#session-cwd').value = s.cwd || '';
   $('#session-cwd').title = s.cwd || '';
   const engine = s.engine || 'claude';
   applyPermOptions($('#session-perm'), engine, s.permission_mode || '');
-  fillCLISelect($('#session-cli'), s.cli, engine);
+  $('#session-effort').disabled = false;
+  $('#sheet-effort').disabled = false;
+  fillCLISelect($('#session-cli'), s.cli, null); // 可跨引擎切换：已存在会话列出全部 CLI
   fillProviderSelect($('#session-provider'), s.provider, engine);
   fillModelSelect($('#session-model'), s.provider, s.model_override, s.cli);
   $('#session-effort').value = s.effort_override || '';
@@ -2785,6 +2798,7 @@ async function openSession(id) {
   updateResidentUI();
   updateRolePromptButton();
   applyWorkspaceGate(s.cwd);
+  renderSwitchPendingUI();
   applyAttachGate();
   renderAttachedThumbs();
   if (s.unread) patchSessionFlag(s.id, { unread: false }); // 点开即视为已查看：蓝点恢复灰
@@ -6749,13 +6763,13 @@ function applyWorkspaceGate(cwd) {
   const disabled = !cwd;
   gate.classList.toggle('hidden', !disabled);
   $('#input').disabled = disabled;
-  $('#btn-send').disabled = disabled;
   $('#btn-attach').disabled = disabled;
   if (disabled) {
     $('#input').placeholder = '请先在新建会话时填写工作目录';
   } else {
     updateMobileInputHint();
   }
+  syncComposerPrimaryButton();
 }
 
 // 地址名 / 主 Agent 对所有引擎开放（A2A 总线是引擎中立的）；面板里的「常驻进程」
@@ -7366,8 +7380,14 @@ async function refreshProfiles() {
 // 下拉（刷新选项不触发 change 事件，已选值原样保留；模型被删则退回默认项）。
 function rerenderProfileSelects() {
   if (!state.current) return;
+  if (state.pendingSwitch) {
+    renderPendingSwitchSelects();
+    renderSwitchPendingUI();
+    patchSheetIfOpen(state.current);
+    return;
+  }
   const engine = state.current.engine || 'claude';
-  fillCLISelect($('#session-cli'), state.current.cli, engine);
+  fillCLISelect($('#session-cli'), state.current.cli, null);
   fillProviderSelect($('#session-provider'), state.current.provider, engine);
   fillModelSelect($('#session-model'), state.current.provider, state.current.model_override, state.current.cli);
   applyAttachGate();
@@ -7395,6 +7415,7 @@ function connectEvents(id) {
       applyReplayStats(ev.data && ev.data.stats);
       flushHistory(ev.data);
       trajOnEvent(); // 回放补齐轨迹投影（若轨迹页开着）
+      setHistoryMigrating(false);
       return;
     }
     // Live checkpoint notification: attach a rewind button to the last user
@@ -7414,6 +7435,10 @@ function connectEvents(id) {
     // config 热加载广播：刷新 clis/providers 与模型下拉，不渲染为消息
     if (ev.kind === 'config_changed') {
       refreshProfiles();
+      return;
+    }
+    if (ev.kind === 'history_status') {
+      handleHistoryStatus(ev.data);
       return;
     }
     // 权限审批：transient 事件，不进回放缓冲，直接渲染/锁卡
@@ -10540,6 +10565,28 @@ function renderInfoflowMessage(d, box, ts) {
   return true;
 }
 
+function setHistoryMigrating(on, text, warning) {
+  const bar = $('#history-migrating');
+  if (!bar) return;
+  bar.classList.toggle('hidden', !on);
+  bar.classList.toggle('warning', !!warning);
+  const t = $('#history-migrating-text');
+  if (t) t.textContent = on ? (text || '') : '';
+}
+
+function handleHistoryStatus(d) {
+  const st = d && d.state;
+  if (st === 'converting') {
+    setHistoryMigrating(true, '正在把历史对话转换为新格式，首次可能需要几秒…');
+  } else if (st === 'done') {
+    setHistoryMigrating(false);
+  } else if (st === 'error') {
+    let msg = '历史转换失败，当前仍使用旧记录回放';
+    if (d && d.error) msg += '：' + d.error;
+    setHistoryMigrating(true, msg, true);
+  }
+}
+
 function renderEvent(ev, box) {
   box = box || $('#messages');
   const d = ev.data;
@@ -10549,7 +10596,12 @@ function renderEvent(ev, box) {
     appendRewindMarker(box, d && d.checkpoint, d && d.detail);
     return;
   }
+  if (ev.kind === 'switch') {
+    renderSwitchEvent(ev, box);
+    return;
+  }
   if (ev.kind === 'user') {
+    if (typeof lockSwitchBackButtons === 'function') lockSwitchBackButtons();
     // A2A（会话间消息）入站：总线把消息当作一轮 user 事件落库，并带上
     // source/from/body。渲染成与 claude 原生 peer 消息同形的紫色气泡，
     // 轨迹视图里也归入 A2A 角色（见 trajectory.js 的 source==='a2a' 分支）。
@@ -11013,7 +11065,8 @@ input.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
-    sendMessage();
+    if (state.pendingSwitch) confirmPendingSwitch();
+    else sendMessage();
   }
 });
 input.addEventListener('blur', () => { setTimeout(closeSlashPopup, 200); });
@@ -11033,7 +11086,10 @@ input.addEventListener('paste', async (e) => {
   }
 });
 
-$('#btn-send').onclick = sendMessage;
+$('#btn-send').onclick = () => {
+  if (state.pendingSwitch) confirmPendingSwitch();
+  else sendMessage();
+};
 
 // ---------- attachments ----------
 // 两类附件：图片走流式多模态（base64 内联），其他文件上传到服务器落盘
@@ -11277,6 +11333,7 @@ function isRunning() {
 async function sendMessage() {
   const text = input.value.trim();
   if ((!text && state.attached.length === 0) || !state.current) return;
+  if (state.pendingSwitch) { confirmPendingSwitch(); return; }
   const images = state.attached.filter((a) => a.kind === 'image');
   // 文件附件只带服务端已落盘的路径元数据，不带上大文件字节。
   const files = state.attached.filter((a) => a.kind === 'file').map((a) => ({ name: a.name, path: a.path }));
@@ -11870,6 +11927,7 @@ function syncTaskPanel() {
 
 function appendOptimisticUser(text, images, files, opts) {
   const o = opts || {};
+  if (typeof lockSwitchBackButtons === 'function') lockSwitchBackButtons();
   const boardInfo = o.boardTaskId ? boardMsgParse({ text, board_task_id: o.boardTaskId }) : null;
   if (boardInfo) {
     boardMsgBubble(null, new Date(), boardInfo, images, { optimistic: true, files });
@@ -11991,19 +12049,528 @@ $('#session-cwd').addEventListener('input', (e) => {
   }, 600);
 });
 
+// ---------- 跨引擎 CLI 切换（前端 Demo：不弹窗，草稿态 + 发送键变「重建会话」） ----------
+// 真正的后端 switch 接口尚未接入：这里只演示非打断式交互与目标配置选择。
+// 设计约定：选到不同 kind 的 CLI 时先不 PATCH 会话，也不弹 modal；右侧的
+// provider/model/effort 变成目标引擎的待选草稿，发送键临时变成「重建会话」，
+// 点取消原样恢复；点重建后本地模拟切换并插入一条分隔线。
+const SWITCH_PROFILE_KEY = 'cc-webui:switch-profile:';
+
+function providersOfKind(kind) {
+  return (state.providers || []).filter((p) => kindOf(p) === (kind || 'claude'));
+}
+
+function loadLastSwitchProfile(kind, cliName) {
+  try {
+    const raw = localStorage.getItem(SWITCH_PROFILE_KEY + (kind || 'claude') + ':' + (cliName || ''));
+    return raw ? JSON.parse(raw) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function saveLastSwitchProfile(kind, cliName, profile) {
+  try {
+    localStorage.setItem(SWITCH_PROFILE_KEY + (kind || 'claude') + ':' + (cliName || ''), JSON.stringify(profile));
+  } catch (_) {}
+}
+
+function pendingSelectIds() {
+  return ['session-cli', 'session-provider', 'session-model', 'session-effort', 'session-perm',
+    'sheet-cli', 'sheet-provider', 'sheet-model', 'sheet-effort', 'sheet-perm'];
+}
+
+function markPendingSelects(on) {
+  for (const id of pendingSelectIds()) {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('pill-pending', !!on);
+  }
+}
+
+function syncComposerPrimaryButton() {
+  const btn = $('#btn-send');
+  if (!btn) return;
+  const inputOff = !!($('#input') && $('#input').disabled);
+  btn.disabled = inputOff || !!(state.pendingSwitch && !state.pendingSwitch.provider);
+}
+
+function fillPendingProviderSelect(sel, value, kind) {
+  if (!sel) return;
+  sel.innerHTML = '';
+  const def = document.createElement('option');
+  def.value = '';
+  def.disabled = true;
+  def.textContent = '选择 Provider…';
+  def.selected = !value;
+  sel.appendChild(def);
+  for (const p of providersOfKind(kind)) {
+    const o = document.createElement('option');
+    o.value = p.name;
+    o.textContent = p.name;
+    sel.appendChild(o);
+  }
+  sel.value = value || '';
+  if (sel.value !== (value || '')) sel.value = '';
+}
+
+function fillPendingModelSelect(sel, p, isMain) {
+  if (!sel) return;
+  sel.dataset.provider = p.provider || '';
+  if (!p.provider) {
+    sel.innerHTML = '<option value="">先选 Provider</option>';
+    sel.value = '';
+    return;
+  }
+  const prov = p.provider;
+  const model = p.model || '';
+  sel.innerHTML = '<option value="">加载模型…</option>';
+  modelsForProvider(prov, p.cli).then((models) => {
+    if (state.pendingSwitch !== p || sel.dataset.provider !== prov) return;
+    renderModelList(sel, models, model, undefined);
+    if (isMain) {
+      if (model && models.length && !models.some((m) => m.name === model)) {
+        p.model = '';
+        fillPendingModelSelect($('#sheet-model'), p, false);
+      }
+      renderSwitchPendingUI();
+    }
+  }).catch(() => {
+    if (state.pendingSwitch !== p || sel.dataset.provider !== prov) return;
+    renderModelList(sel, [], model, undefined);
+  });
+}
+
+async function refreshPendingEffort() {
+  const p = state.pendingSwitch;
+  if (!p) return;
+  const main = $('#session-effort');
+  const sheet = $('#sheet-effort');
+  const sheetWrap = sheet && sheet.closest('label');
+  const seq = (p._effortSeq = (p._effortSeq || 0) + 1);
+  if (!p.provider) {
+    for (const sel of [main, sheet]) {
+      if (!sel) continue;
+      sel.innerHTML = '<option value="">默认</option>';
+      sel.value = '';
+      sel.disabled = true;
+    }
+    p.effort = '';
+    if (state.pendingSwitch === p) renderSwitchPendingUI();
+    return;
+  }
+  const engine = p.kind || 'claude';
+  let keys = null;
+  try {
+    if (engine === 'opencode') {
+      const ms = await modelsForProvider(p.provider, p.cli);
+      const model = p.model || (ms[0] && ms[0].name) || '';
+      keys = model ? variantKeysFor(await ocVariantsFor(p.cli, p.provider), p.provider, model) : [];
+    } else if (engine === 'mcode') {
+      const ms = await modelsForProvider(p.provider, p.cli);
+      const model = p.model || (ms[0] && ms[0].name) || '';
+      const cat = model ? await mcodeCatalogFor(p.cli, p.provider) : null;
+      keys = mcodeEffortsFor(cat, p.provider, model);
+    } else if (engine === 'qoder') {
+      keys = qoderEfforts(await qoderCatalogFor(p.cli, p.provider));
+    } else if (engine === 'codex') {
+      const ms = await modelsForProvider(p.provider, p.cli);
+      const model = p.model || (ms[0] && ms[0].name) || '';
+      keys = codexEffortsFor(await codexCatalogFor(p.cli, p.provider), model);
+    } else if (engine === 'dsh') {
+      keys = DSH_EFFORTS;
+    }
+  } catch (_) {
+    keys = [];
+  }
+  if (state.pendingSwitch !== p || seq !== p._effortSeq) return;
+  if (main) main.disabled = false;
+  if (sheet) sheet.disabled = false;
+  applyEffortOptions(main, engine, keys);
+  applyEffortOptions(sheet, engine, keys, sheetWrap);
+  const keep = p.effort && main && [...main.options].some((o) => o.value === p.effort) ? p.effort : '';
+  p.effort = keep;
+  if (main) main.value = keep;
+  if (sheet) sheet.value = keep;
+  renderSwitchPendingUI();
+}
+
+function renderPendingSwitchSelects() {
+  const p = state.pendingSwitch;
+  if (!p || !state.current) return;
+  const provs = providersOfKind(p.kind);
+  if (p.provider && !provs.some((x) => x.name === p.provider)) p.provider = '';
+  for (const sel of [$('#session-cli'), $('#sheet-cli')]) {
+    if (!sel) continue;
+    fillCLISelect(sel, p.cli, null);
+    sel.value = p.cli;
+  }
+  for (const sel of [$('#session-provider'), $('#sheet-provider')]) {
+    fillPendingProviderSelect(sel, p.provider, p.kind);
+  }
+  for (const id of ['session-effort', 'sheet-effort']) {
+    const sel = document.getElementById(id);
+    if (sel) sel.disabled = false;
+  }
+  applyPermOptions($('#session-perm'), p.kind, p.permission_mode || '');
+  applyPermOptions($('#sheet-perm'), p.kind, p.permission_mode || '');
+  fillPendingModelSelect($('#session-model'), p, true);
+  fillPendingModelSelect($('#sheet-model'), p, false);
+  markPendingSelects(true);
+  refreshPendingEffort();
+}
+
+function renderSwitchPendingUI() {
+  const p = state.pendingSwitch;
+  const bar = $('#switch-pending-bar');
+  const btn = $('#btn-send');
+  const input = $('#input');
+  if (!bar || !btn) return;
+  if (!p || !state.current) {
+    bar.classList.add('hidden');
+    bar.classList.remove('warn');
+    btn.classList.remove('switch-build-btn', 'is-busy');
+    btn.innerHTML = '<i data-lucide="arrow-up"></i>';
+    btn.title = '发送';
+    btn.setAttribute('aria-label', '发送');
+    renderIcons(btn);
+    markPendingSelects(false);
+    if (input && !input.disabled) updateMobileInputHint();
+    syncComposerPrimaryButton();
+    return;
+  }
+  bar.classList.remove('hidden');
+  bar.classList.toggle('warn', !!p.warn);
+  renderIcons(bar);
+  const kindLabel = p.kind && p.kind !== 'claude' ? `${p.cli} · ${p.kind}` : (p.cli || '');
+  const textEl = $('#switch-pending-text');
+  if (!p.provider) {
+    textEl.textContent = `待切换到 ${kindLabel}：请手动选择目标 Provider（不会自动套用默认配置）`;
+  } else {
+    const msel = $('#session-model');
+    const opt = msel && msel.selectedOptions && msel.selectedOptions[0];
+    let modelLabel = p.model || (opt ? opt.textContent : '') || '模型默认';
+    if (/^加载/.test(modelLabel)) modelLabel = p.model || '模型默认';
+    const effortLabel = p.effort || '档位默认';
+    textEl.textContent = `待切换到 ${kindLabel}：${p.provider} / ${modelLabel} / ${effortLabel} · 将开启新原生会话并携带最近上下文`;
+  }
+  if (state._switching) {
+    btn.disabled = true;
+    return;
+  }
+  btn.classList.add('switch-build-btn');
+  btn.classList.remove('is-busy');
+  btn.innerHTML = '<i data-lucide="rotate-cw"></i><span class="sb-label">重建会话</span>';
+  btn.title = p.provider ? '确认并重建会话' : '请先选择目标 Provider';
+  btn.setAttribute('aria-label', '重建会话');
+  renderIcons(btn);
+  if (input && !input.disabled) updateMobileInputHint();
+  syncComposerPrimaryButton();
+}
+
+function renderSessionControlsBase() {
+  const s = state.current;
+  if (!s) return;
+  const engine = s.engine || 'claude';
+  for (const id of ['session-effort', 'sheet-effort']) {
+    const sel = document.getElementById(id);
+    if (sel) sel.disabled = false;
+  }
+  fillCLISelect($('#session-cli'), s.cli, null);
+  fillProviderSelect($('#session-provider'), s.provider, engine);
+  fillModelSelect($('#session-model'), s.provider, s.model_override, s.cli);
+  $('#session-effort').value = s.effort_override || '';
+  applyPermOptions($('#session-perm'), engine, s.permission_mode || '');
+  refreshSessionEffort();
+  applyAttachGate();
+  patchSheetIfOpen(s);
+  updateMobileInputHint();
+}
+
+function beginPendingSwitch(cliName, kind) {
+  const s = state.current;
+  if (!s) return;
+  if (!state.pendingSwitch) {
+    state.pendingSwitch = {
+      sessionId: s.id,
+      original: {
+        cli: s.cli,
+        provider: s.provider,
+        model: s.model_override || '',
+        effort: s.effort_override || '',
+        permission_mode: s.permission_mode || '',
+        engine: s.engine || 'claude',
+      },
+      warn: false,
+    };
+  }
+  const p = state.pendingSwitch;
+  p.cli = cliName || s.cli;
+  p.kind = kind || cliKind(p.cli) || 'claude';
+  p.warn = false;
+  const provs = providersOfKind(p.kind);
+  const saved = loadLastSwitchProfile(p.kind, p.cli);
+  if (saved && saved.cli === p.cli && provs.some((x) => x.name === saved.provider)) {
+    p.provider = saved.provider;
+    p.model = saved.model || '';
+    p.effort = saved.effort || '';
+    p.permission_mode = saved.permission_mode || '';
+  } else {
+    // 只有目标引擎只有一个 provider 时才预选；有多个时留空，让用户明确选择，
+    // 不替用户猜"第一个 provider"。
+    p.provider = provs.length === 1 ? provs[0].name : '';
+    p.model = '';
+    p.effort = '';
+    p.permission_mode = '';
+  }
+  renderPendingSwitchSelects();
+  renderSwitchPendingUI();
+  patchSheetIfOpen(s);
+}
+
+function cancelPendingSwitch() {
+  if (!state.pendingSwitch) return;
+  state.pendingSwitch = null;
+  renderSwitchPendingUI();
+  renderSessionControlsBase();
+}
+
+function renderSwitchEvent(ev, box) {
+  box = box || $('#messages');
+  const d = ev && ev.data;
+  if (!d || !d.id) return;
+  const sel = `#messages .engine-switch-msg[data-switch-id="${String(d.id).replace(/["\\]/g, '\\$&')}"]`;
+  if (document.querySelector(sel)) return;
+  renderSwitchDivider(d.from || {}, d.to || {}, d, box);
+}
+
+function renderSwitchDivider(from, to, data, box) {
+  box = box || $('#messages');
+  const isRollback = data.action === 'rollback';
+  const turns = (data.handoff && data.handoff.turns) || Math.max(1, box.querySelectorAll('.msg-user').length);
+  const modelText = to.model || '模型默认';
+  const effortText = to.effort || '档位默认';
+  const fromModel = (from && from.model) || '模型默认';
+  const fromEffort = (from && from.effort) || '档位默认';
+  // 只允许最新一次切换的分隔条"切回"；更早的分隔条在产生新分隔线时锁定。
+  lockSwitchBackButtons();
+  const canBack = !isRollback && !!data.rollbackable && !!(from && from.cli) && !state.switchBackUsed;
+  const labelPrefix = isRollback ? '已回退到' : '已切换到';
+  const detailHTML = ` <b>${escapeHtml(to.cli || '')}</b> · ${escapeHtml(to.provider || '')} / ${escapeHtml(modelText)} / ${escapeHtml(effortText)}`;
+  const wrap = document.createElement('div');
+  wrap.className = 'msg engine-switch-msg';
+  wrap.dataset.switchId = data.id || '';
+  if (canBack) {
+    wrap.innerHTML = '<div class="engine-switch-line"></div>' +
+      '<button type="button" class="engine-switch-label">' +
+      '<span class="esc-ico"><i data-lucide="rotate-cw"></i></span>' +
+      `<span class="esc-main">${labelPrefix}${detailHTML}</span>` +
+      '<span class="esc-back">切回</span>' +
+      '</button><div class="engine-switch-line"></div>';
+    const btn = wrap.querySelector('.engine-switch-label');
+    btn.title = `点击切回 ${from.cli} · ${from.provider || ''} / ${fromModel} / ${fromEffort}` +
+      '；未产生新对话，回退到切换前的原生会话';
+    btn.onclick = () => rollbackSwitch(data.id);
+  } else {
+    // 已锁定/已回退的分隔线不再有图标和按钮形态：只是一行静态历史标记
+    wrap.innerHTML = '<div class="engine-switch-line"></div>' +
+      `<span class="engine-switch-label is-static"><span class="esc-main">${labelPrefix}${detailHTML}</span></span>` +
+      '<div class="engine-switch-line"></div>';
+    const lbl = wrap.querySelector('.engine-switch-label');
+    if (lbl) {
+      lbl.title = isRollback
+        ? '已回退到切换前的原生会话，后续切换请使用下方 CLI 选择'
+        : `已切回或已产生新对话，不能从这里切回；如需切换请使用下方 CLI 选择（携带此前 ${turns} 轮上下文）`;
+    }
+  }
+  box.appendChild(wrap);
+  renderIcons(wrap);
+  state.nearBottom = true;
+  scrollBottom();
+}
+
+// 用户在新引擎里发了 query（或页面收到该会话新的 user 事件）后，历史分隔条
+// 不再提供"切回"：否则中间已经产生了新回合，必须走底部 CLI 的正常切换流程。
+function lockSwitchBackButtons() {
+  const btns = document.querySelectorAll('#messages .engine-switch-label:not(:disabled)');
+  btns.forEach((btn) => {
+    btn.disabled = true;
+    btn.onclick = null;
+    btn.title = '切换后已经产生了新对话，不能从这里切回；如需切回请使用下方 CLI 选择';
+    const wrap = btn.closest('.engine-switch-msg');
+    if (wrap) {
+      wrap.classList.add('is-locked');
+      wrap.title = btn.title;
+    }
+    const back = btn.querySelector('.esc-back');
+    if (back) back.remove();
+    const ico = btn.querySelector('.esc-ico');
+    if (ico) ico.remove();
+  });
+}
+
+// 点击分隔条上的「切回」：调用后端一次性回退接口，恢复切换前的原生会话。
+async function rollbackSwitch(switchId) {
+  const s = state.current;
+  if (!s || state._switching || state.switchBackUsed || !switchId) return;
+  state._switching = true;
+  try {
+    const res = await api(`/api/sessions/${s.id}/switch-engine/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ switch_id: switchId }),
+    });
+    const updated = res && (res.session || res);
+    if (updated) {
+      state.current = updated;
+      state.switchBackUsed = !!updated.switch_back_used;
+    }
+    lockSwitchBackButtons();
+    if (res && res.event) renderSwitchEvent(res.event);
+    renderSessionControlsBase();
+    if (state.current) {
+      applyPermOptions($('#session-perm'), state.current.engine, state.current.permission_mode || '');
+      applyPermOptions($('#sheet-perm'), state.current.engine, state.current.permission_mode || '');
+      setEngineUI(state.current.engine);
+      syncMenuForEngine(state.current);
+    }
+    renderSessionList();
+    updateResidentUI();
+    loadSessions();
+    $('#error-banner').classList.add('hidden');
+  } catch (err) {
+    lockSwitchBackButtons();
+    setErrorBanner('切回失败：' + ((err && err.message) || err), { warning: true });
+  } finally {
+    state._switching = false;
+  }
+}
+
+async function confirmPendingSwitch() {
+  const p = state.pendingSwitch;
+  const s = state.current;
+  if (!p || !s) return;
+  if (!p.provider) {
+    p.warn = true;
+    renderSwitchPendingUI();
+    const sel = $('#session-provider');
+    if (sel) sel.focus();
+    return;
+  }
+  if (state._switching) return;
+  state._switching = true;
+  const btn = $('#btn-send');
+  try {
+    if (btn) {
+      btn.classList.add('is-busy');
+      btn.disabled = true;
+      const label = btn.querySelector('.sb-label');
+      if (label) label.textContent = '切换中…';
+    }
+    const spText = $('#switch-pending-text');
+    if (spText) spText.textContent = '正在转换历史并重建会话，首次可能需要几秒…';
+    const res = await api(`/api/sessions/${s.id}/switch-engine`, {
+      method: 'POST',
+      body: JSON.stringify({
+        cli: p.cli,
+        provider: p.provider,
+        model: p.model || '',
+        effort: p.effort || '',
+        permission_mode: p.permission_mode || '',
+      }),
+    });
+    const updated = res && (res.session || res);
+    saveLastSwitchProfile(p.kind, p.cli, {
+      cli: p.cli,
+      engine: p.kind,
+      provider: p.provider,
+      model: p.model || '',
+      effort: p.effort || '',
+      permission_mode: p.permission_mode || '',
+    });
+    if (state.pendingSwitch === p) state.pendingSwitch = null;
+    if (updated) {
+      state.current = updated;
+      state.switchBackUsed = !!updated.switch_back_used;
+    }
+    renderSwitchPendingUI();
+    renderSessionControlsBase();
+    if (state.current) {
+      applyPermOptions($('#session-perm'), state.current.engine, state.current.permission_mode || '');
+      applyPermOptions($('#sheet-perm'), state.current.engine, state.current.permission_mode || '');
+      setEngineUI(state.current.engine);
+      syncMenuForEngine(state.current);
+    }
+    if (res && res.event) renderSwitchEvent(res.event);
+    loadSessions();
+    renderSessionList();
+    updateResidentUI();
+    $('#error-banner').classList.add('hidden');
+    if (!$('#input').disabled) $('#input').focus();
+  } catch (err) {
+    setErrorBanner('切换引擎失败：' + ((err && err.message) || err), { warning: true });
+  } finally {
+    state._switching = false;
+    renderSwitchPendingUI();
+  }
+}
+
+async function patchSessionCliSameEngine(nextCli) {
+  if (!state.current) return;
+  try {
+    const updated = await api(`/api/sessions/${state.current.id}`, {
+      method: 'PATCH', body: JSON.stringify({ cli: nextCli }),
+    });
+    state.current = updated;
+    patchSheetIfOpen(updated);
+    loadSessions();
+    refreshSessionEffort();
+    applyAttachGate();
+  } catch (err) {
+    alert('切换 CLI 失败：' + ((err && err.message) || err));
+    renderSessionControlsBase();
+  }
+}
+
+$('#btn-switch-cancel').onclick = () => cancelPendingSwitch();
+
 $('#session-cli').addEventListener('change', async (e) => {
   if (!state.current) return;
-  const updated = await api(`/api/sessions/${state.current.id}`, {
-    method: 'PATCH', body: JSON.stringify({ cli: e.target.value }),
-  });
-  state.current = updated;
-  patchSheetIfOpen(updated);
-  loadSessions();
-  refreshSessionEffort();
+  const nextCli = e.target.value;
+  const nextKind = cliKind(nextCli) || 'claude';
+  const curKind = state.current.engine || 'claude';
+  if (state.pendingSwitch) {
+    if (nextKind === curKind) {
+      if (nextCli === state.current.cli) {
+        cancelPendingSwitch();
+        return;
+      }
+      cancelPendingSwitch();
+      await patchSessionCliSameEngine(nextCli);
+      return;
+    }
+    beginPendingSwitch(nextCli, nextKind);
+    return;
+  }
+  if (nextKind === curKind) {
+    if (nextCli === state.current.cli) return;
+    await patchSessionCliSameEngine(nextCli);
+    return;
+  }
+  beginPendingSwitch(nextCli, nextKind);
 });
 
 $('#session-provider').addEventListener('change', async (e) => {
   if (!state.current) return;
+  if (state.pendingSwitch) {
+    const p = state.pendingSwitch;
+    p.provider = e.target.value;
+    p.model = '';
+    p.effort = '';
+    p.warn = false;
+    renderPendingSwitchSelects();
+    renderSwitchPendingUI();
+    patchSheetIfOpen(state.current);
+    return;
+  }
   const updated = await api(`/api/sessions/${state.current.id}`, {
     method: 'PATCH', body: JSON.stringify({ provider: e.target.value }),
   });
@@ -12017,6 +12584,15 @@ $('#session-provider').addEventListener('change', async (e) => {
 
 $('#session-model').addEventListener('change', async (e) => {
   if (!state.current) return;
+  if (state.pendingSwitch) {
+    const p = state.pendingSwitch;
+    p.model = e.target.value;
+    const sheetModel = $('#sheet-model');
+    if (sheetModel) sheetModel.value = e.target.value;
+    refreshPendingEffort();
+    renderSwitchPendingUI();
+    return;
+  }
   const updated = await api(`/api/sessions/${state.current.id}`, {
     method: 'PATCH', body: JSON.stringify({ model: e.target.value }),
   });
@@ -12027,6 +12603,13 @@ $('#session-model').addEventListener('change', async (e) => {
 
 $('#session-effort').addEventListener('change', async (e) => {
   if (!state.current) return;
+  if (state.pendingSwitch) {
+    state.pendingSwitch.effort = e.target.value;
+    const sheetEffort = $('#sheet-effort');
+    if (sheetEffort) sheetEffort.value = e.target.value;
+    renderSwitchPendingUI();
+    return;
+  }
   const updated = await api(`/api/sessions/${state.current.id}`, {
     method: 'PATCH', body: JSON.stringify({ effort: e.target.value }),
   });
@@ -12036,6 +12619,12 @@ $('#session-effort').addEventListener('change', async (e) => {
 
 $('#session-perm').addEventListener('change', async (e) => {
   if (!state.current) return;
+  if (state.pendingSwitch) {
+    state.pendingSwitch.permission_mode = e.target.value;
+    const sheetPerm = $('#sheet-perm');
+    if (sheetPerm) sheetPerm.value = e.target.value;
+    return;
+  }
   const updated = await api(`/api/sessions/${state.current.id}`, {
     method: 'PATCH', body: JSON.stringify({ permission_mode: e.target.value }),
   });
@@ -13504,8 +14093,17 @@ function closeDrawer() {
 
 function syncSheetFromCurrent() {
   if (!state.current) return;
+  if (state.pendingSwitch) {
+    renderPendingSwitchSelects();
+    applyPermOptions($('#sheet-perm'), state.pendingSwitch.kind, state.pendingSwitch.permission_mode || '');
+    const cwd = state.current.cwd || '';
+    $('#sheet-cwd').value = cwd;
+    $('#sheet-cwd').title = cwd;
+    renderIcons();
+    return;
+  }
   const engine = state.current.engine || 'claude';
-  fillCLISelect($('#sheet-cli'), state.current.cli, engine);
+  fillCLISelect($('#sheet-cli'), state.current.cli, null);
   fillProviderSelect($('#sheet-provider'), state.current.provider, engine);
   fillModelSelect($('#sheet-model'), state.current.provider, state.current.model_override, state.current.cli);
   $('#sheet-effort').value = state.current.effort_override || '';
@@ -13586,8 +14184,12 @@ $('#sheet-archive').onclick = async () => {
 // （重建选项列表，保证 provider 切换后 model 列表联动刷新）
 function patchSheetIfOpen(s) {
   if (!document.body.classList.contains('sheet-open')) return;
+  if (state.pendingSwitch) {
+    syncSheetFromCurrent();
+    return;
+  }
   const engine = s.engine || 'claude';
-  fillCLISelect($('#sheet-cli'), s.cli, engine);
+  fillCLISelect($('#sheet-cli'), s.cli, null);
   fillProviderSelect($('#sheet-provider'), s.provider, engine);
   fillModelSelect($('#sheet-model'), s.provider, s.model_override, s.cli);
   $('#sheet-effort').value = s.effort_override || '';
@@ -13609,6 +14211,10 @@ openSession = async function(id) {
 function updateMobileInputHint() {
   const el = $('#input');
   if (!el) return;
+  if (state.pendingSwitch) {
+    el.placeholder = '先选好目标 Provider / Model / Effort，再点「重建会话」；也可以点「取消」回到当前引擎';
+    return;
+  }
   el.placeholder = isMobile() ? '发消息…' : '输入消息，Enter 发送，Shift+Enter 换行';
 }
 window.addEventListener('resize', updateMobileInputHint);

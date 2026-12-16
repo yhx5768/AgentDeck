@@ -2705,6 +2705,58 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 }
 .pill-select:hover { background-color: var(--bg3); color: var(--fg); }
 .pill-select:focus { outline: none; background-color: var(--bg3); color: var(--fg); }
+.pill-select.pill-pending {
+  color: var(--accent);
+  background-color: var(--accent-dim);
+}
+.pill-select.pill-pending:hover,
+.pill-select.pill-pending:focus { background-color: var(--accent-dim); color: var(--accent); }
+.pill-select.pill-pending option { color: var(--fg); background: var(--bg2); }
+
+/* 跨引擎切换待确认条：不打断输入，嵌在 composer 顶部；确认按钮由发送键临时
+   变成「重建会话」。 */
+.switch-pending-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 var(--sp-2);
+  padding: 7px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: var(--accent-dim);
+  color: var(--fg);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+.switch-pending-bar > svg { width: 14px; height: 14px; flex: none; color: var(--accent); }
+.switch-pending-bar .sp-text { flex: 1; min-width: 0; }
+.switch-pending-bar .sp-demo {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: var(--accent);
+  color: var(--bg);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+.switch-pending-bar .sp-cancel {
+  flex: none;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.switch-pending-bar .sp-cancel:hover { background: var(--bg3); }
+.switch-pending-bar.warn {
+  border-color: var(--red);
+  background: var(--danger-bg);
+  color: var(--red);
+}
 
 /* round icon button (attach “+”) — shared with new-session view */
 .round-icon-btn {
@@ -2734,6 +2786,91 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .round-send-btn:hover { opacity: .85; transform: scale(1.05); }
 .round-send-btn:disabled { opacity: .3; cursor: not-allowed; transform: none; }
 .round-send-btn svg { width: 16px; height: 16px; }
+/* 待切换状态下发送键变成「重建会话」胶囊按钮 */
+.round-send-btn.switch-build-btn {
+  width: auto;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .01em;
+  white-space: nowrap;
+}
+.round-send-btn.switch-build-btn .sb-label { display: inline; }
+.round-send-btn.switch-build-btn.is-busy { opacity: .7; cursor: progress; }
+
+/* 切换后插入聊天的分隔线（demo 里模拟落点） */
+.msg.engine-switch-msg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px auto 16px;
+  min-height: 18px;
+}
+.engine-switch-line { flex: 1; height: 1px; background: var(--border); min-width: 10px; opacity: .7; }
+.engine-switch-label {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(76%, 500px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.engine-switch-label:hover { background: var(--bg3); color: var(--fg); }
+.engine-switch-label:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.engine-switch-label .esc-ico { flex: none; display: inline-flex; color: var(--accent); opacity: .9; }
+.engine-switch-label .esc-ico svg { width: 12px; height: 12px; }
+.engine-switch-label .esc-main {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.engine-switch-label .esc-main b { color: var(--fg); font-weight: 600; }
+.engine-switch-label .esc-back {
+  flex: none;
+  margin-left: 1px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--dim);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.engine-switch-label:hover .esc-back { color: var(--accent); border-color: var(--accent); }
+/* 一旦切换后发过新 query，这条切回按钮失效：退化成普通静态分隔文字 */
+.engine-switch-label:disabled {
+  cursor: default;
+  background: transparent;
+  color: var(--dim);
+}
+.engine-switch-label:disabled:hover { background: transparent; color: var(--dim); }
+.engine-switch-label:disabled .esc-ico { opacity: .45; }
+.engine-switch-label:disabled .esc-main b { color: var(--dim); font-weight: 500; }
+.engine-switch-label:disabled .esc-back { display: none; }
+.engine-switch-label.is-static {
+  cursor: default;
+  background: transparent;
+  color: var(--dim);
+}
+.engine-switch-label.is-static:hover { background: transparent; color: var(--dim); }
+.engine-switch-label.is-static .esc-main b { color: var(--dim); font-weight: 500; }
 
 #input {
   flex: 1;
@@ -3077,6 +3214,39 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
   color: var(--red);
   font-size: var(--fs-sm);
 }
+.history-migrating {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 var(--sp-2);
+  padding: 7px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--r-lg);
+  background: var(--accent-dim);
+  color: var(--fg);
+  font-size: var(--fs-xs);
+  line-height: 1.4;
+}
+.history-migrating .hm-spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: ct-spin .8s linear infinite;
+}
+.history-migrating .hm-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.history-migrating.warning {
+  border-color: var(--orange);
+  background: var(--bg2);
+}
+.history-migrating.warning .hm-spinner { display: none; }
 /* 短错误整段显示（保持旧观感）。长错误走 .err-head + .err-full 的折叠结构。 */
 .err-text {
   white-space: pre-wrap;

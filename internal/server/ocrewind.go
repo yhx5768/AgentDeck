@@ -64,6 +64,24 @@ func (s *Server) handleOpenCodeRewind(w http.ResponseWriter, r *http.Request, id
 		writeErr(w, http.StatusBadGateway, "opencode 回滚失败："+err.Error())
 		return
 	}
+	if target := s.userEventByCheckpoint(id, messageID); target != nil {
+		if err := s.st.TruncateCanonicalFrom(id, target.Ts); err != nil {
+			writeErr(w, http.StatusInternalServerError, "opencode 已回滚，但规范化事件截断失败："+err.Error())
+			return
+		}
+		if events, err := s.st.Events(id); err == nil {
+			kept := make([]*store.Event, 0, len(events))
+			for _, ev := range events {
+				if ev.Seq < target.Seq {
+					kept = append(kept, ev)
+				}
+			}
+			if err := s.st.ReplaceEvents(id, kept); err != nil {
+				writeErr(w, http.StatusInternalServerError, "opencode 已回滚，但事件截断失败："+err.Error())
+				return
+			}
+		}
+	}
 
 	rewindEv, err := s.st.AppendEvent(id, "rewind", map[string]any{
 		"checkpoint": messageID,
@@ -88,24 +106,34 @@ func (s *Server) handleOpenCodeRewind(w http.ResponseWriter, r *http.Request, id
 // addressed by the checkpoint id the rewind button carries (the opencode
 // message id stamped onto the event).
 func (s *Server) openCodeUserText(sessionID, checkpoint string) string {
+	if ev := s.userEventByCheckpoint(sessionID, checkpoint); ev != nil {
+		var d struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(ev.Data, &d)
+		return d.Text
+	}
+	return ""
+}
+
+func (s *Server) userEventByCheckpoint(sessionID, checkpoint string) *store.Event {
 	events, err := s.st.Events(sessionID)
 	if err != nil {
-		return ""
+		return nil
 	}
 	for _, ev := range events {
 		if ev.Kind != "user" {
 			continue
 		}
 		var d struct {
-			Text       string `json:"text"`
 			Checkpoint string `json:"checkpoint"`
 		}
 		_ = json.Unmarshal(ev.Data, &d)
 		if d.Checkpoint == checkpoint {
-			return d.Text
+			return ev
 		}
 	}
-	return ""
+	return nil
 }
 
 // openCodeSupportsCards reports whether this engine shows approval /

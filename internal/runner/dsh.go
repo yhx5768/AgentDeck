@@ -230,7 +230,7 @@ func (m *Manager) runDshTurn(sessionID string, msg Message, sess *store.Session,
 		envMap["DSH_HOME"] = home
 	}
 	cmd.Env = envMapToSlice(envMap)
-	cmd.Stdin = strings.NewReader(turnText(msg))
+	cmd.Stdin = strings.NewReader(enginePromptText(msg))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		m.emit(sessionID, "status", map[string]string{"state": "error", "error": err.Error()})
