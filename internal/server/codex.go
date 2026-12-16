@@ -23,10 +23,12 @@ func codexHome(cli *config.CLI) string {
 	return codexhist.ResolveHome(cli.Home, cli.Path)
 }
 
-// handleCodexModels reports the model catalog the CLI ships (`debug models
-// --bundled`). The list, its reasoning levels and input modalities all change
-// with CLI updates and account tiers, so the dropdowns read it from the CLI
-// instead of config. ?fresh=1 bypasses the 10-minute memo.
+// handleCodexModels reports the CLI's model catalog. Native codex prefers the
+// account-scoped live `debug models` catalog (falling back to the offline
+// `--bundled` dump when the live query fails/returns nothing); wrappers use
+// their own gateway catalog. The list, its reasoning levels and input
+// modalities change with CLI updates and account tiers, so the dropdowns read
+// it from the CLI instead of config. ?fresh=1 bypasses the 10-minute memo.
 func (s *Server) handleCodexModels(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	cli := s.cfg().CLIByName(strings.TrimSpace(q.Get("cli")))

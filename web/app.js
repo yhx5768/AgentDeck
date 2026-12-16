@@ -7104,9 +7104,10 @@ function qoderEfforts(catalog) {
 }
 
 // ---- codex 模型目录 ----
-// codex 的模型清单编译在 CLI 里（`codex debug models --bundled`），随 CLI
-// 升级和账号档位变化，写进 config 必然过期。服务端解析后经 /api/codex-models
-// 下发；ducx 是同一协议，只是 home 和内置模型不同。缓存策略与其它目录一致。
+// codex 的模型清单由 CLI 自己提供（原生 codex 走账号级 live `codex debug models`，
+// 失败时服务端回退离线 `--bundled`），随 CLI 升级和账号档位变化，写进 config 必然
+// 过期。服务端解析后经 /api/codex-models 下发；ducx 是同一协议，只是 home 和内置
+// 模型不同。缓存策略与其它目录一致。
 const CODEX_CATALOG_TTL = 10 * 60 * 1000;
 async function codexCatalogFor(cliName, providerName) {
   const key = `${cliName}/${providerName}`;

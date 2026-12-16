@@ -54,7 +54,7 @@ AgentDeck 是一个跑在本机或远程服务器上的单文件 Go 服务：它
 
 `config.yaml` 里 cli / provider 的 `kind` 决定会话用哪个引擎：`claude`（缺省，Claude Code 及同协议的厂商封装）、`opencode`、`mcode`（MiniMax Code）、`qoder`（Qoder CLI CN）、`codex`（Codex CLI 及同协议的厂商封装）、`dsh`（DeepSeek Harness）。会话绑定单一引擎，创建时 cli 与 provider 的 kind 必须一致；之后换模型、档位、权限模式都不丢上下文，只是不跨引擎迁移。
 
-opencode / mcode / qoder / codex 四个引擎的模型清单由各 CLI 自己提供，配置里留空才是对的：opencode 读 `opencode models`（登录过的 provider 还会被自动发现），mcode 读它自己的运行时配置，qoder 读 `qoderclicn --list-models`，codex 读 `debug models --bundled`，封装版则读它自己的 wrapper 模型目录。写死模型名一定会过期。**dsh 例外**：它没有列模型的 CLI 面，`models` 在 config 里静态声明（DeepSeek 官方目录：`deepseek-v4-pro` / `deepseek-v4-flash` / `deepseek-flash`）。
+opencode / mcode / qoder / codex 四个引擎的模型清单由各 CLI 自己提供，配置里留空才是对的：opencode 读 `opencode models`（登录过的 provider 还会被自动发现），mcode 读它自己的运行时配置，qoder 读 `qoderclicn --list-models`，codex 优先读账号级 live `debug models`（失败时回退离线 `--bundled`），封装版则读它自己的 wrapper 模型目录。写死模型名一定会过期。**dsh 例外**：它没有列模型的 CLI 面，`models` 在 config 里静态声明（DeepSeek 官方目录：`deepseek-v4-pro` / `deepseek-v4-flash` / `deepseek-flash`）。
 
 各引擎的实况通道与历史来源见 [工作原理](#工作原理)。
 

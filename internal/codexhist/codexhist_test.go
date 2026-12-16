@@ -235,6 +235,65 @@ func TestLoadCatalogPrefersWrapperCatalog(t *testing.T) {
 	}
 }
 
+func TestLoadCatalogPrefersLiveModels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+case " $* " in
+  *" --bundled "*)
+    printf '%s' '{"models":[{"slug":"bundled-model","visibility":"list","supported_in_api":true,"supported_reasoning_levels":[{"effort":"low"}],"input_modalities":["text"]}]}' ;;
+  *)
+    printf '%s' '{"models":[{"slug":"live-model","display_name":"Live","visibility":"list","supported_in_api":true,"default_reasoning_level":"high","supported_reasoning_levels":[{"effort":"medium"},{"effort":"high"}],"input_modalities":["text","image"],"context_window":123456}]}' ;;
+esac
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := LoadCatalogFor(path, "", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cat.Find("live-model")
+	if m == nil || len(cat.Models) != 1 {
+		t.Fatalf("expected live catalog, got %+v", cat.Models)
+	}
+	if len(m.Efforts) != 2 || m.Efforts[1] != "high" || m.DefaultEffort != "high" {
+		t.Fatalf("efforts mismatch: %+v", m)
+	}
+	if len(m.Input) != 2 || m.Input[1] != "image" || m.ContextWindow != 123456 {
+		t.Fatalf("capabilities mismatch: %+v", m)
+	}
+}
+
+func TestLoadCatalogFallsBackToBundled(t *testing.T) {
+	cases := map[string]string{
+		"live-error": `exit 1`,
+		"live-empty": `printf '%s' '{"models":[]}'`,
+	}
+	for name, live := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "codex")
+			script := `#!/bin/sh
+case " $* " in
+  *" --bundled "*)
+    printf '%s' '{"models":[{"slug":"bundled-model","visibility":"list","supported_in_api":true,"supported_reasoning_levels":[{"effort":"low"}],"input_modalities":["text"]}]}' ;;
+  *)
+    ` + live + ` ;;
+esac
+`
+			if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			cat, err := LoadCatalogFor(path, "", "", true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cat.Find("bundled-model") == nil || len(cat.Models) != 1 {
+				t.Fatalf("expected bundled fallback, got %+v", cat.Models)
+			}
+		})
+	}
+}
+
 func TestParseModelsCommand(t *testing.T) {
 	cat, err := parseModelsCommand([]byte("Available Models:\nGLM-5.3-Flash, DeepSeek-V4-Pro, gpt-6.1-sol\n"))
 	if err != nil {
