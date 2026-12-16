@@ -168,6 +168,10 @@ type Server struct {
 	replayMu    sync.Mutex
 	replayCache map[string]*replayCacheEntry
 	replayOrder []string
+	// canonMu serializes canonical materialization and segment mutations
+	// (switch / rollback) so replay and switching never interleave segment
+	// rewrites.
+	canonMu sync.Mutex
 
 	// histIdx is the local full-text history index (<data_dir>/history-index.db).
 	// Lazy: a Server literal built by tests never touches it unless a search
@@ -313,6 +317,9 @@ func New(cm *config.Manager, st *store.Store, mgr *runner.Manager, static fs.FS,
 	// Board-source turns hand their final assistant text here, which appends it
 	// to the card timeline (idempotent on the turn's user-event seq).
 	mgr.SetTurnObserver(s.onBoardTurnFinal)
+	// Import legacy engine transcripts into the canonical event store before
+	// the first new turn of a session (see canonical.go).
+	mgr.SetMaterializeHook(s.ensureCanonicalMaterialized)
 	mgr.StartStallWatch()
 	return s
 }
@@ -361,6 +368,8 @@ func (s *Server) routes() {
 	s.mux.Handle("POST /api/sessions", s.auth(s.handleCreateSession))
 	s.mux.Handle("GET /api/sessions/{id}", s.auth(s.handleGetSession))
 	s.mux.Handle("PATCH /api/sessions/{id}", s.auth(s.handlePatchSession))
+	s.mux.Handle("POST /api/sessions/{id}/switch-engine", s.auth(s.handleSwitchEngine))
+	s.mux.Handle("POST /api/sessions/{id}/switch-engine/rollback", s.auth(s.handleSwitchEngineRollback))
 	s.mux.Handle("DELETE /api/sessions/{id}", s.auth(s.handleDeleteSession))
 	s.mux.Handle("POST /api/sessions/{id}/messages", s.auth(s.handlePostMessage))
 	s.mux.Handle("POST /api/a2a/send", s.auth(s.handleA2ASend))
@@ -672,6 +681,9 @@ type sessionView struct {
 	Engine        string        `json:"engine"` // cli kind: claude | opencode | mcode | qoder | codex
 	Status        runner.Status `json:"status"`
 	ResumeCommand string        `json:"resume_command,omitempty"`
+	// HistoryPending is true while opening this session will need a one-time
+	// import of a legacy engine transcript into the canonical event store.
+	HistoryPending bool `json:"history_pending,omitempty"`
 	// PendingAsks summarizes outstanding AskUserQuestion prompts. The approval
 	// card only ever lives in the composer dock of the session that is open
 	// right now, and SSE is per-session — so a prompt raised anywhere else is
@@ -682,11 +694,12 @@ type sessionView struct {
 
 func (s *Server) view(sess *store.Session) sessionView {
 	return sessionView{
-		Session:       sess,
-		Engine:        s.engineOf(sess),
-		Status:        s.mgr.GetStatus(sess.ID),
-		ResumeCommand: s.resumeCommand(sess),
-		PendingAsks:   s.pendingAsksOf(sess.ID),
+		Session:        sess,
+		Engine:         s.engineOf(sess),
+		Status:         s.mgr.GetStatus(sess.ID),
+		ResumeCommand:  s.resumeCommand(sess),
+		HistoryPending: s.historyPending(sess),
+		PendingAsks:    s.pendingAsksOf(sess.ID),
 	}
 }
 
@@ -1119,8 +1132,19 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 		RolePrompt:     rolePrompt,
 		MainAgent:      body.MainAgent,
 		ParentID:       parentID,
-		CreatedAt:      now,
-		UpdatedAt:      now,
+		Segments: []store.SessionSegment{{
+			Engine:         cli.Kind,
+			CLI:            cli.Name,
+			Provider:       prov.Name,
+			Model:          body.Model,
+			Effort:         body.Effort,
+			PermissionMode: body.PermissionMode,
+			Cwd:            body.Cwd,
+			StartedAt:      now,
+			Materialized:   true,
+		}},
+		CreatedAt: now,
+		UpdatedAt: now,
 	}
 	if sess.Name == "" {
 		sess.Name = "session-" + sess.ID[:8]
@@ -1242,6 +1266,14 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 	prov := s.cfg().ProviderByName(provName)
 	if cli != nil && prov != nil && cli.Kind != prov.Kind {
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("engine mismatch: cli %q (%s) with provider %q (%s)", cli.Name, cli.Kind, prov.Name, prov.Kind))
+		return
+	}
+	// Cross-engine changes must go through the segment switch endpoint: they
+	// need handoff persistence, resident teardown, handoff/rollback boundaries
+	// and a new native session id. PATCH only handles profile changes within
+	// the current engine (including same-kind CLI swaps like cc <-> cclike).
+	if cli != nil && s.cfg().CLIByName(sess.CLI) != nil && cli.Kind != s.engineOf(sess) {
+		writeErr(w, http.StatusBadRequest, "跨引擎切换请使用 POST /api/sessions/{id}/switch-engine")
 		return
 	}
 	// Effort levels are engine-specific: fixed --effort set for claude, any
@@ -1403,6 +1435,21 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Todo != nil {
 			cur.Todo = *body.Todo
+		}
+		if len(cur.Segments) > 0 {
+			last := &cur.Segments[len(cur.Segments)-1]
+			last.CLI = cur.CLI
+			last.Provider = cur.Provider
+			last.Model = cur.ModelOverride
+			last.Effort = cur.EffortOverride
+			last.PermissionMode = cur.PermissionMode
+			if nextCli := s.cfg().CLIByName(cur.CLI); nextCli != nil {
+				last.Engine = nextCli.Kind
+			}
+			if body.Cwd != nil {
+				last.Cwd = effCwd
+			}
+			last.Resident = cur.Resident
 		}
 		cur.UpdatedAt = time.Now()
 	})
@@ -1935,31 +1982,14 @@ func isUserTextEvent(e *store.Event) bool {
 // backend that died mid-turn (see closeStaleTurnStart). Shared by the SSE
 // handler and the history-paging endpoint so both slice the same sequence.
 func (s *Server) replayEvents(sess *store.Session) ([]*store.Event, error) {
-	stored, err := s.st.Events(sess.ID)
-	if err != nil {
-		return nil, err
+	if sess == nil {
+		return nil, nil
 	}
-	if sess.ClaudeSessionID == "" {
-		out := make([]*store.Event, 0, len(stored))
-		out = append(out, stored...)
-		return out, nil
+	s.ensureCanonicalMaterialized(sess.ID)
+	if cur := s.st.Get(sess.ID); cur != nil {
+		sess = cur
 	}
-	ext, extFPs := s.externalReplayEvents(sess)
-	merged := mergeStoredAndClaude(stored, ext, extFPs)
-	// If the log ends mid-turn but no turn is actually in flight — the backend
-	// was killed while a turn was running and restarted, so the persisted
-	// turn_start has no closing turn_end/interrupted/error — close it with a
-	// transient interrupted so the replay converges to the real idle state.
-	// Without this, the frontend replays the dangling turn_start on every
-	// connect and stays stuck on "running": stop is a no-op server-side and
-	// new messages only accumulate in the pending chip. The repair is
-	// per-connection and never persisted; it applies only when the manager
-	// reports no live turn activity (a genuine mid-run reconnect keeps the
-	// dangling turn_start, which is the only signal that the turn is live).
-	if !s.mgr.Busy(sess.ID) {
-		merged = closeStaleTurnStart(merged)
-	}
-	return merged, nil
+	return s.buildReplayEvents(sess)
 }
 
 // externalReplayEvents parses the engine's own transcript into canonical
@@ -3393,6 +3423,10 @@ func (s *Server) handleRewind(w http.ResponseWriter, r *http.Request) {
 		// Clearing the id archives the old one (WithClaudeSID) so a stale id
 		// left in the now-emptied transcript filename / backups stays searchable.
 		s.st.Upsert(sess, store.WithClaudeSID(""))
+	}
+	if err := s.st.TruncateCanonicalFrom(id, target.Ts); err != nil {
+		writeErr(w, http.StatusInternalServerError, "文件与引擎历史已回滚，但规范化事件截断失败（备份在 "+backupPath+"）："+err.Error())
+		return
 	}
 
 	// 3. Truncate cc-webui's event log before the target user event, then
