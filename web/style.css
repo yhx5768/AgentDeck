@@ -2713,6 +2713,65 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .pill-select.pill-pending:focus { background-color: var(--accent-dim); color: var(--accent); }
 .pill-select.pill-pending option { color: var(--fg); background: var(--bg2); }
 
+/* C2：composer 右组的「provider · 模型 · 推理」组合触发器（桌面端）。
+   三个原生 select 保留在 DOM 里做状态源（既有 change handler / 移动端 sheet 的
+   syncSheetSelect 都依赖它们），这里只做视觉隐藏——不用 .hidden 类，因为
+   refreshSessionEffort 会用 .hidden 切换 effort 是否可用。 */
+#session-provider, #session-model, #session-effort { display: none; }
+#session-cli { max-width: 168px; } /* fitCliPill 贴合宽度，最长 option 需 164px */
+.model-combo { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.model-combo-trigger {
+  display: inline-flex; align-items: center; gap: 4px;
+  max-width: 320px; height: 27px; padding: 0 4px 0 10px;
+  border: none; border-radius: 999px; background: transparent;
+  color: var(--dim); font-family: var(--font-sans); font-size: 13px; font-weight: 500;
+  line-height: 20px; cursor: pointer; min-width: 0;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.model-combo-trigger:hover,
+.model-combo-trigger:focus { outline: none; background-color: var(--bg3); color: var(--fg); }
+.model-combo-trigger.pill-pending { color: var(--accent); background-color: var(--accent-dim); }
+.model-combo-trigger.pill-pending:hover,
+.model-combo-trigger.pill-pending:focus { color: var(--accent); background-color: var(--accent-dim); }
+/* provider 灰、模型名正文、effort 更淡；截断只压模型名（provider / effort 永不隐藏） */
+.mc-prov {
+  flex: none; max-width: 120px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: color-mix(in srgb, var(--dim) 70%, transparent);
+}
+.mc-sep { flex: none; color: color-mix(in srgb, var(--dim) 45%, transparent); }
+.mc-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-eff { flex: none; color: color-mix(in srgb, var(--dim) 75%, transparent); }
+.mc-chev { flex: none; color: var(--dim); }
+.model-combo-menu {
+  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 40;
+  width: min(300px, calc(100vw - 32px));
+  max-height: min(360px, calc(100vh - 96px)); overflow-y: auto;
+  padding: 4px; background: var(--bg); border: 1px solid var(--border);
+  border-radius: var(--r-2xl); box-shadow: var(--shadow-lg);
+  color: var(--fg); font-size: 13px;
+  animation: msg-in var(--t-fast) var(--ease);
+}
+.model-combo-menu.hidden { display: none; }
+.mc-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px;
+  padding: 0 10px; border: none; border-radius: var(--r-lg); background: transparent;
+  color: var(--fg); font-family: var(--font-sans); font-size: 13px; text-align: left; cursor: pointer;
+}
+.mc-row:hover, .mc-row:focus-visible { background: var(--bg3); outline: none; }
+.mc-row[disabled] { opacity: .45; cursor: default; }
+.mc-row .mc-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-row .mc-val {
+  flex: 0 1 auto; min-width: 0; max-width: 170px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim);
+}
+.mc-row .mc-arrow { flex: none; color: var(--dim); }
+.mc-row .mc-opt-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-row .mc-check { flex: 0 0 16px; color: var(--accent); }
+.mc-row.mc-back { min-height: 30px; color: var(--dim); font-size: var(--fs-sm); }
+.mc-row.mc-back .mc-val { color: var(--dim); }
+.mc-group { padding: 6px 10px 2px; font-size: var(--fs-xs); color: var(--dim); }
+
 /* 跨引擎切换待确认条：不打断输入，嵌在 composer 顶部；确认按钮由发送键临时
    变成「重建会话」。 */
 .switch-pending-bar {
@@ -3816,7 +3875,7 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
   .name-input { font-size: var(--fs-lg); padding: var(--sp-1) var(--sp-2); }
   #chat-header .cwd { display: none; }
   /* mobile: cli/provider/model/effort live in the bottom sheet (⋮); only perm stays */
-  .ct-right .pill-select { display: none; }
+  .ct-right .pill-select, .ct-right .model-combo { display: none; }
   /* mobile: resume/delete live in the bottom sheet; hide from header */
   #btn-resume, #btn-delete { display: none !important; }
 

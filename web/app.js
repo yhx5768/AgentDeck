@@ -12637,7 +12637,8 @@ async function confirmPendingSwitch() {
     p.warn = true;
     renderSwitchPendingUI();
     const sel = $('#session-provider');
-    if (sel) sel.focus();
+    if (sel && sel.offsetParent) sel.focus();
+    else mcOpenPane('provider'); // C2：原生 provider select 视觉隐藏，改开组合菜单的 Provider 列表
     return;
   }
   if (state._switching) return;
@@ -15249,3 +15250,245 @@ $('#goal-clear').onclick = async () => {
 $('#modal-goal').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submitGoal();
 });
+
+// ---------- composer 模型组合触发器（C2：provider · 模型 · 推理） ----------
+// 桌面端 composer 右组：CLI 原生胶囊 + 一颗自绘组合触发器（provider · 模型 ·
+// effort）。provider/model/effort 三个原生 select 仍保留在 DOM 里（CSS 隐藏），
+// 作为唯一状态源：菜单只做「改 select 值 + dispatch change」，所以既有 change
+// handler（PATCH、pendingSwitch 草稿、provider→model→effort 联动）和移动端底部
+// sheet 的 syncSheetSelect 都不用改。根层三行（Provider / 模型 / 推理档位）→
+// 钻入各自选项列表（选项文案直接取原生 select 的 option）。
+const mcState = { pane: 'root' };
+
+function mcLabel(sel) {
+  if (!sel) return '';
+  const o = sel.options && sel.options[sel.selectedIndex];
+  return o ? o.textContent : '';
+}
+
+// CLI 原生胶囊按当前选项贴合宽度（否则 ducc 会占最宽 option 的 150px 留白）；
+// 超过 max 才省略 + title 显示全名。
+function fitCliPill() {
+  const sel = $('#session-cli');
+  if (!sel) return;
+  const cs = getComputedStyle(sel);
+  const ctx = fitCliPill._ctx || (fitCliPill._ctx = document.createElement('canvas').getContext('2d'));
+  ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const txt = mcLabel(sel);
+  const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 2;
+  const w = Math.ceil(ctx.measureText(txt).width) + pad;
+  sel.style.width = Math.max(48, Math.min(168, w)) + 'px';
+  sel.title = txt || 'CLI';
+}
+
+function mcFocusFirstRow() {
+  const menu = document.getElementById('session-model-menu');
+  if (!menu || menu.classList.contains('hidden')) return;
+  const first = menu.querySelector('.mc-row:not([disabled])');
+  if (first) first.focus();
+}
+
+function renderModelMenu() {
+  const menu = document.getElementById('session-model-menu');
+  if (!menu || menu.classList.contains('hidden')) return;
+  const pSel = document.getElementById('session-provider');
+  const mSel = document.getElementById('session-model');
+  const eSel = document.getElementById('session-effort');
+  const effHidden = !eSel || eSel.classList.contains('hidden');
+  if (mcState.pane === 'effort' && effHidden) mcState.pane = 'root';
+  const pane = mcState.pane;
+  menu.innerHTML = '';
+
+  if (pane === 'root') {
+    const rootRow = (label, value, next) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'mc-row'; b.setAttribute('role', 'menuitem');
+      b.innerHTML = '<span class="mc-lbl"></span><span class="mc-val"></span><span class="mc-arrow" aria-hidden="true">›</span>';
+      b.querySelector('.mc-lbl').textContent = label;
+      b.querySelector('.mc-val').textContent = value || '—';
+      b.addEventListener('click', () => {
+        mcState.pane = next;
+        renderModelMenu();
+        mcFocusFirstRow();
+      });
+      return b;
+    };
+    menu.appendChild(rootRow('Provider', mcLabel(pSel), 'provider'));
+    menu.appendChild(rootRow('模型', mcLabel(mSel), 'model'));
+    if (!effHidden) menu.appendChild(rootRow('推理档位', mcLabel(eSel), 'effort'));
+    return;
+  }
+
+  // 子面板：返回行 + 原生 select 的选项列表（selected 打勾，行 title 全名）
+  const back = document.createElement('button');
+  back.type = 'button'; back.className = 'mc-row mc-back'; back.setAttribute('role', 'menuitem');
+  back.innerHTML = '<span class="mc-lbl">‹</span><span class="mc-val"></span>';
+  back.querySelector('.mc-val').textContent = pane === 'provider' ? 'Provider' : pane === 'model' ? '模型' : '推理档位';
+  back.addEventListener('click', () => {
+    mcState.pane = 'root';
+    renderModelMenu();
+    mcFocusFirstRow();
+  });
+  menu.appendChild(back);
+
+  const sel = pane === 'provider' ? pSel : pane === 'model' ? mSel : eSel;
+  const cur = sel ? sel.value : '';
+  let any = false;
+  if (sel) {
+    for (const o of sel.options) {
+      // 跳过占位项（如 pendingSwitch 未选 Provider 时的「选择 Provider…」）
+      if (o.disabled && !o.value) continue;
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'mc-row mc-opt';
+      b.setAttribute('role', 'menuitemradio');
+      b.setAttribute('aria-checked', o.value === cur ? 'true' : 'false');
+      b.title = o.textContent;
+      b.innerHTML = '<span class="mc-opt-name"></span><span class="mc-check" aria-hidden="true"></span>';
+      b.querySelector('.mc-opt-name').textContent = o.textContent;
+      b.querySelector('.mc-check').textContent = o.value === cur ? '✓' : '';
+      b.addEventListener('click', () => mcPick(sel.id, o.value));
+      menu.appendChild(b);
+      any = true;
+    }
+  }
+  if (!any) {
+    const empty = document.createElement('div');
+    empty.className = 'mc-group';
+    empty.textContent = '暂无可选项';
+    menu.appendChild(empty);
+  }
+}
+
+function mcPick(selId, value) {
+  const sel = document.getElementById(selId);
+  if (!sel) return;
+  const prev = sel.value;
+  sel.value = value;
+  if (sel.value !== value) return; // 选项被并发重建、值不存在：不动
+  if (prev !== value) sel.dispatchEvent(new Event('change', { bubbles: true }));
+  if (selId === 'session-model' || selId === 'session-effort') {
+    closeModelMenu(true);
+  } else {
+    // provider 选完回根层（模型列表由既有 handler 按新 provider 重建）
+    mcState.pane = 'root';
+    mcFocusFirstRow();
+  }
+  syncModelCombo();
+}
+
+function mcOpenPane(pane) {
+  const menu = document.getElementById('session-model-menu');
+  if (!menu) return;
+  openModelMenu();
+  mcState.pane = pane;
+  renderModelMenu();
+  mcFocusFirstRow();
+}
+
+function openModelMenu() {
+  const menu = document.getElementById('session-model-menu');
+  const trigger = document.getElementById('session-model-trigger');
+  if (!menu || !trigger) return;
+  mcState.pane = 'root';
+  menu.classList.remove('hidden');
+  trigger.setAttribute('aria-expanded', 'true');
+  syncModelCombo();
+  mcFocusFirstRow();
+}
+
+function closeModelMenu(refocus) {
+  const menu = document.getElementById('session-model-menu');
+  const trigger = document.getElementById('session-model-trigger');
+  if (!menu || menu.classList.contains('hidden')) return;
+  menu.classList.add('hidden');
+  if (trigger) {
+    trigger.setAttribute('aria-expanded', 'false');
+    if (refocus) trigger.focus();
+  }
+  mcState.pane = 'root';
+}
+
+// 触发器 / 菜单都从三个原生 select 派生；任何选项重建、值变化、class 变化
+// （effort 的 .hidden、pendingSwitch 的 .pill-pending）后调它同步。
+function syncModelCombo() {
+  const trigger = document.getElementById('session-model-trigger');
+  const menu = document.getElementById('session-model-menu');
+  if (!trigger) return;
+  const pSel = document.getElementById('session-provider');
+  const mSel = document.getElementById('session-model');
+  const eSel = document.getElementById('session-effort');
+  const prov = mcLabel(pSel), model = mcLabel(mSel), effort = mcLabel(eSel);
+  const effHidden = !eSel || eSel.classList.contains('hidden') || !effort;
+  const provEl = trigger.querySelector('.mc-prov');
+  const sepEl = trigger.querySelector('.mc-sep');
+  provEl.textContent = prov;
+  provEl.classList.toggle('hidden', !prov);
+  if (sepEl) sepEl.classList.toggle('hidden', !prov || !model);
+  trigger.querySelector('.mc-name').textContent = model;
+  const effEl = trigger.querySelector('.mc-eff');
+  effEl.textContent = effort;
+  effEl.classList.toggle('hidden', effHidden);
+  trigger.title = [prov, model, effHidden ? '' : effort].filter(Boolean).join(' · ');
+  trigger.classList.toggle('pill-pending', !!(mSel && mSel.classList.contains('pill-pending')));
+  fitCliPill();
+  if (menu && !menu.classList.contains('hidden')) renderModelMenu();
+}
+
+function initModelCombo() {
+  const trigger = document.getElementById('session-model-trigger');
+  const menu = document.getElementById('session-model-menu');
+  if (!trigger || !menu) return;
+  trigger.addEventListener('click', () => {
+    if (menu.classList.contains('hidden')) openModelMenu();
+    else closeModelMenu();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (menu.classList.contains('hidden')) return;
+    const combo = document.getElementById('session-model-combo');
+    if (combo && !combo.contains(e.target)) closeModelMenu();
+  });
+  // capture 阶段拦 Esc（先退子面板再关闭），避免同一次按键触发其它全局 Esc 逻辑
+  document.addEventListener('keydown', (e) => {
+    if (menu.classList.contains('hidden')) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (mcState.pane !== 'root') {
+        mcState.pane = 'root';
+        renderModelMenu();
+        mcFocusFirstRow();
+      } else {
+        closeModelMenu(true);
+      }
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const rows = [...menu.querySelectorAll('.mc-row:not([disabled])')];
+      if (!rows.length) return;
+      const i = rows.indexOf(document.activeElement);
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      const next = i < 0
+        ? (step > 0 ? 0 : rows.length - 1)
+        : (i + step + rows.length) % rows.length;
+      rows[next].focus();
+    }
+  }, true);
+  // 原生 select 是唯一状态源：选项/子节点重建或 class 变（hidden / pill-pending）都同步
+  const mo = new MutationObserver(() => syncModelCombo());
+  for (const id of ['session-provider', 'session-model', 'session-effort']) {
+    const sel = document.getElementById(id);
+    if (!sel) continue;
+    mo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    sel.addEventListener('change', () => syncModelCombo());
+  }
+  const cliSel = document.getElementById('session-cli');
+  if (cliSel) {
+    new MutationObserver(() => fitCliPill()).observe(cliSel, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    cliSel.addEventListener('change', fitCliPill);
+  }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitCliPill());
+  syncModelCombo();
+}
+
+initModelCombo();

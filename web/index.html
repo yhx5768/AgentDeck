@@ -311,6 +311,9 @@
             </div>
             <div class="ct-side ct-right">
               <select id="session-cli" class="pill-select" title="CLI"></select>
+              <!-- 桌面端以自绘组合触发器显示 provider · 模型 · 推理；下面三个原生
+                   select 保留在 DOM 里（CSS 隐藏），作为状态源：自绘菜单改值后
+                   dispatch change，既有 handler 与移动端 sheet 的 syncSheetSelect 都不变。 -->
               <select id="session-provider" class="pill-select" title="Provider"></select>
               <select id="session-model" class="pill-select" title="Model"></select>
               <select id="session-effort" class="pill-select" title="推理等级">
@@ -321,6 +324,19 @@
                 <option value="xhigh">xhigh</option>
                 <option value="max">max</option>
               </select>
+              <div id="session-model-combo" class="model-combo">
+                <button id="session-model-trigger" class="model-combo-trigger" type="button"
+                        aria-haspopup="menu" aria-expanded="false" aria-label="Provider、模型与推理档位">
+                  <span class="mc-prov"></span>
+                  <span class="mc-sep" aria-hidden="true">·</span>
+                  <span class="mc-name"></span>
+                  <span class="mc-eff"></span>
+                  <svg class="mc-chev" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                       aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </button>
+                <div id="session-model-menu" class="model-combo-menu hidden" role="menu" aria-label="Provider、模型与推理档位"></div>
+              </div>
               <span id="composer-spinner" class="ct-spinner hidden" title="运行中"></span>
               <button id="btn-send" class="round-send-btn" aria-label="发送" title="发送"><i data-lucide="arrow-up"></i></button>
             </div>
