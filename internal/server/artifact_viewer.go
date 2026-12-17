@@ -174,20 +174,66 @@ func (s *Server) setGatewayCookieFromQuery(w http.ResponseWriter, r *http.Reques
 }
 
 type artifactViewerData struct {
-	Title       string
-	KindLabel   string
-	Filename    string
-	SizeLabel   string
-	Mode        string
-	Nonce       string
-	ArtifactID  string
-	HasFilename bool
-	HasSize     bool
-	Public      bool
-	RawQuery    string
-	RawURL      template.URL
-	DownloadURL template.URL
-	Script      template.JS
+	Title        string
+	KindLabel    string
+	Filename     string
+	SizeLabel    string
+	Mode         string
+	Nonce        string
+	ArtifactID   string
+	HasFilename  bool
+	HasSize      bool
+	Public       bool
+	HasTask      bool
+	TaskID       string
+	TaskTitle    string
+	TaskArchived bool
+	TaskHref     template.URL
+	RawQuery     string
+	RawURL       template.URL
+	DownloadURL  template.URL
+	Script       template.JS
+}
+
+// artifactViewerTask is the bound board card shown in the authenticated
+// viewer header, so a viewer can jump back to the card it belongs to.
+type artifactViewerTask struct {
+	ID, Title string
+	Archived  bool
+	Href      template.URL
+}
+
+// artifactViewerTaskLink resolves the artifact's bound card for the viewer
+// header. ok=false means the artifact has no usable task id or the card row
+// is gone (legacy/orphan rows), in which case the chip is simply omitted.
+// Callers must only invoke this for the authenticated viewer: public /s/
+// pages must never expose task metadata.
+func (s *Server) artifactViewerTaskLink(taskID, token string) (artifactViewerTask, bool) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" || s.boardDB == nil {
+		return artifactViewerTask{}, false
+	}
+	brief, err := s.boardDB.GetTaskBrief(taskID)
+	if err != nil || brief == nil {
+		return artifactViewerTask{}, false
+	}
+	title := strings.TrimSpace(brief.Title)
+	if title == "" {
+		title = brief.ID
+	}
+	task := artifactViewerTask{ID: brief.ID, Title: title, Archived: brief.Archived}
+	if !task.Archived {
+		// Repository-relative link back to the app root: the viewer always
+		// lives at .../api/agent-board/artifacts/{id}, so three levels up is
+		// the app root even behind a reverse-proxy path prefix. The
+		// ?view=board&task=<id> deep link is consumed by the SPA on load.
+		href := "../../../?view=board&task=" + url.QueryEscape(brief.ID)
+		if token != "" {
+			href += "&token=" + url.QueryEscape(token)
+		}
+		task.Href = template.URL(href)
+	}
+	return task, true
 }
 
 // The wrapper page is static apart from escaped metadata and a per-request
@@ -229,6 +275,18 @@ body {
 .av-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 2px; font-size: 11.5px; color: var(--dim); }
 .av-meta .av-filename { max-width: 46ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av-kind { padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--dim); font-size: 10px; line-height: 1.6; }
+.av-task-row { display: flex; flex-wrap: wrap; margin-top: 4px; }
+.av-task {
+  display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0;
+  padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--bg); color: var(--fg); font-size: 11.5px; line-height: 1.7; text-decoration: none;
+}
+a.av-task:hover { color: var(--accent); border-color: var(--accent); }
+.av-task-label { flex: none; color: var(--dim); }
+.av-task-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.av-task-id { flex: none; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
+.av-task-dead { opacity: .75; }
+.av-task-dead .av-task-title { text-decoration: line-through; }
 .av-head-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .av-btn {
   display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px;
@@ -293,6 +351,7 @@ body {
   <div class="av-head-info">
     <div class="av-title" title="{{.Title}}">{{.Title}}</div>
     <div class="av-meta"><span class="av-kind">{{.KindLabel}}</span>{{if .HasFilename}}<span class="av-filename" title="{{.Filename}}">{{.Filename}}</span>{{end}}{{if .HasSize}}<span>{{.SizeLabel}}</span>{{end}}</div>
+    {{if and (not .Public) .HasTask}}<div class="av-task-row">{{if .TaskArchived}}<span class="av-task av-task-dead" title="卡片已归档，看板不再展示"><span class="av-task-label">卡片</span><span class="av-task-title">{{.TaskTitle}}</span><span class="av-task-id">{{.TaskID}}</span></span>{{else}}<a class="av-task" id="av-task" href="{{.TaskHref}}" title="打开任务卡 {{.TaskID}}"><span class="av-task-label">卡片</span><span class="av-task-title">{{.TaskTitle}}</span><span class="av-task-id">{{.TaskID}}</span></a>{{end}}</div>{{end}}
   </div>
   <div class="av-head-actions">
     {{if not .Public}}<div class="av-share" id="av-share" data-artifact-id="{{.ArtifactID}}"><span class="av-share-hint">读取分享状态…</span></div>{{end}}
@@ -595,6 +654,13 @@ func (s *Server) serveArtifactViewer(w http.ResponseWriter, artifact *boarddb.Ta
 	if err != nil {
 		return err
 	}
+	// The bound-card chip only exists on the authenticated viewer page; the
+	// public /s/ viewer must never leak task metadata (id, title, link).
+	var taskLink artifactViewerTask
+	hasTask := false
+	if !public {
+		taskLink, hasTask = s.artifactViewerTaskLink(artifact.TaskID, token)
+	}
 	title := strings.TrimSpace(artifact.Title)
 	if title == "" {
 		title = strings.TrimSpace(artifact.Filename)
@@ -639,6 +705,16 @@ func (s *Server) serveArtifactViewer(w http.ResponseWriter, artifact *boarddb.Ta
 		RawURL:      template.URL("?" + rawQuery),
 		DownloadURL: template.URL("?" + downloadQuery),
 		Script:      template.JS(artifactViewerScript(public)),
+	}
+	// The authenticated viewer links back to the card the artifact belongs to.
+	// Public /s/ pages never carry task metadata (or the link), and artifacts
+	// whose card is missing simply omit the chip.
+	if hasTask {
+		data.HasTask = true
+		data.TaskID = taskLink.ID
+		data.TaskTitle = taskLink.Title
+		data.TaskArchived = taskLink.Archived
+		data.TaskHref = taskLink.Href
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")

@@ -297,3 +297,40 @@ func TestArtifactRoundColumnMigration(t *testing.T) {
 		t.Fatalf("round after migration = %v", got)
 	}
 }
+
+func TestGetTaskBrief(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "board.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.CreateTask(map[string]any{"id": "T-B", "title": "绑定卡片标题", "archived": false}); err != nil {
+		t.Fatal(err)
+	}
+	brief, err := st.GetTaskBrief("T-B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if brief.ID != "T-B" || brief.Title != "绑定卡片标题" || brief.Archived {
+		t.Fatalf("brief = %+v", brief)
+	}
+
+	if _, err := st.UpdateTask("T-B", map[string]any{"archived": true}); err != nil {
+		t.Fatal(err)
+	}
+	brief, err = st.GetTaskBrief("T-B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !brief.Archived {
+		t.Fatalf("archived brief = %+v", brief)
+	}
+
+	if _, err := st.GetTaskBrief("missing"); err != sql.ErrNoRows {
+		t.Fatalf("missing brief err = %v, want sql.ErrNoRows", err)
+	}
+	if _, err := st.GetTaskBrief("  "); err != sql.ErrNoRows {
+		t.Fatalf("empty brief err = %v, want sql.ErrNoRows", err)
+	}
+}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"html"
 	"net/http"
@@ -507,5 +508,141 @@ func TestArtifactViewerShareBarUsesExistingAPI(t *testing.T) {
 	}
 	if len(out.Shares) != 1 || out.Shares[0]["artifact_id"] != id {
 		t.Fatalf("share list = %+v", out.Shares)
+	}
+}
+
+// viewerTaskChip extracts the bound-card chip markup (its href / state) from
+// the viewer body. Returns "" when the chip is absent.
+func viewerTaskChip(body string) string {
+	start := strings.Index(body, `<div class="av-task-row">`)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(body[start:], "</div>")
+	if end < 0 {
+		return ""
+	}
+	return body[start : start+end]
+}
+
+func TestArtifactViewerBoundTaskChipAuthenticatedOnly(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+	artifact := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "绑定卡片测试", "kind": "markdown", "filename": "bound.md", "content": "# x\n",
+	})
+	id, _ := artifact["id"].(string)
+	url := "http://deck.local/api/agent-board/artifacts/" + id
+
+	// Authenticated viewer: chip shows the bound card title + id and links to
+	// the SPA board deep link (relative so it survives a reverse-proxy prefix).
+	req := viewerDocumentRequest(url)
+	req.SetPathValue("id", id)
+	body := serveArtifactGET(s, req).Body.String()
+	chip := viewerTaskChip(body)
+	if chip == "" {
+		t.Fatalf("authenticated viewer missing bound-card chip: %s", body)
+	}
+	for _, want := range []string{
+		`id="av-task"`,
+		`href="../../../?view=board&amp;task=T-1"`,
+		`产物托管`,
+		`T-1`,
+		`打开任务卡 T-1`,
+	} {
+		if !strings.Contains(chip, want) {
+			t.Fatalf("bound-card chip missing %q: %s", want, chip)
+		}
+	}
+
+	// A validated ?token= is carried onto the deep link so a cookie-less
+	// viewer can still land logged in.
+	s.cfg().GatewayToken = "viewer-secret"
+	req = viewerDocumentRequest(url + "?token=viewer-secret")
+	req.SetPathValue("id", id)
+	body = serveArtifactGET(s, req).Body.String()
+	chip = viewerTaskChip(body)
+	if !strings.Contains(chip, `href="../../../?view=board&amp;task=T-1&amp;token=viewer-secret"`) {
+		t.Fatalf("bound-card chip did not carry validated token: %s", chip)
+	}
+	s.cfg().GatewayToken = ""
+
+	// Public share page: the same artifact's /s/ viewer must never leak the
+	// task id, title, or link (only the content renders).
+	share := createShareTestLink(t, s, id, 0, http.StatusCreated)
+	token := shareTokenFromURL(t, share["url"].(string))
+	req = viewerDocumentRequest("http://deck.local/s/" + token)
+	req.SetPathValue("token", token)
+	publicBody := serveShareGET(s, req).Body.String()
+	if viewerTaskChip(publicBody) != "" || strings.Contains(publicBody, `id="av-task"`) {
+		t.Fatalf("public share viewer leaked the bound-card chip: %s", publicBody)
+	}
+	for _, forbidden := range []string{"T-1", "产物托管", "view=board"} {
+		if strings.Contains(publicBody, forbidden) {
+			t.Fatalf("public share viewer leaked %q", forbidden)
+		}
+	}
+}
+
+func TestArtifactViewerBoundTaskChipDegradesGracefully(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+
+	// An artifact whose task row is gone (legacy / orphaned DB row, e.g. a
+	// card deleted out from under the artifact) must render without the chip.
+	artifact := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "孤儿产物", "kind": "markdown", "filename": "orphan.md", "content": "# x\n",
+	})
+	id, _ := artifact["id"].(string)
+	// Remove the task row on a separate connection (its FK pragma is off by
+	// default) so the artifact record is left pointing at a missing card —
+	// exactly what an old DB or a hand-edited board can contain.
+	db, err := sql.Open("sqlite", s.boardDB.Path()+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM tasks WHERE id=?`, "T-1"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+	req := viewerDocumentRequest("http://deck.local/api/agent-board/artifacts/" + id)
+	req.SetPathValue("id", id)
+	rec := serveArtifactGET(s, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("orphan viewer status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if viewerTaskChip(rec.Body.String()) != "" || strings.Contains(rec.Body.String(), `id="av-task"`) {
+		t.Fatalf("orphan artifact rendered a bound-card chip: %s", rec.Body.String())
+	}
+
+	// Archived card: show the association but as a non-link (the board hides
+	// archived cards, so the deep link would only toast).
+	if _, err := s.boardDB.CreateTask(map[string]any{"id": "T-2", "title": "已归档卡片"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.boardDB.UpdateTask("T-2", map[string]any{"archived": true}); err != nil {
+		t.Fatal(err)
+	}
+	artifact2 := publishShareTestArtifact(t, s, "T-2", map[string]any{
+		"title": "归档产物", "kind": "markdown", "filename": "arch.md", "content": "# y\n",
+	})
+	id2, _ := artifact2["id"].(string)
+	req = viewerDocumentRequest("http://deck.local/api/agent-board/artifacts/" + id2)
+	req.SetPathValue("id", id2)
+	body := serveArtifactGET(s, req).Body.String()
+	chip := viewerTaskChip(body)
+	if chip == "" {
+		t.Fatalf("archived-card viewer missing chip: %s", body)
+	}
+	if strings.Contains(chip, "<a ") || strings.Contains(chip, "href=") {
+		t.Fatalf("archived card chip must not be a link: %s", chip)
+	}
+	if !strings.Contains(chip, "已归档卡片") || !strings.Contains(chip, "T-2") {
+		t.Fatalf("archived card chip missing title/id: %s", chip)
 	}
 }

@@ -1303,6 +1303,33 @@ func (s *Store) GetTask(id string) (map[string]any, error) {
 	return row.toMap(events, artifacts), nil
 }
 
+// TaskBrief is the tiny slice of a card that the artifact viewer needs for
+// its "bound card" chip: the display title, the id, and whether the card is
+// archived (archived cards are hidden from the board UI, so the viewer must
+// not offer a dead deep link). It never loads timeline or artifacts.
+type TaskBrief struct {
+	ID       string
+	Title    string
+	Archived bool
+}
+
+// GetTaskBrief returns one card's id/title/archived flag without the heavy
+// GetTask payload. sql.ErrNoRows means the card is gone (legacy orphan rows).
+func (s *Store) GetTaskBrief(id string) (*TaskBrief, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, sql.ErrNoRows
+	}
+	var brief TaskBrief
+	var archived int
+	if err := s.db.QueryRow(`SELECT id,title,archived FROM tasks WHERE id=?`, id).
+		Scan(&brief.ID, &brief.Title, &archived); err != nil {
+		return nil, err
+	}
+	brief.Archived = archived != 0
+	return &brief, nil
+}
+
 // TaskForSession returns the board task whose bound worker session is
 // sessionID, or nil when none is bound. It backs the runtime's worker
 // notifications: only a session the main agent dispatched (i.e. bound to a
