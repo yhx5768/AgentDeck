@@ -12,7 +12,12 @@ import (
 // v2 keeps this list on the API, so one /api/model read answers it for every
 // provider (the same call ProviderCatalog makes for a single one).
 func ProviderIDs(cliPath string) ([]string, error) {
-	raw, err := fetchModelList(cliPath)
+	return ProviderIDsWithEnv(cliPath, nil)
+}
+
+// ProviderIDsWithEnv is ProviderIDs with the cli's effective env overlaid.
+func ProviderIDsWithEnv(cliPath string, env map[string]string) ([]string, error) {
+	raw, err := fetchModelList(cliPath, env)
 	if err != nil {
 		return nil, err
 	}

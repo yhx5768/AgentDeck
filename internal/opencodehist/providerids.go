@@ -10,7 +10,12 @@ import "strings"
 // This is the v1 surface. v2 dropped the plain-text list and is served from
 // `opencode api model.list --standalone` by opencodev2.ProviderIDs.
 func ProviderIDs(cliPath string) ([]string, error) {
-	raw, err := runCLI(cliPath, "models")
+	return ProviderIDsWithEnv(cliPath, nil)
+}
+
+// ProviderIDsWithEnv is ProviderIDs with the cli's effective env overlaid.
+func ProviderIDsWithEnv(cliPath string, env map[string]string) ([]string, error) {
+	raw, err := runCLI(cliPath, env, "models")
 	if err != nil {
 		return nil, err
 	}

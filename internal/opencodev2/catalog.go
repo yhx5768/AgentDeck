@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"sort"
 	"time"
+
+	"cc-webui/internal/config"
 )
 
 // errNoModels guards against a layout change that parses to zero models:
@@ -37,7 +38,13 @@ type Catalog struct {
 // input modalities, status). refresh is accepted for signature parity with
 // opencodehist.ProviderCatalog and ignored — v2's model list is always live.
 func ProviderCatalog(cliPath, providerID string, refresh bool) (*Catalog, error) {
-	raw, err := fetchModelList(cliPath)
+	return ProviderCatalogWithEnv(cliPath, providerID, refresh, nil)
+}
+
+// ProviderCatalogWithEnv is ProviderCatalog with the cli's effective env
+// overlaid on the private serve process it starts.
+func ProviderCatalogWithEnv(cliPath, providerID string, refresh bool, env map[string]string) (*Catalog, error) {
+	raw, err := fetchModelList(cliPath, env)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +73,8 @@ const (
 // same empty window right after boot (empty at +0.1s, populated at +0.7s in
 // one run; several seconds when the models.dev fetch stalls). So we spawn the
 // private server ourselves and poll until the list is populated.
-func fetchModelList(cliPath string) ([]byte, error) {
-	srv, err := Start(cliPath, os.Environ(), "")
+func fetchModelList(cliPath string, env map[string]string) ([]byte, error) {
+	srv, err := Start(cliPath, config.ExecEnv(env), "")
 	if err != nil {
 		return nil, err
 	}

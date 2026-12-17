@@ -43,7 +43,7 @@ func (s *Server) handleCodexModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "a codex kind provider is required")
 		return
 	}
-	cat, err := codexhist.LoadCatalogFor(cli.Path, codexHome(cli), cli.ModelProvider, q.Get("fresh") == "1")
+	cat, err := codexhist.LoadCatalogForEnv(cli.Path, codexHome(cli), cli.ModelProvider, cli.EffectiveEnv(prov, ""), q.Get("fresh") == "1")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

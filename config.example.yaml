@@ -147,6 +147,18 @@ main_agent:
 #                 `qoderclicn --list-models` 经 /api/qoder-models），
 #                 写死在这里只会过期。
 # 生效 env：cli.env → provider.env → model.env（后者覆盖前者）
+# 需要走代理的 CLI 在对应层（cli / provider / model）加 proxy，或直接往 env 里
+# 写 http_proxy / https_proxy / all_proxy / no_proxy。proxy 有两种写法：
+#   proxy: "http://127.0.0.1:7890"     # 简写：http/https/all 都用这个地址
+#   proxy:
+#     http: "http://127.0.0.1:7890"
+#     https: "http://127.0.0.1:7890"
+#     all: "socks5://127.0.0.1:7890"
+#     no_proxy: "localhost,127.0.0.1,::1"
+# proxy 展开为上述四个变量的小写 + 大写两套（http_proxy/HTTP_PROXY 等），等价于
+# 在 shell 里 export 它们：CLI 的每轮进程、模型清单/会话读取等辅助命令、opencode
+# serve 以及 CLI 自己拉起的子进程都会继承。同层 env 里的同名键优先于 proxy，层间
+# 仍按 cli → provider → model 覆盖。常驻进程启动时固定环境，改完需重启常驻生效。
 # 会话的引擎 = 其 cli 的 kind；创建/修改/导入时 cli 与 provider 的 kind 必须一致。
 clis:
   - name: "official-claude"
@@ -198,6 +210,14 @@ clis:
     permission_mode: "bypassPermissions"  # default → --sandbox workspace-write；
                                    # bypassPermissions → 完全跳过沙箱与审批
     args: []
+    # 需要走代理时（等价于 export https_proxy=... http_proxy=... all_proxy=...）：
+    # proxy: "http://127.0.0.1:7890"
+    # 或分协议：
+    # proxy:
+    #   http: "http://127.0.0.1:7890"
+    #   https: "http://127.0.0.1:7890"
+    #   all: "socks5://127.0.0.1:7890"
+    #   no_proxy: "localhost,127.0.0.1,::1"
     env: {}
 
   - name: "dsh"

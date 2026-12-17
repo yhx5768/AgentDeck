@@ -2819,13 +2819,13 @@ func (s *Server) opencodeCatalog(cli *config.CLI, prov *config.Provider, force b
 		delete(s.ocCatalog, key)
 	} else if expired && !s.ocRefreshing[key] {
 		s.ocRefreshing[key] = true
-		go s.refreshOpenCodeCatalog(cli, prov.Name, key)
+		go s.refreshOpenCodeCatalog(cli, prov, key)
 	}
 	s.ocCatalogMu.Unlock()
 	if cold {
 		// Nothing to serve yet: one blocking read is unavoidable, so make it
 		// the cheap one (the CLI's own on-disk cache, no network).
-		return s.fetchOpenCodeCatalog(cli, prov.Name, key, false)
+		return s.fetchOpenCodeCatalog(cli, prov, key, false)
 	}
 	// Fresh or merely stale — either way the caller gets the entry it already
 	// have right now. The refresh kicked above lands for the next reader.
@@ -2833,13 +2833,14 @@ func (s *Server) opencodeCatalog(cli *config.CLI, prov *config.Provider, force b
 }
 
 // refreshOpenCodeCatalog runs the network-refreshing read off the request path.
-func (s *Server) refreshOpenCodeCatalog(cli *config.CLI, providerID, key string) {
+func (s *Server) refreshOpenCodeCatalog(cli *config.CLI, prov *config.Provider, key string) {
+	providerID := prov.Name
 	defer func() {
 		s.ocCatalogMu.Lock()
 		delete(s.ocRefreshing, key)
 		s.ocCatalogMu.Unlock()
 	}()
-	cat, err := readOpenCodeCatalog(cli, providerID, true)
+	cat, err := readOpenCodeCatalog(cli, prov, true)
 	s.ocCatalogMu.Lock()
 	defer s.ocCatalogMu.Unlock()
 	if err != nil {
@@ -2855,8 +2856,9 @@ func (s *Server) refreshOpenCodeCatalog(cli *config.CLI, providerID, key string)
 // fetchOpenCodeCatalog is the blocking half of opencodeCatalog: it runs the
 // CLI, stores the result, and remembers the failure so a broken provider is
 // not re-invoked on every request.
-func (s *Server) fetchOpenCodeCatalog(cli *config.CLI, providerID, key string, refresh bool) (*opencodehist.Catalog, error) {
-	cat, err := readOpenCodeCatalog(cli, providerID, refresh)
+func (s *Server) fetchOpenCodeCatalog(cli *config.CLI, prov *config.Provider, key string, refresh bool) (*opencodehist.Catalog, error) {
+	providerID := prov.Name
+	cat, err := readOpenCodeCatalog(cli, prov, refresh)
 	s.ocCatalogMu.Lock()
 	defer s.ocCatalogMu.Unlock()
 	if err != nil {
@@ -3135,7 +3137,7 @@ func (s *Server) modelKnown(cli *config.CLI, prov *config.Provider, model string
 		// genuine "this model does not exist" rather than "we cannot tell".
 		return cat.Find(bare) != nil
 	case cli.IsQoder():
-		models, err := qoderModels(cli.Path, false)
+		models, err := qoderModels(cli, prov, false)
 		if err != nil {
 			log.Printf("qoder model list unavailable, skipping model check for %q: %v", model, err)
 			return true
@@ -3147,7 +3149,7 @@ func (s *Server) modelKnown(cli *config.CLI, prov *config.Provider, model string
 		}
 		return false
 	case cli.IsCodex():
-		cat, err := codexhist.LoadCatalogFor(cli.Path, codexHome(cli), cli.ModelProvider, false)
+		cat, err := codexhist.LoadCatalogForEnv(cli.Path, codexHome(cli), cli.ModelProvider, cli.EffectiveEnv(prov, ""), false)
 		if err != nil {
 			log.Printf("codex model catalog unavailable, skipping model check for %q: %v", model, err)
 			return true

@@ -30,6 +30,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"cc-webui/internal/config"
 )
 
 // Model is one codex model.
@@ -114,16 +116,24 @@ func LoadCatalog(cliPath string, fresh bool) (*Catalog, error) {
 // fresh bypasses the memo. home and modelProvider identify a launcher
 // wrapper's gateway catalog; both may be empty for native codex.
 func LoadCatalogFor(cliPath, home, modelProvider string, fresh bool) (*Catalog, error) {
+	return LoadCatalogForEnv(cliPath, home, modelProvider, nil, fresh)
+}
+
+// LoadCatalogForEnv is LoadCatalogFor with the cli's effective env overlaid on
+// the CLI invocations. The live `debug models` query and a wrapper's `models`
+// fallback can reach the network, so a proxy configured on the cli has to
+// reach them too. env is part of the memo identity.
+func LoadCatalogForEnv(cliPath, home, modelProvider string, env map[string]string, fresh bool) (*Catalog, error) {
 	if strings.TrimSpace(cliPath) == "" {
 		cliPath = "codex"
 	}
-	key := cliPath + "|" + home + "|" + modelProvider
+	key := cliPath + "|" + home + "|" + modelProvider + "|" + config.EnvSignature(env)
 	catalogMu.Lock()
 	defer catalogMu.Unlock()
 	if e, ok := catalogCache[key]; ok && !fresh && time.Since(e.when) < catalogTTL {
 		return e.cat, nil
 	}
-	cat, err := fetchCatalog(cliPath, home, modelProvider)
+	cat, err := fetchCatalog(cliPath, home, modelProvider, env)
 	if err != nil {
 		// Keep serving a good previous catalog when a refresh fails.
 		if e, ok := catalogCache[key]; ok && e.cat != nil {
@@ -144,16 +154,16 @@ func LoadCatalogFor(cliPath, home, modelProvider string, fresh bool) (*Catalog, 
 // query fails, times out, or reports no visible models. A wrapper that has
 // not materialized its catalog file yet falls back to the bundled dump (when
 // recognized) and then its id-only `models` command.
-func fetchCatalog(cliPath, home, modelProvider string) (*Catalog, error) {
+func fetchCatalog(cliPath, home, modelProvider string, env map[string]string) (*Catalog, error) {
 	if cat, err := loadWrapperCatalog(home, modelProvider); err == nil {
 		return cat, nil
 	}
 	if !isCodexWrapper(cliPath) {
-		if cat, err := runModelsDump(cliPath, home, liveCatalogTimeout); err == nil {
+		if cat, err := runModelsDump(cliPath, home, env, liveCatalogTimeout); err == nil {
 			return cat, nil
 		}
 	}
-	if cat, err := runModelsDump(cliPath, home, bundledCatalogTimeout, "--bundled"); err == nil {
+	if cat, err := runModelsDump(cliPath, home, env, bundledCatalogTimeout, "--bundled"); err == nil {
 		return cat, nil
 	}
 	// Native codex has no `models` subcommand — passing it would run a prompt
@@ -162,6 +172,7 @@ func fetchCatalog(cliPath, home, modelProvider string) (*Catalog, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), bundledCatalogTimeout)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, cliPath, "models")
+		cmd.Env = envForCodex(home, env)
 		if raw, err := cmd.Output(); err == nil {
 			if cat, perr := parseModelsCommand(raw); perr == nil {
 				return cat, nil
@@ -174,14 +185,12 @@ func fetchCatalog(cliPath, home, modelProvider string) (*Catalog, error) {
 // runModelsDump runs `codex debug models [extraArgs...]` with its own timeout.
 // home is passed as CODEX_HOME so the live catalog reads the same account/cache
 // the cli uses (the bundled dump ignores it).
-func runModelsDump(cliPath, home string, timeout time.Duration, extraArgs ...string) (*Catalog, error) {
+func runModelsDump(cliPath, home string, env map[string]string, timeout time.Duration, extraArgs ...string) (*Catalog, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	args := append([]string{"debug", "models"}, extraArgs...)
 	cmd := exec.CommandContext(ctx, cliPath, args...)
-	if strings.TrimSpace(home) != "" {
-		cmd.Env = envWithCodexHome(home)
-	}
+	cmd.Env = envForCodex(home, env)
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -189,11 +198,20 @@ func runModelsDump(cliPath, home string, timeout time.Duration, extraArgs ...str
 	return ParseModels(raw)
 }
 
-// envWithCodexHome returns os.Environ() with CODEX_HOME replaced by home.
-func envWithCodexHome(home string) []string {
-	env := os.Environ()
-	out := make([]string, 0, len(env)+1)
-	for _, kv := range env {
+// envForCodex returns the child env for codex CLI calls: the parent env
+// overlaid with the cli's effective env (proxy settings etc.), with CODEX_HOME
+// replaced by home when a home is known. Nil means inherit unchanged.
+func envForCodex(home string, overlay map[string]string) []string {
+	home = strings.TrimSpace(home)
+	if home == "" && len(overlay) == 0 {
+		return nil
+	}
+	base := config.ExecEnv(overlay)
+	if home == "" {
+		return base
+	}
+	out := make([]string, 0, len(base)+1)
+	for _, kv := range base {
 		if strings.HasPrefix(kv, HomeEnv+"=") {
 			continue
 		}

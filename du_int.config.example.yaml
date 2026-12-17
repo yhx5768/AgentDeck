@@ -64,6 +64,10 @@ clis:
                                   # provider，否则 ducx 会退回 api.openai.com
     permission_mode: "bypassPermissions"  # default → --sandbox workspace-write
     args: []
+    # 需要走代理的 CLI 加 proxy（展开成 http_proxy/https_proxy/all_proxy/no_proxy
+    # 的小写 + 大写两套环境变量，等价于 export 它们）；也可用映射分协议配置：
+    # proxy: "http://127.0.0.1:7890"
+    # proxy: {http: "http://127.0.0.1:7890", https: "http://127.0.0.1:7890", all: "socks5://127.0.0.1:7890", no_proxy: "localhost,127.0.0.1,::1"}
     env: {}
 
 providers:
