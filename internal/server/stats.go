@@ -84,6 +84,11 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		if sess.ClaudeSessionID != "" {
 			skip[sess.ClaudeSessionID] = true
 		}
+		for _, seg := range sess.Segments {
+			if seg.NativeSessionID != "" {
+				skip[seg.NativeSessionID] = true
+			}
+		}
 		for _, prev := range sess.PreviousClaudeSessionIDs {
 			skip[prev] = true
 		}
@@ -111,17 +116,30 @@ func (s *Server) qoderModelHints() map[string]string {
 	cfg := s.cfg()
 	hints := map[string]string{}
 	for _, sess := range s.st.List() {
-		if sess.ClaudeSessionID == "" || s.engineOf(sess) != config.KindQoder {
-			continue
-		}
-		model := sess.ModelOverride
-		if model == "" {
-			if p := cfg.ProviderByName(sess.Provider); p != nil {
-				model = p.DefaultModelName()
+		addHint := func(sid, provider, model string) {
+			if sid == "" {
+				return
+			}
+			if model == "" {
+				if p := cfg.ProviderByName(provider); p != nil {
+					model = p.DefaultModelName()
+				}
+			}
+			if model != "" {
+				hints[sid] = model
 			}
 		}
-		if model != "" {
-			hints[sess.ClaudeSessionID] = model
+		if len(sess.Segments) == 0 {
+			if s.engineOf(sess) == config.KindQoder {
+				addHint(sess.ClaudeSessionID, sess.Provider, sess.ModelOverride)
+			}
+			continue
+		}
+		for _, seg := range sess.Segments {
+			if seg.Engine != config.KindQoder {
+				continue
+			}
+			addHint(seg.NativeSessionID, seg.Provider, seg.Model)
 		}
 	}
 	return hints

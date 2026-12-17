@@ -90,6 +90,11 @@ type Message struct {
 	// captures the turn's final assistant text so the server can write it back
 	// to that card (see boardreply.go).
 	BoardTaskID string `json:"board_task_id,omitempty"`
+	// Handoff is a one-shot cross-engine context block prepended to the prompt
+	// actually sent to the engine. It is populated by the manager from the
+	// session's pending handoff for the first turn of a switched segment; it is
+	// never persisted on the user event (the event keeps the original text).
+	Handoff string `json:"-"`
 
 	// userSeq is the Seq of the persisted user event for this turn. It is the
 	// stable turn identity used for idempotent board writeback; unexported so
@@ -124,6 +129,23 @@ func turnText(msg Message) string {
 		b.WriteString(f.Path)
 	}
 	return b.String()
+}
+
+// withHandoff wraps a one-shot handoff context around the actual engine
+// prompt. The marker is deliberately explicit so transcript-side checkpoint
+// matching uses the exact same text the engine received.
+func withHandoff(handoff, text string) string {
+	h := strings.TrimSpace(handoff)
+	if h == "" {
+		return text
+	}
+	return "<cc-webui-handoff>\n" + h + "\n</cc-webui-handoff>\n\n" + text
+}
+
+// enginePromptText is the text actually sent to the engine for a turn:
+// turnText (user text + uploaded file paths) plus any one-shot handoff.
+func enginePromptText(msg Message) string {
+	return withHandoff(msg.Handoff, turnText(msg))
 }
 
 type sessionRuntime struct {
@@ -189,6 +211,11 @@ type Manager struct {
 	notifier  *Notifier
 	turnFinal func(TurnFinal)
 	watchOnce sync.Once
+
+	// materializeFn is wired by the server so legacy engine transcripts are
+	// imported into the canonical event store before the first live turn of a
+	// session (and before replay/switch consumers read canonical history).
+	materializeFn func(string)
 }
 
 func NewManager(cm *config.Manager, st *store.Store, browserEnabled ...func() bool) *Manager {
@@ -212,6 +239,23 @@ func (m *Manager) Close() {
 
 // cfg returns the live config (hot-reloadable via config.Manager.Watch).
 func (m *Manager) cfg() *config.Config { return m.cm.Get() }
+
+// SetMaterializeHook installs the canonical-history materializer used before
+// each queued turn (the server owns transcript readers / engine mapping).
+func (m *Manager) SetMaterializeHook(fn func(string)) {
+	m.mu.Lock()
+	m.materializeFn = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) materializeSession(sessionID string) {
+	m.mu.Lock()
+	fn := m.materializeFn
+	m.mu.Unlock()
+	if fn != nil {
+		fn(sessionID)
+	}
+}
 
 func (m *Manager) rt(sessionID string) *sessionRuntime {
 	m.mu.Lock()
@@ -361,11 +405,11 @@ func (m *Manager) Subscribe(sessionID string) (<-chan *store.Event, func()) {
 	}
 }
 
-// emit persists user/status events to the events file AND broadcasts.
-// For kind=stream the event is broadcast only — the authoritative source
-// for stream events is Claude's own on-disk jsonl, parsed live by the SSE
-// handler. This avoids double storage and lets terminal-side updates show
-// up in cc-webui after a reconnect.
+// emit persists user/status events to the control log AND broadcasts. For
+// kind=stream, transient deltas (stream_event / oc_text_delta / oc_reasoning_delta)
+// are broadcast only; durable canonical content events (assistant/user
+// tool_result/peer) are also written to the canonical SQLite event store so
+// replay/search/handoff no longer depend on parsing engine transcripts.
 func (m *Manager) emit(sessionID, kind string, data any) {
 	// Every event is activity for the stall watchdog.
 	m.noteActivity(sessionID)
@@ -376,6 +420,15 @@ func (m *Manager) emit(sessionID, kind string, data any) {
 		// Board-bound turns keep their assistant text here until the turn ends;
 		// the server then appends the final reply to the card timeline.
 		m.noteBoardOutput(sessionID, data)
+		if payload, ok := durableStreamPayload(data); ok {
+			if err := m.st.AppendCanonicalEvents(sessionID, []*store.Event{{
+				Kind: "stream",
+				Ts:   time.Now(),
+				Data: payload,
+			}}); err != nil {
+				log.Printf("append canonical event (%s): %v", sessionID, err)
+			}
+		}
 		m.broadcast(sessionID, kind, data)
 		return
 	}
@@ -393,6 +446,37 @@ func (m *Manager) emit(sessionID, kind string, data any) {
 		if msg, ok := statusError(data); ok {
 			m.notifyTurnError(sessionID, msg)
 		}
+	}
+}
+
+// durableStreamPayload reports whether a live stream payload is a durable
+// canonical content event worth persisting. Raw API deltas and progress frames
+// stay live-only; assistant/user content events are shared with replay.
+func durableStreamPayload(data any) (json.RawMessage, bool) {
+	var raw []byte
+	switch v := data.(type) {
+	case json.RawMessage:
+		raw = []byte(v)
+	case []byte:
+		raw = v
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil, false
+		}
+		raw = b
+	}
+	var meta struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, false
+	}
+	switch meta.Type {
+	case "assistant", "user":
+		return json.RawMessage(append([]byte(nil), raw...)), true
+	default:
+		return nil, false
 	}
 }
 
@@ -654,9 +738,18 @@ func (m *Manager) work(sessionID string) {
 		r.notifyStatus()
 		r.mu.Unlock()
 		m.resetGoalTurn(sessionID)
+		// Legacy transcripts are imported before any new live turn writes
+		// canonical events, so the two sources never interleave duplicates.
+		m.materializeSession(sessionID)
+		sess := m.st.Get(sessionID)
+		if sess != nil {
+			if _, text, ok, err := m.st.PeekHandoff(sessionID); err == nil && ok && text != "" {
+				msg.Handoff = text
+			}
+		}
 		// Resident sessions run turns on their long-lived streaming-input
 		// process; everyone else spawns a one-shot process per turn.
-		if sess := m.st.Get(sessionID); sess != nil && sess.Resident {
+		if sess != nil && sess.Resident {
 			// Do NOT install the board capture here. A resident process can be
 			// mid-peer-turn while this message sits in the queue; runResidentTurn
 			// waits for that turn to drain and installs the capture itself once
@@ -669,6 +762,17 @@ func (m *Manager) work(sessionID string) {
 			// clear the previous one). It is flushed by setIdle.
 			m.beginBoardTurn(sessionID, msg)
 			m.runTurn(sessionID, msg)
+		}
+		// Consume the one-shot handoff after a clean turn that produced a
+		// native session id. Keep it on failures so a retry still carries the
+		// context into the engine session.
+		if msg.Handoff != "" {
+			r.mu.Lock()
+			lastErr := r.lastErr
+			r.mu.Unlock()
+			if cur := m.st.Get(sessionID); cur != nil && cur.ClaudeSessionID != "" && lastErr == "" {
+				_ = m.st.ClearHandoff(sessionID)
+			}
 		}
 	}
 }
@@ -1098,7 +1202,7 @@ func (m *Manager) buildStreamJSONArgs(sess *store.Session, cli *config.CLI, mode
 // and the message is encoded as a single JSON user message on stdin;
 // otherwise the text is piped via stdin as before.
 func (m *Manager) runStreamJSONTurn(sessionID string, msg Message, sess *store.Session, cli *config.CLI, prov *config.Provider, resolvedCwd string, d streamJSONDialect) {
-	text := turnText(msg)
+	text := enginePromptText(msg)
 	multimodal := len(msg.Images) > 0
 	// A cli that owns its model list (models_command) has no meaningful
 	// config-side default: the static provider list is only hint data. An
@@ -1362,8 +1466,8 @@ func (m *Manager) runOpenCodeTurn(sessionID string, msg Message, sess *store.Ses
 	// outright. So the text part is only added when there is text (an
 	// image-only paste has none), and attachments carry their payload in `url`.
 	var prompt opencodeapi.PromptInput
-	if msg.Text != "" {
-		prompt.Parts = append(prompt.Parts, opencodeapi.PromptPart{Type: "text", Text: msg.Text})
+	if promptText := withHandoff(msg.Handoff, msg.Text); promptText != "" {
+		prompt.Parts = append(prompt.Parts, opencodeapi.PromptPart{Type: "text", Text: promptText})
 	}
 	if ref := openCodeModelV1(prov, model); ref != nil {
 		prompt.Model = ref
@@ -1475,8 +1579,8 @@ func (m *Manager) buildMcodeArgs(msg Message, sess *store.Session, cli *config.C
 	args = m.appendSystemPrompt(args, cli, sess.RolePrompt)
 	// Positional prompt before the attachment flags: `--file <path> <msg>`
 	// would let the array flag consume the message.
-	if msg.Text != "" {
-		args = append(args, msg.Text)
+	if promptText := withHandoff(msg.Handoff, msg.Text); promptText != "" {
+		args = append(args, promptText)
 	}
 	for _, f := range msg.Files {
 		args = append(args, "--file", f.Path)
@@ -1718,7 +1822,7 @@ func (m *Manager) runCodexTurn(sessionID string, msg Message, sess *store.Sessio
 	}
 	envMap := buildEnvMap(cli.EffectiveEnv(prov, model))
 	cmd.Env = envMapToSlice(envMap)
-	cmd.Stdin = strings.NewReader(turnText(msg))
+	cmd.Stdin = strings.NewReader(enginePromptText(msg))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		m.emit(sessionID, "status", map[string]string{"state": "error", "error": err.Error()})
@@ -1871,7 +1975,7 @@ func parseClaudeCodeError(stderr string) claudeCodeError {
 // No-op for multimodal/image-only messages (no matchable text) or if the uuid
 // can't be found.
 func (m *Manager) captureCheckpoint(sessionID string, msg Message, sess *store.Session) {
-	text := turnText(msg)
+	text := enginePromptText(msg)
 	if sess.ClaudeSessionID == "" || strings.TrimSpace(text) == "" {
 		return
 	}

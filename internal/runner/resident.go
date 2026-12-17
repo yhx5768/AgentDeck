@@ -922,7 +922,7 @@ func (m *Manager) runResidentTurn(sessionID string, msg Message) {
 	m.setRunning(sessionID, proc.interrupt)
 
 	content := []map[string]any{}
-	if text := turnText(msg); text != "" {
+	if text := enginePromptText(msg); text != "" {
 		content = append(content, map[string]any{"type": "text", "text": text})
 	}
 	for _, img := range msg.Images {

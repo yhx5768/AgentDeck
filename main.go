@@ -69,6 +69,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("open store: %v", err)
 	}
+	defer st.Close()
 	bm := browser.NewManager(cm, cfg.DataDir)
 	// Owns the shared `opencode serve` child processes (they hold provider
 	// credentials in memory), so they are killed on shutdown.
