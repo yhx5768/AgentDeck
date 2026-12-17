@@ -7074,16 +7074,20 @@ const EFFORT_CLAUDE_HTML = EFFORT_STATIC['ns-effort'] || EFFORT_STATIC['sheet-ef
 // 按 engine + 模型 variants 键重建/恢复一个 effort 下拉并决定显隐。
 // wrap 可选：随下拉一起显隐的外层 label（sheet/new 面板里的 select 裸着
 // 不好看）。staticHTML 可选：动态下拉的 claude 模板，见 EFFORT_CLAUDE_HTML。
-// 重建时保留当前选中值（能对上才恢复）。
-function applyEffortOptions(sel, kind, keys, wrap, staticHTML) {
+// desired 可选：显式指定重建后要选中的值（undefined = 沿用下拉当前值）。
+// 切换会话时必须传会话自己的 effort_override：旧下拉的 options 来自上一个
+// 会话（例如 opencode 某模型没有 xhigh），先写 value 会被浏览器清成 ""，
+// 不能靠读 sel.value 来恢复。
+function applyEffortOptions(sel, kind, keys, wrap, staticHTML, desired) {
+  if (!sel) return;
+  const want = desired === undefined ? sel.value : desired;
   const show = (v) => {
     sel.classList.toggle('hidden', !v);
     if (wrap) wrap.classList.toggle('hidden', !v);
   };
   if (kind === 'claude') {
-    const cur = sel.value;
     sel.innerHTML = staticHTML || effortStaticHTML(sel);
-    if (cur) sel.value = cur;
+    if (want) sel.value = want;
     show(true);
     return;
   }
@@ -7091,7 +7095,6 @@ function applyEffortOptions(sel, kind, keys, wrap, staticHTML) {
     show(false);
     return;
   }
-  const cur = sel.value;
   const firstText = sel.options[0] ? sel.options[0].textContent : '默认';
   sel.innerHTML = '';
   const def = document.createElement('option');
@@ -7104,7 +7107,7 @@ function applyEffortOptions(sel, kind, keys, wrap, staticHTML) {
     opt.textContent = k;
     sel.appendChild(opt);
   }
-  if (keys.includes(cur)) sel.value = cur;
+  sel.value = keys.includes(want) ? want : '';
   show(true);
 }
 
@@ -7369,13 +7372,25 @@ async function modelsForProvider(providerName, cliName) {
 
 // 会话视图：按当前会话的 cli/provider/model 刷新 session 与 sheet 两处
 // effort 下拉。挂在 rerenderProfileSelects / 各 PATCH 成功 / openSession 尾部。
+let sessionEffortSeq = 0;
 async function refreshSessionEffort() {
   const s = state.current;
   if (!s) return;
+  const seq = ++sessionEffortSeq;
+  const sid = s.id;
   const engine = s.engine || 'claude';
   const main = $('#session-effort');
   const sheet = $('#sheet-effort');
-  const sheetWrap = sheet.closest('label');
+  const sheetWrap = sheet && sheet.closest('label');
+  // 异步目录/元数据回来时可能已经切走会话或又发了新 PATCH：只让最新一轮写 DOM。
+  const apply = (kind, keys) => {
+    if (seq !== sessionEffortSeq || !state.current || state.current.id !== sid) return;
+    // 选中值必须取会话存的 effort_override，不能读取旧下拉的当前值（见
+    // applyEffortOptions：上一个会话的 option 集合可能不含这个档位）。
+    const want = state.current.effort_override || '';
+    applyEffortOptions(main, kind, keys, null, null, want);
+    applyEffortOptions(sheet, kind, keys, sheetWrap, null, want);
+  };
   if (engine === 'opencode') {
     // 模型列表来自 CLI 目录而非 config（见 ocModelsFor），所以「默认 = 首个模型」
     // 也得从目录取，否则 model_override 为空时拿不到任何模型名，effort 下拉会
@@ -7385,8 +7400,7 @@ async function refreshSessionEffort() {
     const keys = model
       ? variantKeysFor(await ocVariantsFor(s.cli, s.provider), s.provider, model)
       : [];
-    applyEffortOptions(main, 'opencode', keys);
-    applyEffortOptions(sheet, 'opencode', keys, sheetWrap);
+    apply('opencode', keys);
     return;
   }
   if (engine === 'mcode') {
@@ -7396,32 +7410,27 @@ async function refreshSessionEffort() {
     const model = s.model_override || (ms[0] && ms[0].name) || '';
     const cat = model ? await mcodeCatalogFor(s.cli, s.provider) : null;
     const keys = mcodeEffortsFor(cat, s.provider, model);
-    applyEffortOptions(main, 'mcode', keys);
-    applyEffortOptions(sheet, 'mcode', keys, sheetWrap);
+    apply('mcode', keys);
     return;
   }
   if (engine === 'qoder') {
     const keys = qoderEfforts(await qoderCatalogFor(s.cli, s.provider));
-    applyEffortOptions(main, 'qoder', keys);
-    applyEffortOptions(sheet, 'qoder', keys, sheetWrap);
+    apply('qoder', keys);
     return;
   }
   if (engine === 'codex') {
     const ms = await modelsForProvider(s.provider, s.cli);
     const model = s.model_override || (ms[0] && ms[0].name) || '';
     const keys = codexEffortsFor(await codexCatalogFor(s.cli, s.provider), model);
-    applyEffortOptions(main, 'codex', keys);
-    applyEffortOptions(sheet, 'codex', keys, sheetWrap);
+    apply('codex', keys);
     return;
   }
   if (engine === 'dsh') {
     // dsh 的档位是固定集合（off/low/high/max），与模型无关。
-    applyEffortOptions(main, 'dsh', DSH_EFFORTS);
-    applyEffortOptions(sheet, 'dsh', DSH_EFFORTS, sheetWrap);
+    apply('dsh', DSH_EFFORTS);
     return;
   }
-  applyEffortOptions(main, 'claude');
-  applyEffortOptions(sheet, 'claude', null, sheetWrap);
+  apply('claude', null);
 }
 
 // ns 视图与 quick-create 弹窗：effort 跟随所选 cli/provider/model（读下拉值）
@@ -14288,6 +14297,7 @@ function syncSheetFromCurrent() {
   $('#sheet-cwd').value = cwd;
   $('#sheet-cwd').title = cwd;
   renderIcons();
+  refreshSessionEffort(); // sheet 的 effort options 也要按当前会话重建（见 applyEffortOptions）
 }
 
 function openSheet() {
