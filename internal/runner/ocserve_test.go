@@ -97,6 +97,25 @@ func TestServeKeySplitsOnIdentity(t *testing.T) {
 	}
 }
 
+// A proxy configured on the cli (lowercase or shorthand) must split the pool:
+// two serve processes with different proxy settings cannot share one.
+func TestServeKeySplitsOnProxy(t *testing.T) {
+	prov := &config.Provider{Name: "p"}
+	base := &config.CLI{Name: "opencode", Path: "/usr/local/bin/opencode"}
+	withLower := &config.CLI{Name: "opencode", Path: "/usr/local/bin/opencode", Env: map[string]string{"https_proxy": "http://127.0.0.1:7890"}}
+	withLower2 := &config.CLI{Name: "opencode", Path: "/usr/local/bin/opencode", Env: map[string]string{"https_proxy": "http://127.0.0.1:7891"}}
+	withProxy := &config.CLI{Name: "opencode", Path: "/usr/local/bin/opencode", Proxy: &config.ProxyConfig{HTTP: "http://127.0.0.1:7890"}}
+	if serveKey(withLower, prov, "m1") == serveKey(base, prov, "m1") {
+		t.Error("lowercase proxy env must split the serve key")
+	}
+	if serveKey(withLower, prov, "m1") == serveKey(withLower2, prov, "m1") {
+		t.Error("different lowercase proxy values must split the serve key")
+	}
+	if serveKey(withProxy, prov, "m1") == serveKey(base, prov, "m1") {
+		t.Error("proxy config must reach the serve key")
+	}
+}
+
 // The key is logged, so it must not carry the whole terminal environment.
 func TestServeKeyIsCompact(t *testing.T) {
 	cli := &config.CLI{Name: "opencode", Path: "/usr/local/bin/opencode"}
@@ -109,8 +128,21 @@ func TestServeKeyIsCompact(t *testing.T) {
 	if strings.Contains(key, "SOME_NOISE") {
 		t.Error("non-credential var leaked into the key")
 	}
-	if n := len(strings.Split(key, "\x00")); n > 8 {
-		t.Errorf("key has %d segments, expected a compact identity", n)
+	// Ambient credential-shaped variables (for example the proxy vars a dev
+	// shell exports) legitimately belong in the key, so size the bound by the
+	// credentials actually present plus the fixed identity fields.
+	cred := 0
+	for _, kv := range os.Environ() {
+		if i := strings.IndexByte(kv, '='); i > 0 && credentialEnv(kv[:i]) {
+			cred++
+		}
+	}
+	want := 7
+	if cred > 0 {
+		want = 6 + cred
+	}
+	if n := len(strings.Split(key, "\x00")); n > want {
+		t.Errorf("key has %d segments, expected at most %d for %d credential var(s)", n, want, cred)
 	}
 }
 
@@ -120,7 +152,8 @@ func TestCredentialEnv(t *testing.T) {
 		"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY",
 		"ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
 		"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENROUTER_API_KEY",
-		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+		"http_proxy", "https_proxy", "all_proxy", "no_proxy",
 		"DEEPSEEK_API_KEY", "MOONSHOT_BASE_URL", "ZHIPUAI_API_KEY",
 		"AWS_SECRET_ACCESS_KEY", "GOOGLE_API_KEY",
 	}

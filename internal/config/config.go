@@ -66,8 +66,12 @@ type CLI struct {
 	// ("auto" / "v1" / "v2"). Empty means auto-detect by running
 	// `<path> --version`; v2 is a breaking rewrite with a different server API
 	// and CLI surface, so the version has to be known before any call.
-	OpenCodeAPI string            `yaml:"opencode_api" json:"opencode_api,omitempty"`
-	Env         map[string]string `yaml:"env" json:"-"` // never serialized to API clients
+	OpenCodeAPI string `yaml:"opencode_api" json:"opencode_api,omitempty"`
+	// Proxy is an optional convenience proxy for this CLI. It expands into
+	// http_proxy/https_proxy/all_proxy/no_proxy (both cases) in EffectiveEnv,
+	// equivalent to exporting those variables before launching the CLI.
+	Proxy *ProxyConfig      `yaml:"proxy" json:"-"`
+	Env   map[string]string `yaml:"env" json:"-"` // never serialized to API clients
 }
 
 // Model is one model within a provider, with optional per-model env and
@@ -75,6 +79,7 @@ type CLI struct {
 // as text-only by the UI.
 type Model struct {
 	Name  string            `yaml:"name" json:"name"`
+	Proxy *ProxyConfig      `yaml:"proxy" json:"-"`
 	Env   map[string]string `yaml:"env" json:"-"` // never serialized to API clients
 	Input []string          `yaml:"input" json:"input"`
 }
@@ -86,7 +91,8 @@ type Model struct {
 type Provider struct {
 	Name   string            `yaml:"name" json:"name"`
 	Kind   string            `yaml:"kind" json:"kind"` // engine kind, defaults to KindClaude
-	Env    map[string]string `yaml:"env" json:"-"`     // shared by all models
+	Proxy  *ProxyConfig      `yaml:"proxy" json:"-"`
+	Env    map[string]string `yaml:"env" json:"-"` // shared by all models
 	Models []Model           `yaml:"models" json:"-"`
 }
 
@@ -142,7 +148,10 @@ func (p *Provider) DefaultModelName() string {
 	return ""
 }
 
-// EffectiveEnv merges cli.env → provider.env → model.env (later wins).
+// EffectiveEnv merges cli.env → provider.env → model.env (later wins). Each
+// layer's proxy setting (if any) is expanded into the standard proxy variables
+// before that layer's explicit env is applied, so within one layer env wins
+// over proxy, and across layers the usual cli < provider < model order holds.
 //
 // The model itself is NOT injected here, however empty the result: a model name
 // only reaches the endpoint through vars the config declares. Filling in
@@ -155,17 +164,11 @@ func (p *Provider) DefaultModelName() string {
 // declare these vars per model in config.yaml; that is the supported way.
 func (c *CLI) EffectiveEnv(p *Provider, modelName string) map[string]string {
 	merged := map[string]string{}
-	for k, v := range c.Env {
-		merged[k] = v
-	}
+	mergeEnvLayer(merged, c.Proxy, c.Env)
 	if p != nil {
-		for k, v := range p.Env {
-			merged[k] = v
-		}
+		mergeEnvLayer(merged, p.Proxy, p.Env)
 		if m := p.ModelByName(modelName); m != nil {
-			for k, v := range m.Env {
-				merged[k] = v
-			}
+			mergeEnvLayer(merged, m.Proxy, m.Env)
 		}
 	}
 	return merged

@@ -1906,7 +1906,7 @@ func (m *Manager) diagnoseOpenCodeRunError(sess *store.Session, cli *config.CLI,
 	if !strings.Contains(errMsg, "Unexpected server error") || sess.ClaudeSessionID == "" {
 		return errMsg
 	}
-	oc, err := opencodehist.FetchSession(cli.Path, sess.ClaudeSessionID)
+	oc, err := opencodehist.FetchSessionWithEnv(cli.Path, sess.ClaudeSessionID, cli.EffectiveEnv(nil, ""))
 	if err != nil || oc == nil || oc.Directory == "" {
 		return errMsg
 	}

@@ -295,6 +295,30 @@ esac
 	}
 }
 
+func TestLoadCatalogForEnvPassesProxyToLiveQuery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "codex")
+	script := `#!/bin/sh
+if [ "$https_proxy" != "http://127.0.0.1:7890" ]; then
+  echo missing-proxy >&2
+  exit 1
+fi
+printf '%s' '{"models":[{"slug":"live-model","visibility":"list","supported_in_api":true,"input_modalities":["text"]}]}'
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := LoadCatalogForEnv(path, "", "", map[string]string{
+		"https_proxy": "http://127.0.0.1:7890",
+		"HTTPS_PROXY": "http://127.0.0.1:7890",
+	}, true)
+	if err != nil {
+		t.Fatalf("live catalog query did not receive proxy env: %v", err)
+	}
+	if cat.Find("live-model") == nil {
+		t.Fatalf("unexpected catalog: %+v", cat.Models)
+	}
+}
+
 func TestParseModelsCommand(t *testing.T) {
 	cat, err := parseModelsCommand([]byte("Available Models:\nGLM-5.3-Flash, DeepSeek-V4-Pro, gpt-6.1-sol\n"))
 	if err != nil {

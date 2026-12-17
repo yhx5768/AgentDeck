@@ -43,7 +43,8 @@ func (s *Server) cliModels(cli *config.CLI, prov *config.Provider, fresh bool) (
 	if cli == nil || len(cli.ModelsCommand) == 0 {
 		return nil, errors.New("cli 未配置 models_command")
 	}
-	key := cli.Path + "\x00" + strings.Join(cli.ModelsCommand, "\x00") + "\x00" + prov.Name
+	env := cli.EffectiveEnv(prov, "")
+	key := cli.Path + "\x00" + strings.Join(cli.ModelsCommand, "\x00") + "\x00" + prov.Name + "\x00" + config.EnvSignature(env)
 	cliModelsCache.Lock()
 	defer cliModelsCache.Unlock()
 	if e, ok := cliModelsCache.m[key]; ok && !fresh && time.Since(e.ts) < cliModelsTTL {
@@ -52,6 +53,9 @@ func (s *Server) cliModels(cli *config.CLI, prov *config.Provider, fresh bool) (
 	ctx, cancel := context.WithTimeout(context.Background(), cliModelsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cli.Path, cli.ModelsCommand...)
+	// The launcher's models command may hit its gateway; give it the same env
+	// as the turns (proxy, credentials) so a proxy-only config works here too.
+	cmd.Env = config.ExecEnv(env)
 	raw, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("读取模型列表失败（%s %s）: %w", cli.Path, strings.Join(cli.ModelsCommand, " "), err)

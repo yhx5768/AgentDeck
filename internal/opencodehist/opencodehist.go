@@ -37,6 +37,7 @@ import (
 	"strings"
 	"time"
 
+	"cc-webui/internal/config"
 	"cc-webui/internal/store"
 )
 
@@ -105,19 +106,20 @@ const execTimeout = 30 * time.Second
 
 // runCLI executes the opencode binary with args and returns stdout. stderr is
 // folded into the error so the user sees the CLI's own message.
-func runCLI(cliPath string, args ...string) ([]byte, error) {
-	return runCLIDir("", cliPath, args...)
+func runCLI(cliPath string, env map[string]string, args ...string) ([]byte, error) {
+	return runCLIDir("", cliPath, env, args...)
 }
 
 // runCLIDir is runCLI with a working directory for the child process (used to
 // pick a project bucket for `session list`; empty inherits the server cwd).
-func runCLIDir(dir, cliPath string, args ...string) ([]byte, error) {
+func runCLIDir(dir, cliPath string, env map[string]string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cliPath, args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	cmd.Env = config.ExecEnv(env)
 	// Capture stdout to a temp file, not a pipe (bytes.Buffer). opencode's
 	// `export` of a session with tool calls routinely exceeds the 64KiB pipe
 	// buffer, and the CLI exits before flushing the remainder to a pipe — the
@@ -154,7 +156,13 @@ func runCLIDir(dir, cliPath string, args ...string) ([]byte, error) {
 // repo-scoped sessions, "global" for everything outside one). Callers pass
 // dir to target a bucket — empty keeps the server's own cwd.
 func List(cliPath, dir string) ([]SessionInfo, error) {
-	raw, err := runCLIDir(dir, cliPath, "session", "list", "--format", "json")
+	return ListWithEnv(cliPath, dir, nil)
+}
+
+// ListWithEnv is List with the cli's effective env (proxy settings etc.)
+// overlaid on the server environment.
+func ListWithEnv(cliPath, dir string, env map[string]string) ([]SessionInfo, error) {
+	raw, err := runCLIDir(dir, cliPath, env, "session", "list", "--format", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -196,9 +204,14 @@ func List(cliPath, dir string) ([]SessionInfo, error) {
 // sessions; their messages are not in their parent's export, so listing them
 // would count subagent runs as top-level sessions.
 func ListAll(cliPath string) ([]SessionInfo, error) {
+	return ListAllWithEnv(cliPath, nil)
+}
+
+// ListAllWithEnv is ListAll with the cli's effective env overlaid.
+func ListAllWithEnv(cliPath string, env map[string]string) ([]SessionInfo, error) {
 	const query = `SELECT id, title, directory, time_created, time_updated ` +
 		`FROM session WHERE parent_id IS NULL ORDER BY time_updated DESC`
-	raw, err := runCLI(cliPath, "db", query, "--format", "json")
+	raw, err := runCLI(cliPath, env, "db", query, "--format", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +241,12 @@ func ListAll(cliPath string) ([]SessionInfo, error) {
 // FetchSession exports one session (`opencode export <id>`, stdout is pure
 // JSON). The CLI writes a short stderr banner line; stdout is authoritative.
 func FetchSession(cliPath, sessionID string) (*Session, error) {
-	raw, err := runCLI(cliPath, "export", sessionID)
+	return FetchSessionWithEnv(cliPath, sessionID, nil)
+}
+
+// FetchSessionWithEnv is FetchSession with the cli's effective env overlaid.
+func FetchSessionWithEnv(cliPath, sessionID string, env map[string]string) (*Session, error) {
+	raw, err := runCLI(cliPath, env, "export", sessionID)
 	if err != nil {
 		return nil, err
 	}

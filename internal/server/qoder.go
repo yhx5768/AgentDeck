@@ -50,18 +50,26 @@ var errQoderNoModels = errors.New("qoderclicn --list-models 未返回任何模�
 // The list is deliberately NOT declared in config.yaml: it is per-account and
 // changes with the CLI (a pinned copy would go stale and start rejecting models
 // the user can actually run), the same reasoning as mcode's catalog.
-func qoderModels(cliPath string, fresh bool) ([]config.Model, error) {
-	if cliPath == "" {
-		cliPath = "qoderclicn"
+//
+// The listing call needs a network round-trip to the account, so the cli's
+// effective env (proxy settings etc.) is overlaid on the child process.
+func qoderModels(cli *config.CLI, prov *config.Provider, fresh bool) ([]config.Model, error) {
+	cliPath := "qoderclicn"
+	if cli != nil && strings.TrimSpace(cli.Path) != "" {
+		cliPath = cli.Path
 	}
+	env := cli.EffectiveEnv(prov, "")
+	key := cliPath + "\x00" + config.EnvSignature(env)
 	qoderModelsCache.Lock()
 	defer qoderModelsCache.Unlock()
-	if e, ok := qoderModelsCache.m[cliPath]; ok && time.Since(e.ts) < qoderModelsTTL && !fresh {
+	if e, ok := qoderModelsCache.m[key]; ok && time.Since(e.ts) < qoderModelsTTL && !fresh {
 		return e.data, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), qoderListModelsTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, cliPath, "--list-models").Output()
+	cmd := exec.CommandContext(ctx, cliPath, "--list-models")
+	cmd.Env = config.ExecEnv(env)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +77,7 @@ func qoderModels(cliPath string, fresh bool) ([]config.Model, error) {
 	if len(models) == 0 {
 		return nil, errQoderNoModels
 	}
-	qoderModelsCache.m[cliPath] = qoderModelsEntry{ts: time.Now(), data: models}
+	qoderModelsCache.m[key] = qoderModelsEntry{ts: time.Now(), data: models}
 	return models, nil
 }
 
@@ -152,7 +160,7 @@ func (s *Server) handleQoderModels(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "需要 qoder 类型的 provider")
 		return
 	}
-	models, err := qoderModels(cli.Path, q.Get("fresh") == "1")
+	models, err := qoderModels(cli, prov, q.Get("fresh") == "1")
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

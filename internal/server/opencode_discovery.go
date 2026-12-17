@@ -20,10 +20,11 @@ const OpenCodeDiscoveryInterval = 10 * time.Minute
 // split mirrors every other opencode read path: v2 moved the list to the API,
 // v1 still prints it as "<provider>/<model>" lines.
 func ocProviderIDs(cli *config.CLI) ([]string, error) {
+	env := cli.EffectiveEnv(nil, "")
 	if ocIsV2(cli) {
-		return opencodev2.ProviderIDs(cli.Path)
+		return opencodev2.ProviderIDsWithEnv(cli.Path, env)
 	}
-	return opencodehist.ProviderIDs(cli.Path)
+	return opencodehist.ProviderIDsWithEnv(cli.Path, env)
 }
 
 // StartProviderDiscovery runs the auto-provider loop: it reads every
