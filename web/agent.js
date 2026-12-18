@@ -21,6 +21,7 @@ const PA_MAIN_KEY = 'cc-webui:pa-main';    // 多个主 Agent 时记住选的那
 const PA_DONE_KEY = 'cc-webui:pa-done';    // 本机最近处理（含回执）
 const PA_UI_KEY = 'cc-webui:pa-ui';        // 队列视图偏好
 const PA_READ_KEY = 'cc-webui:pa-read';    // 主 Agent 会话已读位置：{ sid: 最后已读消息的毫秒时间戳 }
+const PA_UNREAD_KEY = 'cc-webui:pa-unread'; // 主 Agent 会话未读条数缓存：{ sid: count }（刷新后角标继续显示，打开会话后重算）
 const PA_DOCK_MIN = 1280;                  // 视口 ≥ 此宽度，右栏与主区并排；否则浮层
 const PA_DONE_MAX = 60;
 
@@ -242,6 +243,7 @@ function paApplyMode(fromUser) {
     paStartTick();
     agentRefreshNeeds();
     paEnsureBoard();
+    paUnreadHydrate();
     paRenderAll();
     if (fromUser || !pa.applied) paBootView();
   } else {
@@ -347,6 +349,7 @@ async function paApplyDeepLink() {
 // app.js 的 loadSessions 每拉到一次最新会话列表就调一次（typeof 守卫挂点）。
 function agentOnSessionsLoaded() {
   paSessionsLoaded = true;
+  paUnreadHydrate();
   paApplyDeepLink();
 }
 
@@ -685,6 +688,40 @@ function paSetReadTs(sid, ts) {
   m[sid] = ts;
   paSet(PA_READ_KEY, JSON.stringify(m));
 }
+function paUnreadMap() {
+  const m = paJSON(PA_UNREAD_KEY, {});
+  return m && typeof m === 'object' && !Array.isArray(m) ? m : {};
+}
+function paUnreadSaved(sid) {
+  const m = paUnreadMap();
+  return Object.prototype.hasOwnProperty.call(m, sid) ? (Number(m[sid]) || 0) : 0;
+}
+function paUnreadSave(sid, count) {
+  if (!sid) return;
+  const m = paUnreadMap();
+  const has = Object.prototype.hasOwnProperty.call(m, sid);
+  const n = Math.max(0, Number(count) || 0);
+  if (has && (Number(m[sid]) || 0) === n) return;
+  m[sid] = n;
+  paSet(PA_UNREAD_KEY, JSON.stringify(m));
+}
+// 刷新后主 Agent 会话还没打开时，先用上次落盘的未读数撑住左栏角标；
+// 打开主 Agent 会话回放后按已读位置重算并覆盖。
+function paUnreadHydrate() {
+  if (!agentModeOn()) return;
+  if (state.current && state.current.main_agent) return;
+  const main = paPrimaryMain();
+  if (!main) return;
+  const saved = paUnreadSaved(main.id);
+  if (pa.unread.sid === main.id && pa.unread.count === saved && pa.unseen === saved) return;
+  pa.unread.sid = main.id;
+  pa.unread.count = saved;
+  pa.unread.firstTs = 0;
+  pa.unread.latestTs = 0;
+  pa.unseen = saved;
+  paRenderUnreadPill();
+  paRenderNav();
+}
 function paUnreadFmt(n) { return n > 99 ? '99+' : String(n); }
 function paUnreadTargetSid() {
   if (state.current && state.current.main_agent) return state.current.id;
@@ -842,6 +879,7 @@ function paUnreadSync() {
   pa.unread.firstTs = firstTs;
   pa.unread.latestTs = Math.max(latestDom, buffered.latestTs);
   pa.unseen = pa.unread.count;
+  paUnreadSave(sid, pa.unread.count);
   paRenderUnreadPill();
   if (agentModeOn()) paRenderNav();
 }

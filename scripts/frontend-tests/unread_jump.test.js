@@ -107,7 +107,29 @@ async function main() {
   check('分隔线文案 = 未读消息 · 3 条', !!divider && /未读消息 · 3 条/.test(divider.textContent), divider && divider.textContent);
   check('第一条未读被滚动到并高亮', ev('window.__into') === u1 && u1.classList.contains('msg-hit-flash'));
   check('点击后清未读、已读位置推进到最新', ev('pa.unseen') === 0 && ev('pa.unread.count') === 0 && readMap(w)['s-main'] === T0 + 4000, J(readMap(w)));
+  check('未读数缓存同步清 0（刷新后不会复活）', JSON.parse(w.localStorage.getItem('cc-webui:pa-unread') || '{}')['s-main'] === 0, w.localStorage.getItem('cc-webui:pa-unread'));
   check('胶囊与左栏角标消失', pill2.classList.contains('hidden') && !navChatBadge(doc));
+
+  console.log('刷新前端：未读条数缓存撑住左栏角标，重新打开主会话后按已读位置重算');
+  env = setup();
+  ({ w, doc, ev } = env);
+  w.localStorage.setItem('cc-webui:pa-read', J({ 's-main': T0 }));
+  addUser(doc, T0 + 1000);
+  addUser(doc, T0 + 2000);
+  ev('paUnreadSync()');
+  check('sync 把未读数落盘到 cc-webui:pa-unread', JSON.parse(w.localStorage.getItem('cc-webui:pa-unread') || '{}')['s-main'] === 2, w.localStorage.getItem('cc-webui:pa-unread'));
+  const env2 = makeEnv({ mode: 'agent', width: 1440 });
+  const w2 = env2.w, doc2 = env2.doc, ev2 = env2.ev;
+  w2.localStorage.setItem('cc-webui:pa-read', J({ 's-main': T0 }));
+  w2.localStorage.setItem('cc-webui:pa-unread', J({ 's-main': 2 }));
+  ev2(`state.sessions = ${J(sampleSessions())}; state.current = null; pa.mode = 'agent'; document.body.classList.add('pa-on'); pa.view = 'queue'`);
+  ev2('agentOnSessionsLoaded()');
+  check('刷新后未打开主会话：左栏角标从缓存恢复 +2', ev2('pa.unseen') === 2 && navChatBadge(doc2) && navChatBadge(doc2).textContent === '+2', J({ u: ev2('pa.unseen'), b: navChatBadge(doc2) && navChatBadge(doc2).textContent }));
+  ev2("state.current = state.sessions.find(s => s.main_agent); pa.view = 'chat'; document.querySelector('#chat-view').classList.remove('hidden'); document.querySelector('#msg-wrap').classList.remove('hidden')");
+  addUser(doc2, T0 + 1000);
+  addUser(doc2, T0 + 2000);
+  ev2('paUnreadSync()');
+  check('打开主会话后按已读位置重算仍为 2 并显示胶囊', ev2('pa.unseen') === 2 && !doc2.querySelector('#pa-unread-pill').classList.contains('hidden') && /2 条未读消息/.test(doc2.querySelector('#pa-unread-pill').textContent));
 
   console.log('滚动到底部：正常更新已读位置');
   env = setup();
