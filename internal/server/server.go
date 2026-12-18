@@ -397,6 +397,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/sessions/{id}/terminal/{tid}/stream", s.auth(s.handleTerminalStream))
 	s.mux.Handle("POST /api/sessions/{id}/terminal/{tid}/input", s.auth(s.handleTerminalInput))
 	s.mux.Handle("POST /api/sessions/{id}/terminal/{tid}/resize", s.auth(s.handleTerminalResize))
+	s.mux.Handle("POST /api/sessions/{id}/terminal/{tid}/upload", s.auth(s.handleTerminalUpload))
 	s.mux.Handle("DELETE /api/sessions/{id}/terminal/{tid}", s.auth(s.handleTerminalClose))
 	s.mux.HandleFunc("POST /api/internal/browser/mcp", s.handleInternalBrowserMCP)
 	s.mux.HandleFunc("POST /api/internal/agentdeck/mcp", s.handleInternalAgentdeckMCP)

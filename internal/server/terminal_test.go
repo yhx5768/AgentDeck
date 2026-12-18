@@ -2,12 +2,15 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -226,5 +229,249 @@ func TestTerminalStreamReplaysAndExits(t *testing.T) {
 	}
 	if !sawExit {
 		t.Fatal("stream did not report the shell exit")
+	}
+}
+
+func TestFindZRINIT(t *testing.T) {
+	frame := "**\x18B0100000023be50"
+	cases := []struct {
+		name string
+		in   string
+		want int
+	}{
+		{"exact", frame, 0},
+		{"prefixed", "rz waiting to receive." + frame + "\r\x8a\x11", len("rz waiting to receive.")},
+		{"partial", "**\x18B0100000023", -1},
+		{"bad-crc-hex", "**\x18B01zzzzzzzzzzzz", -1},
+		{"second", frame + "\r\n" + frame, len(frame) + 2},
+		{"none", "plain shell output", -1},
+	}
+	for _, c := range cases {
+		if got := findZRINIT([]byte(c.in)); got != c.want {
+			t.Errorf("%s: findZRINIT = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func buildRzUpload(t *testing.T, files map[string][]byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for name, data := range files {
+		fw, err := mw.CreateFormFile("file", name)
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		if _, err := fw.Write(data); err != nil {
+			t.Fatalf("write form file: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart: %v", err)
+	}
+	return &buf, mw.FormDataContentType()
+}
+
+func postTerminalUpload(t *testing.T, s *Server, sid, tid string, body *bytes.Buffer, contentType string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/"+sid+"/terminal/"+tid+"/upload", body)
+	req.Header.Set("Content-Type", contentType)
+	req.SetPathValue("id", sid)
+	req.SetPathValue("tid", tid)
+	w := httptest.NewRecorder()
+	s.handleTerminalUpload(w, req)
+	return w
+}
+
+func waitTermEvent(t *testing.T, sub chan termEvent, match func(termEvent) bool, d time.Duration) termEvent {
+	t.Helper()
+	deadline := time.After(d)
+	for {
+		select {
+		case ev := <-sub:
+			if match(ev) {
+				return ev
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for control event")
+		}
+	}
+}
+
+func TestTerminalUploadRejectedWithoutRz(t *testing.T) {
+	if _, err := exec.LookPath("sz"); err != nil {
+		t.Skip("sz not installed")
+	}
+	s, _ := terminalTestServer(t)
+	defer s.closeAllTerminals()
+	id, code := createTerminal(t, s, "s1")
+	if code != http.StatusOK {
+		t.Fatalf("create status = %d", code)
+	}
+	body, ct := buildRzUpload(t, map[string][]byte{"a.txt": []byte("x")})
+	w := postTerminalUpload(t, s, "s1", id, body, ct)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("upload without rz = %d (%s), want 409", w.Code, w.Body.String())
+	}
+}
+
+func TestTerminalRzUpload(t *testing.T) {
+	if _, err := exec.LookPath("rz"); err != nil {
+		t.Skip("rz not installed")
+	}
+	if _, err := exec.LookPath("sz"); err != nil {
+		t.Skip("sz not installed")
+	}
+	s, ws := terminalTestServer(t)
+	defer s.closeAllTerminals()
+	id, code := createTerminal(t, s, "s1")
+	if code != http.StatusOK {
+		t.Fatalf("create status = %d", code)
+	}
+	tm := s.terminals().get(id)
+	sub := make(chan termEvent, 512)
+	tm.mu.Lock()
+	tm.subs[sub] = struct{}{}
+	tm.mu.Unlock()
+	defer func() {
+		tm.mu.Lock()
+		delete(tm.subs, sub)
+		tm.mu.Unlock()
+	}()
+
+	if err := tm.writeInput([]byte("rz\n")); err != nil {
+		t.Fatalf("write rz: %v", err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		tm.mu.Lock()
+		waiting := tm.rzWaiting
+		tm.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("rz waiting state was not detected from ZRINIT output")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	waitTermEvent(t, sub, func(ev termEvent) bool {
+		return ev.name == "rz" && ev.meta["waiting"] == true
+	}, 2*time.Second)
+
+	// A binary payload with control bytes (ZDLE etc.) must survive intact.
+	bin := make([]byte, 64<<10)
+	for i := range bin {
+		bin[i] = byte(i * 7)
+	}
+	text := []byte("hello from AgentDeck rz upload\n")
+	body, ct := buildRzUpload(t, map[string][]byte{
+		"hello world.txt": text,
+		"blob.bin":        bin,
+	})
+	w := postTerminalUpload(t, s, "s1", id, body, ct)
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload = %d (%s)", w.Code, w.Body.String())
+	}
+	done := waitTermEvent(t, sub, func(ev termEvent) bool {
+		return ev.name == "zmodem" && (ev.meta["state"] == "done" || ev.meta["state"] == "error")
+	}, 15*time.Second)
+	if done.meta["state"] != "done" || done.meta["ok"] != true {
+		t.Fatalf("zmodem event = %#v", done.meta)
+	}
+
+	want := map[string][]byte{"hello world.txt": text, "blob.bin": bin}
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for {
+		all := true
+		for name, data := range want {
+			got, err := os.ReadFile(filepath.Join(ws, name))
+			if err != nil || !bytes.Equal(got, data) {
+				all = false
+				break
+			}
+		}
+		if all {
+			break
+		}
+		if time.Now().After(waitDeadline) {
+			entries, _ := os.ReadDir(ws)
+			var got []string
+			for _, e := range entries {
+				got = append(got, e.Name())
+			}
+			t.Fatalf("received files missing or wrong, workspace has %v", got)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	tm.mu.Lock()
+	xfer := tm.xfer
+	waiting := tm.rzWaiting
+	tm.mu.Unlock()
+	if xfer != nil || waiting {
+		t.Fatalf("after transfer: xfer=%v rzWaiting=%v", xfer, waiting)
+	}
+}
+
+
+func TestTerminalInputCancelsRzPrompt(t *testing.T) {
+	if _, err := exec.LookPath("rz"); err != nil {
+		t.Skip("rz not installed")
+	}
+	s, _ := terminalTestServer(t)
+	defer s.closeAllTerminals()
+	id, code := createTerminal(t, s, "s1")
+	if code != http.StatusOK {
+		t.Fatalf("create status = %d", code)
+	}
+	tm := s.terminals().get(id)
+	sub := make(chan termEvent, 512)
+	tm.mu.Lock()
+	tm.subs[sub] = struct{}{}
+	tm.mu.Unlock()
+	defer func() {
+		tm.mu.Lock()
+		delete(tm.subs, sub)
+		tm.mu.Unlock()
+	}()
+
+	if err := tm.writeInput([]byte("rz\n")); err != nil {
+		t.Fatalf("write rz: %v", err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		tm.mu.Lock()
+		waiting := tm.rzWaiting
+		tm.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("rz waiting state was not detected")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	waitTermEvent(t, sub, func(ev termEvent) bool {
+		return ev.name == "rz" && ev.meta["waiting"] == true
+	}, 2*time.Second)
+
+	// Typing (Ctrl-C) in the terminal clears the prompt state and broadcasts it.
+	in := strings.NewReader(`{"data":"` + "\\" + `u0003"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/sessions/s1/terminal/"+id+"/input", in)
+	req.SetPathValue("id", "s1")
+	req.SetPathValue("tid", id)
+	w := httptest.NewRecorder()
+	s.handleTerminalInput(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("input status = %d (%s)", w.Code, w.Body.String())
+	}
+	waitTermEvent(t, sub, func(ev termEvent) bool {
+		return ev.name == "rz" && ev.meta["waiting"] == false
+	}, 2*time.Second)
+	tm.mu.Lock()
+	waiting := tm.rzWaiting
+	tm.mu.Unlock()
+	if waiting {
+		t.Fatal("rzWaiting should be cleared after user input")
 	}
 }

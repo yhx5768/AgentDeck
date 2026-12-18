@@ -240,7 +240,7 @@ function termApplyMods(tab, data) {
 
 // termSendInput 串行发送按键：并发 POST 可能乱序，打快一点就会看到字符重排。
 function termSendInput(tab, data) {
-  if (!data || !tab || tab.dead) return;
+  if (!data || !tab || tab.dead || tab.rzXfer) return;
   if (typeof wsState === 'undefined' || !wsState.sid || !tab.termId) return;
   const rt = termRuntime.tabs.get(tab.id);
   if (!rt) return;
@@ -386,6 +386,10 @@ function termKillState(tab) {
   tab.es = null;
   tab.termMods = {};
   tab.dead = false;
+  tab.rzXfer = false;
+  tab.rzXferEnded = false;
+  tab.rzFiles = [];
+  if (tab.rzStatusTimer) { clearTimeout(tab.rzStatusTimer); tab.rzStatusTimer = 0; }
 }
 
 // termOpenTab creates the xterm instance for a tab (once) and attaches the
@@ -526,6 +530,16 @@ function termConnect(tab) {
       rt.term.write(bytes);
     } catch (_) { /* 半个 chunk 不会发生：服务端整段 base64 */ }
   });
+  es.addEventListener('rz', (ev) => {
+    let payload = {};
+    try { payload = JSON.parse(ev.data || '{}'); } catch (_) {}
+    termOnRzEvent(tab, !!payload.waiting);
+  });
+  es.addEventListener('zmodem', (ev) => {
+    let payload = {};
+    try { payload = JSON.parse(ev.data || '{}'); } catch (_) {}
+    termOnZmodemEvent(tab, payload);
+  });
   es.addEventListener('exit', (ev) => {
     let code = -1;
     try { code = JSON.parse(ev.data || '{}').code; } catch (_) {}
@@ -538,13 +552,224 @@ function termConnect(tab) {
   };
 }
 
+// ---------- rz / ZMODEM 上传 ----------
+//
+// 终端里运行 rz 后，lrzsz 会输出 ZRINIT 头（**\x18B01…）等待发送方；服务端
+// 识别到后经 SSE 推 `rz` 事件，这里弹出文件选择框。选好文件走
+// POST /terminal/{tid}/upload，服务端用本地 sz 通过 ZMODEM 把文件喂给 rz；
+// 传输状态由 SSE 的 `zmodem` 事件（started / done / error）驱动。
+
+function termRzFmtSize(n) {
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+  return (n / 1024 / 1024 / 1024).toFixed(1) + ' GB';
+}
+
+function termRzFilesLabel(files) {
+  const list = Array.from(files || []);
+  if (!list.length) return '尚未选择文件';
+  let total = 0;
+  for (const f of list) total += f.size || 0;
+  const names = list.map((f) => f.name || '未命名文件');
+  const head = names.slice(0, 3).join('、');
+  const more = names.length > 3 ? ` 等 ${names.length} 个文件` : '';
+  return `已选择：${head}${more}（${termRzFmtSize(total)}）`;
+}
+
+function termRzPrompt(tab) {
+  const host = termHost(tab);
+  let mask = host.querySelector('.term-rz-mask');
+  if (mask) return mask;
+  mask = document.createElement('div');
+  mask.className = 'term-rz-mask hidden';
+  mask.innerHTML =
+    '<div class="term-rz-card" role="dialog" aria-modal="true" aria-label="rz 接收文件">' +
+      '<div class="term-rz-title">终端正在等待 rz 接收文件</div>' +
+      '<div class="term-rz-desc">选择要发送到终端当前目录的文件，将通过 ZMODEM 传输。</div>' +
+      '<div class="term-rz-file">尚未选择文件</div>' +
+      '<div class="term-rz-actions">' +
+        '<button type="button" class="term-rz-pick primary">选择文件…</button>' +
+        '<button type="button" class="term-rz-send" disabled>发送</button>' +
+        '<button type="button" class="term-rz-cancel">取消</button>' +
+      '</div>' +
+      '<div class="term-rz-err"></div>' +
+      '<input type="file" class="term-rz-input" multiple hidden>' +
+    '</div>';
+  const card = mask.querySelector('.term-rz-card');
+  const input = mask.querySelector('.term-rz-input');
+  const fileLine = mask.querySelector('.term-rz-file');
+  const sendBtn = mask.querySelector('.term-rz-send');
+  const errLine = mask.querySelector('.term-rz-err');
+  const setFiles = (list) => {
+    tab.rzFiles = Array.from(list || []);
+    fileLine.textContent = termRzFilesLabel(tab.rzFiles);
+    sendBtn.disabled = tab.rzFiles.length === 0;
+    errLine.textContent = '';
+  };
+  mask.querySelector('.term-rz-pick').onclick = () => {
+    input.value = '';
+    input.click();
+  };
+  input.onchange = () => setFiles(input.files);
+  sendBtn.onclick = () => termSubmitRzUpload(tab);
+  mask.querySelector('.term-rz-cancel').onclick = () => termRzCancel(tab);
+  card.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+    card.classList.add('dragging');
+  });
+  card.addEventListener('dragleave', () => card.classList.remove('dragging'));
+  card.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    card.classList.remove('dragging');
+    if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+      setFiles(ev.dataTransfer.files);
+    }
+  });
+  mask._rzSetFiles = setFiles;
+  mask._rzErr = errLine;
+  host.appendChild(mask);
+  return mask;
+}
+
+function termShowRzPrompt(tab) {
+  if (!tab || tab.dead || tab.rzXfer) return;
+  const mask = termRzPrompt(tab);
+  const wasHidden = mask.classList.contains('hidden');
+  if (wasHidden) {
+    tab.rzFiles = [];
+    if (mask._rzSetFiles) mask._rzSetFiles([]);
+  }
+  mask.classList.remove('hidden');
+}
+
+function termHideRzPrompt(tab) {
+  if (!tab || !tab.node) return;
+  const mask = tab.node.querySelector('.term-rz-mask');
+  if (mask) mask.classList.add('hidden');
+}
+
+function termRzCancel(tab) {
+  termHideRzPrompt(tab);
+  if (!tab) return;
+  tab.rzFiles = [];
+  // 发 Ctrl-C 让 rz 退出等待；服务端收到输入后会清掉等待状态。
+  if (!tab.dead && !tab.rzXfer) termSendInput(tab, '\x03');
+}
+
+function termRzStatusEl(tab) {
+  const host = termHost(tab);
+  let el = host.querySelector('.term-rz-status');
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'term-rz-status hidden';
+    host.appendChild(el);
+  }
+  return el;
+}
+
+function termRzStatus(tab, text, kind, autoHideMs) {
+  if (!tab || !tab.node) return;
+  const el = termRzStatusEl(tab);
+  el.textContent = text;
+  el.className = 'term-rz-status' + (kind ? ' is-' + kind : '');
+  if (tab.rzStatusTimer) { clearTimeout(tab.rzStatusTimer); tab.rzStatusTimer = 0; }
+  if (autoHideMs) {
+    tab.rzStatusTimer = setTimeout(() => {
+      tab.rzStatusTimer = 0;
+      if (tab && tab.node) {
+        const cur = tab.node.querySelector('.term-rz-status');
+        if (cur) cur.classList.add('hidden');
+      }
+    }, autoHideMs);
+  }
+}
+
+function termRzHideStatus(tab) {
+  if (!tab || !tab.node) return;
+  if (tab.rzStatusTimer) { clearTimeout(tab.rzStatusTimer); tab.rzStatusTimer = 0; }
+  const el = tab.node.querySelector('.term-rz-status');
+  if (el) el.classList.add('hidden');
+}
+
+async function termSubmitRzUpload(tab) {
+  const files = (tab && tab.rzFiles) || [];
+  if (!tab || !files.length || tab.dead) return;
+  if (typeof wsState === 'undefined' || !wsState.sid || !tab.termId) return;
+  const mask = tab.node && tab.node.querySelector('.term-rz-mask');
+  const errLine = mask && mask._rzErr;
+  const sendBtn = mask && mask.querySelector('.term-rz-send');
+  if (sendBtn) sendBtn.disabled = true;
+  if (errLine) errLine.textContent = '正在上传到服务器…';
+  tab.rzXferEnded = false;
+  const fd = new FormData();
+  for (const f of files) fd.append('file', f, f.name);
+  const sid = encodeURIComponent(wsState.sid);
+  const tid = encodeURIComponent(tab.termId);
+  try {
+    const res = await fetch(`/api/sessions/${sid}/terminal/${tid}/upload`, {
+      method: 'POST',
+      body: fd,
+    });
+    if (res.status === 401) {
+      location.href = '/login.html?next=' + encodeURIComponent(location.pathname + location.search) + location.hash;
+      throw new Error('unauthorized');
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || ('HTTP ' + res.status));
+    tab.rzFiles = [];
+    termHideRzPrompt(tab);
+    // SSE 的 started/done 可能已经先于 HTTP 响应到达，别把完成状态盖回 busy。
+    if (!tab.rzXfer && !tab.rzXferEnded) termRzStatus(tab, '正在传输文件…', 'busy');
+  } catch (err) {
+    if (sendBtn) sendBtn.disabled = false;
+    if (errLine) errLine.textContent = (err && err.message) || String(err);
+  }
+}
+
+function termOnRzEvent(tab, waiting) {
+  if (!tab) return;
+  if (waiting) termShowRzPrompt(tab);
+  else termHideRzPrompt(tab);
+}
+
+function termOnZmodemEvent(tab, payload) {
+  if (!tab || !payload) return;
+  const state = payload.state;
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  if (state === 'started') {
+    tab.rzXfer = true;
+    tab.rzXferEnded = false;
+    tab.rzFiles = [];
+    termHideRzPrompt(tab);
+    const names = files.join('、');
+    termRzStatus(tab, names ? `正在传输：${names}` : '正在传输文件…', 'busy');
+  } else if (state === 'done') {
+    tab.rzXfer = false;
+    tab.rzXferEnded = true;
+    const names = files.join('、');
+    termRzStatus(tab, names ? `✓ 已发送：${names}` : '✓ 文件传输完成', 'ok', 6000);
+  } else if (state === 'error') {
+    tab.rzXfer = false;
+    tab.rzXferEnded = true;
+    const msg = payload.error || '传输失败';
+    termRzStatus(tab, '✗ ' + msg, 'error', 8000);
+  }
+}
+
 function termMarkDead(tab, text) {
   tab.dead = true;
+  tab.rzXfer = false;
+  tab.rzXferEnded = false;
+  tab.rzFiles = [];
   const rt = termRuntime.tabs.get(tab.id);
   if (rt && rt.es) {
     try { rt.es.close(); } catch (_) { /* already closed */ }
     rt.es = null;
   }
+  termHideRzPrompt(tab);
+  termRzHideStatus(tab);
   termHideLoading(tab);
   termShowDead(tab, text);
   if (typeof wsSaveTabs === 'function') wsSaveTabs();

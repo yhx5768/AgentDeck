@@ -5436,6 +5436,82 @@ body.ws-fullscreen-open { overflow: hidden; }
 }
 .ws-term-error { color: var(--red); }
 
+/* rz（ZMODEM 接收）上传弹层：终端里出现 ZRINIT 时服务端推 rz 事件，
+   这里弹文件选择框；上传中的状态条压在同一 host 的顶部。 */
+.term-rz-mask {
+  position: absolute; inset: 0;
+  z-index: 6;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, .28);
+}
+.term-rz-mask.hidden { display: none; }
+.term-rz-card {
+  width: min(460px, 100%);
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 16px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-sm);
+  color: var(--fg);
+}
+.term-rz-card.dragging { border-color: var(--accent); }
+.term-rz-title { font-weight: 600; font-size: var(--fs-base); }
+.term-rz-desc { color: var(--dim); }
+.term-rz-file {
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  color: var(--fg);
+  word-break: break-all;
+}
+.term-rz-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.term-rz-actions button {
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.term-rz-actions button.primary,
+.term-rz-actions button.term-rz-send {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.term-rz-actions button:hover:not(:disabled) { filter: brightness(1.05); }
+.term-rz-actions button:disabled { opacity: .5; cursor: default; }
+.term-rz-actions button.term-rz-cancel { margin-left: auto; }
+.term-rz-err { min-height: 1em; color: var(--red); word-break: break-word; }
+.term-rz-err:empty { display: none; }
+.term-rz-status {
+  position: absolute;
+  top: 14px; left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  max-width: calc(100% - 24px);
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg2);
+  box-shadow: var(--shadow-md);
+  font-size: var(--fs-sm);
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-rz-status.hidden { display: none; }
+.term-rz-status.is-busy { color: var(--accent); border-color: var(--accent); }
+.term-rz-status.is-ok { color: var(--green); border-color: var(--green); }
+.term-rz-status.is-error { color: var(--red); border-color: var(--red); }
+
 /* 触屏特殊键条（Termux 风格）：只在移动 UA / 粗指针 + 触屏时由 JS 挂上。
    横向滚动，窄屏一排放不下可以滑；Ctrl / Alt 是粘滞修饰键（点亮后下一次
    按键带修饰）。 */
