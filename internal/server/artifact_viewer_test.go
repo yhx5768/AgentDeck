@@ -548,7 +548,7 @@ func TestArtifactViewerBoundTaskChipAuthenticatedOnly(t *testing.T) {
 		`href="../../../?view=board&amp;task=T-1"`,
 		`产物托管`,
 		`T-1`,
-		`打开任务卡 T-1`,
+		`展开卡片 T-1`,
 	} {
 		if !strings.Contains(chip, want) {
 			t.Fatalf("bound-card chip missing %q: %s", want, chip)
@@ -644,5 +644,143 @@ func TestArtifactViewerBoundTaskChipDegradesGracefully(t *testing.T) {
 	}
 	if !strings.Contains(chip, "已归档卡片") || !strings.Contains(chip, "T-2") {
 		t.Fatalf("archived card chip missing title/id: %s", chip)
+	}
+}
+
+// viewerCardPanel extracts the bound-card panel markup (<aside id="av-card">)
+// from the authenticated viewer body. Returns "" when the panel is absent.
+func viewerCardPanel(body string) string {
+	start := strings.Index(body, `<aside class="av-card hidden" id="av-card"`)
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(body[start:], "</aside>")
+	if end < 0 {
+		return ""
+	}
+	return body[start : start+end]
+}
+
+func TestArtifactViewerBoundCardPanelAuthenticatedOnly(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+	artifact := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "绑定卡片面板", "kind": "markdown", "filename": "panel.md", "content": "# x\n",
+	})
+	id, _ := artifact["id"].(string)
+	url := "http://deck.local/api/agent-board/artifacts/" + id
+
+	// Authenticated viewer carries the expandable card panel (details, timeline
+	// and the send-to-main/worker composer) hooked to the chip.
+	req := viewerDocumentRequest(url)
+	req.SetPathValue("id", id)
+	body := serveArtifactGET(s, req).Body.String()
+	panel := viewerCardPanel(body)
+	if panel == "" {
+		t.Fatalf("authenticated viewer missing bound-card panel: %s", body)
+	}
+	for _, want := range []string{
+		`id="av-card"`,
+		`data-task-id="T-1"`,
+		`id="avc-timeline"`,
+		`id="avc-input"`,
+		`id="avc-send"`,
+		`id="avc-recipient"`,
+		`id="avc-open-board"`,
+		`href="../../../?view=board&amp;task=T-1"`,
+		`产物托管`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("viewer missing %q", want)
+		}
+	}
+	// The panel script is only shipped to the authenticated viewer; it reuses
+	// the same task/session/message endpoints as the SPA board drawer.
+	for _, want := range []string{
+		"/api/agent-board/tasks/",
+		"/api/sessions?lite=1",
+		"/api/sessions/",
+		"board_task_id",
+		"来自产物查看页",
+		"av-card-open",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("authenticated viewer script missing %q", want)
+		}
+	}
+	// The chip must stay a link to the board deep link (middle-click/new tab)
+	// and opt into the panel with aria-controls/aria-expanded.
+	chip := viewerTaskChip(body)
+	if !strings.Contains(chip, `aria-controls="av-card"`) || !strings.Contains(chip, `aria-expanded="false"`) {
+		t.Fatalf("chip is not wired to the panel: %s", chip)
+	}
+
+	// Public share page: no panel markup, no panel script, no task metadata.
+	share := createShareTestLink(t, s, id, 0, http.StatusCreated)
+	token := shareTokenFromURL(t, share["url"].(string))
+	req = viewerDocumentRequest("http://deck.local/s/" + token)
+	req.SetPathValue("token", token)
+	publicBody := serveShareGET(s, req).Body.String()
+	if viewerCardPanel(publicBody) != "" || strings.Contains(publicBody, `id="av-card"`) {
+		t.Fatalf("public share viewer leaked the card panel: %s", publicBody)
+	}
+	for _, forbidden := range []string{
+		"avc-timeline", "avc-input", "avc-send", "/api/agent-board/tasks/",
+		"/api/sessions?lite=1", "来自产物查看页", "T-1", "产物托管", "view=board",
+	} {
+		if strings.Contains(publicBody, forbidden) {
+			t.Fatalf("public share viewer leaked %q", forbidden)
+		}
+	}
+}
+
+func TestArtifactViewerBoundCardPanelHiddenForArchivedAndOrphan(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+
+	// Archived card: chip is a non-link; the panel must not render either.
+	if _, err := s.boardDB.CreateTask(map[string]any{"id": "T-2", "title": "归档卡片"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.boardDB.UpdateTask("T-2", map[string]any{"archived": true}); err != nil {
+		t.Fatal(err)
+	}
+	artifact := publishShareTestArtifact(t, s, "T-2", map[string]any{
+		"title": "归档产物", "kind": "markdown", "filename": "arch.md", "content": "# y\n",
+	})
+	id, _ := artifact["id"].(string)
+	req := viewerDocumentRequest("http://deck.local/api/agent-board/artifacts/" + id)
+	req.SetPathValue("id", id)
+	body := serveArtifactGET(s, req).Body.String()
+	if viewerCardPanel(body) != "" || strings.Contains(body, `id="av-card"`) {
+		t.Fatalf("archived card rendered the panel: %s", body)
+	}
+	if strings.Contains(body, `id="avc-input"`) {
+		t.Fatalf("archived card rendered the composer: %s", body)
+	}
+
+	// Orphan artifact (no task row): neither chip nor panel.
+	artifact2 := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "孤儿产物", "kind": "markdown", "filename": "orphan.md", "content": "# x\n",
+	})
+	id2, _ := artifact2["id"].(string)
+	db, err := sql.Open("sqlite", s.boardDB.Path()+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF`); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM tasks WHERE id=?`, "T-1"); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+	req = viewerDocumentRequest("http://deck.local/api/agent-board/artifacts/" + id2)
+	req.SetPathValue("id", id2)
+	body = serveArtifactGET(s, req).Body.String()
+	if viewerCardPanel(body) != "" || strings.Contains(body, `id="av-card"`) {
+		t.Fatalf("orphan artifact rendered the panel: %s", body)
 	}
 }

@@ -5687,7 +5687,7 @@ async function boardPostToWorker(task, payload, sourceSession) {
 // 状态 chip 和右缘细边保留任务卡识别特征。存储格式不变，旧消息没有
 // board_task_id 时按头部标签回退识别。实时/回放（renderEvent）与发送时的乐观
 // 气泡共用同一套构建函数。
-const BOARD_MSG_LABELS = ['来自看板任务抽屉', '来自 worker 卡片详情'];
+const BOARD_MSG_LABELS = ['来自看板任务抽屉', '来自 worker 卡片详情', '来自产物查看页'];
 
 // 解析一条看板来源的用户事件；不是这类消息返回 null。结构化 board_task_id
 // 优先于正文里的 task_id（正文可能被用户编辑/旧版本没带）。
