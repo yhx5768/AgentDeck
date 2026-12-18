@@ -91,16 +91,18 @@ async function main() {
 
   console.log('点击胶囊：展开折叠组 → 插入「未读」分隔线 → 滚到第一条未读并高亮 → 清未读/更新已读位置');
   ev("window.__into = null; Element.prototype.scrollIntoView = function () { window.__into = this; };");
-  // 把第一条未读折进一个收起的回报组里，验证胶囊会先展开它
+  // 把第一条未读折进一个收起的回报组 + 收起的回报行里，验证胶囊会逐层展开
   const fold = doc.createElement('div');
   fold.className = 'pa-fold';
   fold.dataset.key = 'worker@' + (T0 + 2000);
-  fold.innerHTML = '<button class="pa-fold-h" aria-expanded="false"></button><div class="pa-fold-b"><div class="pa-rep"><div class="pa-rep-b"></div></div></div>';
+  fold.innerHTML = '<button class="pa-fold-h" aria-expanded="false"></button><div class="pa-fold-b"><div class="pa-rep"><button class="pa-rep-h" aria-expanded="false"></button><div class="pa-rep-b"></div></div></div>';
   fold.querySelector('.pa-rep-b').appendChild(u1);
   doc.querySelector('#messages').insertBefore(fold, doc.querySelector('#messages').firstChild);
   pill2.click();
   const divider = doc.querySelector('#messages .pa-unread-divider');
+  const repRow = fold.querySelector('.pa-rep');
   check('折叠组被展开，第一条未读可见', fold.classList.contains('open') && fold.querySelector('.pa-fold-h').getAttribute('aria-expanded') === 'true');
+  check('折叠回报行也被展开（.pa-rep.open），否则 .pa-rep-b 仍是 display:none', repRow.classList.contains('open') && repRow.querySelector('.pa-rep-h').getAttribute('aria-expanded') === 'true');
   check('分隔线插在折叠组（第一条未读）之前', !!divider && divider.nextElementSibling === fold, divider && divider.nextElementSibling && divider.nextElementSibling.className);
   check('分隔线文案 = 未读消息 · 3 条', !!divider && /未读消息 · 3 条/.test(divider.textContent), divider && divider.textContent);
   check('第一条未读被滚动到并高亮', ev('window.__into') === u1 && u1.classList.contains('msg-hit-flash'));
@@ -191,7 +193,8 @@ async function main() {
   env = setup();
   ({ w, doc, ev } = env);
   w.localStorage.setItem('cc-webui:pa-read', J({ 's-main': T0 }));
-  ev(`state.histBase = 0; state.histRenderedFrom = 1; state.historyBuf = ${J([
+  ev(`state.histBase = 1000; state.histRenderedFrom = 2; state.historyBuf = ${J([
+    { kind: 'user', ts: new Date(T0).toISOString(), data: { text: '已读' } },
     { kind: 'user', ts: new Date(T0 + 1000).toISOString(), data: { text: '旧未读' } },
     { kind: 'user', ts: new Date(T0 + 3000).toISOString(), data: { text: '已渲染' } },
   ])}`);
@@ -210,7 +213,7 @@ async function main() {
   };`);
   doc.querySelector('#pa-unread-pill').click();
   await new Promise((r) => setTimeout(r, 30));
-  check('点击胶囊先加载未渲染的旧页（historyLoadUntil 索引 0）', ev('window.__loadUntil') === 0);
+  check('点击胶囊先加载未渲染的旧页（historyLoadUntil 传全局下标 histBase + 相对下标）', ev('window.__loadUntil') === 1001, String(ev('window.__loadUntil')));
   const oldMsg = doc.querySelector('#messages .msg[data-ts="' + (T0 + 1000) + '"]');
   const d2 = doc.querySelector('.pa-unread-divider');
   check('分隔线插在第一条未读（旧页消息）之前，文案 2 条', !!d2 && !!oldMsg && d2.nextElementSibling === oldMsg && /未读消息 · 2 条/.test(d2.textContent));
@@ -224,6 +227,10 @@ async function main() {
   }
   const foldSrc = fs.readFileSync(path.resolve(__dirname, '../../web/agent-fold.js'), 'utf8');
   check('旧 pa.unseen++ 已移除（统一走未读位置计数）', !/pa\.unseen\+\+/.test(foldSrc));
+  const cssSrc = fs.readFileSync(path.resolve(__dirname, '../../web/style.css'), 'utf8');
+  check('高亮动画优先级盖过折叠行 .pa-rep-b .msg { animation:none }',
+    /\.msg\.msg-hit-flash\s*\{[^}]*animation:\s*msgHitFlash/.test(cssSrc)
+    && cssSrc.indexOf('.msg.msg-hit-flash') > cssSrc.indexOf('.pa-rep-b .msg'));
 
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);

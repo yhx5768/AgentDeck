@@ -868,16 +868,44 @@ function paUnreadOnReturn() {
     }
   }
 }
+// 第一条未读可能折在收起的回报组（.pa-fold）和回报行（.pa-rep）里：隐藏元素
+// scrollIntoView 不会动、高亮也看不见，所以逐层展开祖先再定位。
+function paUnreadReveal(el) {
+  let n = el;
+  while (n && n !== document.body) {
+    if (n.nodeType === 1) {
+      if (n.classList.contains('pa-fold') && !n.classList.contains('open')) {
+        n.classList.add('open');
+        const h = n.querySelector(':scope > .pa-fold-h');
+        if (h) h.setAttribute('aria-expanded', 'true');
+        const st = n.querySelector(':scope > .pa-fold-h .pa-fold-t .st');
+        if (st) st.textContent = '已展开';
+        const fk = n.dataset.key;
+        if (fk && pa.foldOpen) pa.foldOpen[fk] = true;
+      } else if (n.classList.contains('pa-rep') && !n.classList.contains('open')) {
+        n.classList.add('open');
+        const h = n.querySelector(':scope > .pa-rep-h');
+        if (h) h.setAttribute('aria-expanded', 'true');
+      } else if (n.tagName === 'DETAILS' && !n.open) {
+        n.open = true;
+      }
+    }
+    n = n.parentElement;
+  }
+  return el;
+}
 async function paUnreadJump() {
   const sid = paUnreadTargetSid();
   if (!sid || !state.current || state.current.id !== sid) return;
   let box = $('#messages');
   if (!box) return;
   const readTs = paReadTs(sid);
-  // 第一条未读可能还在回放窗口的未渲染旧页里：先把那一页渲染出来再定位
+  // 第一条未读可能还在回放窗口的未渲染旧页里：先把那一页渲染出来再定位。
+  // historyLoadUntil 的 targetIndex 是全局事件下标（histBase + historyBuf 内下标）。
   const buffered = paUnreadBuffered(sid, readTs);
   if (buffered.firstIndex >= 0 && typeof historyLoadUntil === 'function') {
-    try { await historyLoadUntil(buffered.firstIndex); } catch (_) { /* 加载失败就退回已渲染范围里找 */ }
+    const targetIndex = (Number(state.histBase) || 0) + buffered.firstIndex;
+    try { await historyLoadUntil(targetIndex); } catch (_) { /* 加载失败就退回已渲染范围里找 */ }
     if (!state.current || state.current.id !== sid) return;
     box = $('#messages');
     if (!box) return;
@@ -895,15 +923,8 @@ async function paUnreadJump() {
   for (const it of unread) if (!firstTs || it.ts < firstTs) firstTs = it.ts;
   const first = (unread.find((it) => it.ts === firstTs) || unread[0]).el;
   const count = Math.max(unread.length, pa.unread.count || 0);
-  // 第一条未读可能折在收起的回报组里：先展开，否则滚过去也看不见
   const fold = first.closest('.pa-fold');
-  if (fold && !fold.classList.contains('open')) {
-    fold.classList.add('open');
-    const h = fold.querySelector(':scope > .pa-fold-h');
-    if (h) h.setAttribute('aria-expanded', 'true');
-    const fk = fold.dataset.key;
-    if (fk && pa.foldOpen) pa.foldOpen[fk] = true;
-  }
+  paUnreadReveal(first);
   box.querySelectorAll('.pa-unread-divider').forEach((n) => n.remove());
   const div = document.createElement('div');
   div.className = 'pa-unread-divider';

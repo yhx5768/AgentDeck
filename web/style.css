@@ -7698,11 +7698,14 @@ html.pa-mode-pending body { visibility: hidden; }
   font-weight: 600;
   padding: 0 1px;
 }
-/* 从检索结果跳转过去时闪一下目标消息，便于在长对话里定位。 */
-.msg-hit-flash {
+/* 从检索结果 / 未读胶囊跳转过去时闪一下目标消息，便于在长对话里定位。
+   用 .msg.msg-hit-flash 提高优先级：折叠行里的 .pa-rep-b .msg { animation: none }
+   会盖掉单类选择器，导致未读跳转在折叠回报里没有高亮动画。 */
+.msg.msg-hit-flash {
   animation: msgHitFlash 1.6s var(--ease);
+  border-radius: var(--r-xl);
 }
 @keyframes msgHitFlash {
-  0%, 35% { background: var(--accent-dim); }
-  100% { background: transparent; }
+  0%, 35% { background: var(--accent-dim); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent); }
+  100% { background: transparent; box-shadow: 0 0 0 2px transparent; }
 }
