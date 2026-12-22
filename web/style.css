@@ -2717,8 +2717,9 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
   border: none; border-radius: 999px; background: transparent;
   color: var(--dim); font-family: var(--font-sans); font-size: 13px; font-weight: 500;
   line-height: 20px; cursor: pointer; min-width: 0;
-  transition: background var(--t-fast), color var(--t-fast);
+  transition: background var(--t-fast), color var(--t-fast), transform var(--t-fast) var(--ease);
 }
+.model-combo-trigger:active { transform: scale(.97); }
 .model-combo-trigger:hover,
 .model-combo-trigger:focus { outline: none; background-color: var(--bg3); color: var(--fg); }
 .model-combo-trigger.pill-pending { color: var(--accent); background-color: var(--accent-dim); }
@@ -2733,22 +2734,49 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .mc-sep { flex: none; color: color-mix(in srgb, var(--dim) 45%, transparent); }
 .mc-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-eff { flex: none; color: color-mix(in srgb, var(--dim) 75%, transparent); }
-.mc-chev { flex: none; color: var(--dim); }
+.mc-chev { flex: none; color: var(--dim); transform-origin: center; transition: transform var(--t-normal) var(--ease); }
+.model-combo-trigger[aria-expanded="true"] .mc-chev { transform: rotate(180deg); }
 .model-combo-menu {
   position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 40;
   width: min(300px, calc(100vw - 32px));
-  max-height: min(360px, calc(100vh - 96px)); overflow-y: auto;
+  max-height: min(360px, calc(100vh - 96px)); overflow-y: auto; overflow-x: hidden;
   padding: 4px; background: var(--bg); border: 1px solid var(--border);
   border-radius: var(--r-2xl); box-shadow: var(--shadow-lg);
   color: var(--fg); font-size: 13px;
-  animation: msg-in var(--t-fast) var(--ease);
+  transform-origin: 100% 100%;
+  animation: mc-menu-in var(--t-normal) var(--ease);
 }
+.model-combo-menu.closing {
+  animation: mc-menu-out var(--t-fast) var(--ease) forwards;
+  pointer-events: none;
+}
+.model-combo-menu.mc-morphing { overflow-y: hidden; }
 .model-combo-menu.hidden { display: none; }
+@keyframes mc-menu-in {
+  from { opacity: 0; transform: translateY(6px) scale(.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes mc-menu-out {
+  to { opacity: 0; transform: translateY(4px) scale(.97); }
+}
+/* 钻入 / 返回子面板：整组行带方向滑入，按 --i 轻微错峰 */
+.model-combo-menu.mc-slide-fwd > .mc-row { animation: mc-row-fwd 0.16s var(--ease) both; animation-delay: calc(var(--i, 0) * 14ms); }
+.model-combo-menu.mc-slide-back > .mc-row { animation: mc-row-back 0.16s var(--ease) both; animation-delay: calc(var(--i, 0) * 14ms); }
+@keyframes mc-row-fwd {
+  from { opacity: 0; transform: translateX(14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes mc-row-back {
+  from { opacity: 0; transform: translateX(-14px); }
+  to { opacity: 1; transform: translateX(0); }
+}
 .mc-row {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px;
   padding: 0 10px; border: none; border-radius: var(--r-lg); background: transparent;
   color: var(--fg); font-family: var(--font-sans); font-size: 13px; text-align: left; cursor: pointer;
+  transition: background var(--t-fast) var(--ease), transform 0.1s var(--ease);
 }
+.mc-row:active { transform: scale(.98); }
 .mc-row:hover, .mc-row:focus-visible { background: var(--bg3); outline: none; }
 .mc-row[disabled] { opacity: .45; cursor: default; }
 .mc-row .mc-lbl { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
