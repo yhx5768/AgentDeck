@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -309,6 +310,7 @@ func SegmentsOf(sess *Session) []SessionSegment {
 // stored events leave it nil and the stats code falls back to decoding Data.
 // It is never serialized to the client.
 type EventStat struct {
+	Subagent      bool   `json:"-"`
 	Type          string `json:"type,omitempty"`
 	ToolUses      int    `json:"tool_uses,omitempty"`
 	DurationMs    int64  `json:"duration_ms,omitempty"`
@@ -323,6 +325,10 @@ type Event struct {
 	// Stat is a replay-stats hint computed by the transcript parser; see
 	// EventStat. json:"-" keeps it out of SSE frames and persisted logs.
 	Stat *EventStat `json:"-"`
+	// CanonicalSeq locates a deferred stream payload in a replay index.
+	// Seq is renumbered during merge and again on the wire; never use it
+	// to address the original SQLite row.
+	CanonicalSeq int64 `json:"-"`
 }
 
 type db struct {
@@ -342,8 +348,10 @@ type Store struct {
 	// Canonical durable conversation events (assistant/tool/peer etc.) live in
 	// SQLite so replay does not have to re-parse engine transcripts and large
 	// sessions do not sit in the in-memory control-event map.
-	canonMu sync.Mutex
-	db      *sql.DB
+	canonMu    sync.Mutex
+	canonEpoch map[string]uint64 // session generation; reset when seqs can be reused
+	nextEpoch  uint64
+	db         *sql.DB
 
 	notesMu sync.Mutex // protects notes.json (temp path collision + lost updates)
 }
@@ -367,6 +375,7 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("canonical events schema: %w", err)
 	}
 	s.db = cdb
+	s.canonEpoch = make(map[string]uint64)
 	raw, err := os.ReadFile(s.dbPath())
 	if err == nil {
 		var d db
@@ -650,9 +659,14 @@ func (s *Store) UpdateEvent(sessionID string, seq int64, mutate func(*Event)) (*
 		return nil, err
 	}
 	var found *Event
-	for _, ev := range events {
+	for i, ev := range events {
 		if ev.Seq == seq {
-			found = ev
+			// Events() snapshots may be in use by an SSE replay. Keep them
+			// immutable, including the bytes a checkpoint update changes.
+			cp := *ev
+			cp.Data = slices.Clone(ev.Data)
+			found = &cp
+			events[i] = found
 			break
 		}
 	}
@@ -694,7 +708,8 @@ func (s *Store) ReplaceEvents(sessionID string, events []*Event) error {
 	defer f.Close()
 	w := bufio.NewWriter(f)
 	out := make([]*Event, 0, len(events))
-	for i, ev := range events {
+	for i, old := range events {
+		ev := *old
 		ev.Seq = int64(i) + 1
 		line, err := json.Marshal(ev)
 		if err != nil {
@@ -703,7 +718,7 @@ func (s *Store) ReplaceEvents(sessionID string, events []*Event) error {
 		if _, err := w.Write(append(line, '\n')); err != nil {
 			return err
 		}
-		out = append(out, ev)
+		out = append(out, &ev)
 	}
 	if err := w.Flush(); err != nil {
 		return err
@@ -816,6 +831,70 @@ func (s *Store) CanonicalEvents(sessionID string) ([]*Event, error) {
 	return out, rows.Err()
 }
 
+// CanonicalEpoch invalidates incremental readers on rewind/delete, including
+// a truncate followed by inserts with exactly the same sequence and time.
+// Appends need no invalidation: they always allocate a higher seq.
+func (s *Store) CanonicalEpoch(id string) uint64 {
+	s.canonMu.Lock()
+	defer s.canonMu.Unlock()
+	if s.canonEpoch[id] == 0 {
+		s.nextEpoch++
+		s.canonEpoch[id] = s.nextEpoch
+	}
+	return s.canonEpoch[id]
+}
+
+// ScanCanonicalAfter streams new rows in insertion order. The caller can
+// discard heavy tool results as it goes rather than retaining the transcript.
+func (s *Store) ScanCanonicalAfter(ctx context.Context, id string, after int64, visit func(*Event)) error {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT seq, ts, kind, data FROM canonical_events WHERE session_id=? AND seq>? ORDER BY seq`, id, after)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ts int64
+		var data []byte
+		ev := new(Event)
+		if err := rows.Scan(&ev.Seq, &ts, &ev.Kind, &data); err != nil {
+			return err
+		}
+		ev.Ts = time.Unix(0, ts)
+		ev.Data = data
+		visit(ev)
+	}
+	return rows.Err()
+}
+
+// CanonicalPayloads fetches only the requested rows using the session/seq
+// primary key. The caller bounds the batch size, even for very long turns.
+func (s *Store) CanonicalPayloads(ctx context.Context, id string, seqs []int64) (map[int64]json.RawMessage, error) {
+	if len(seqs) == 0 {
+		return nil, nil
+	}
+	args := []any{id}
+	for _, seq := range seqs {
+		args = append(args, seq)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT seq, data FROM canonical_events WHERE session_id=? AND seq IN (?`+strings.Repeat(",?", len(seqs)-1)+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64]json.RawMessage, len(seqs))
+	for rows.Next() {
+		var seq int64
+		var data []byte
+		if err := rows.Scan(&seq, &data); err != nil {
+			return nil, err
+		}
+		out[seq] = data
+	}
+	return out, rows.Err()
+}
+
 // TruncateCanonicalFrom removes canonical events at/after ts (rewind).
 func (s *Store) TruncateCanonicalFrom(sessionID string, ts time.Time) error {
 	if s == nil || s.db == nil {
@@ -823,6 +902,7 @@ func (s *Store) TruncateCanonicalFrom(sessionID string, ts time.Time) error {
 	}
 	s.canonMu.Lock()
 	defer s.canonMu.Unlock()
+	delete(s.canonEpoch, sessionID)
 	_, err := s.db.Exec(`DELETE FROM canonical_events WHERE session_id=? AND ts >= ?`, sessionID, ts.UnixNano())
 	return err
 }
@@ -835,6 +915,7 @@ func (s *Store) DeleteCanonicalSession(sessionID string) error {
 	}
 	s.canonMu.Lock()
 	defer s.canonMu.Unlock()
+	delete(s.canonEpoch, sessionID)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

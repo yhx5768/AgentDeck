@@ -168,6 +168,9 @@ type Server struct {
 	replayMu    sync.Mutex
 	replayCache map[string]*replayCacheEntry
 	replayOrder []string
+	// Separate from the legacy native-file LRU. Only the last main agent's
+	// metadata stays resident; payloads are read per page.
+	mainReplay replayIndex
 	// canonMu serializes canonical materialization and segment mutations
 	// (switch / rollback) so replay and switching never interleave segment
 	// rewrites.
@@ -1825,7 +1828,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	if acceptsGzip(r) {
 		w.Header().Set("Content-Encoding", "gzip")
 		w.Header().Add("Vary", "Accept-Encoding")
-		gz := gzip.NewWriter(w)
+		gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
 		defer gz.Close()
 		w = &gzipResponseWriter{ResponseWriter: w, gz: gz}
 	}
@@ -1845,12 +1848,14 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// transcript (ts-ordered, deduped). Only the tail window is sent over SSE;
 	// older events load on demand via GET .../history. Without this, switching
 	// to a session with a huge transcript shipped tens of MB every time.
-	merged, err := s.replayEvents(sess)
+	view, err := s.replayForDisplay(r.Context(), sess)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	merged := view.events
 	start := replayWindowStart(merged, replayWindow)
+	tail := start
 	hotRounds := 0
 	// Main agent sessions can accumulate hundreds of rounds. The frontend only
 	// needs the recent working set on first open; older turns page in through
@@ -1871,7 +1876,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// seqs come from different namespaces and are NOT ts-monotonic), and the
 	// frontend dedups by seq, which requires monotonic seqs.
 	var sendSeq int64
-	send := func(ev *store.Event) bool {
+	send := func(ev *store.Event, flush bool) bool {
 		c := *ev
 		sendSeq++
 		c.Seq = sendSeq
@@ -1882,31 +1887,52 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("data: " + string(raw) + "\n\n")); err != nil {
 			return false
 		}
-		flusher.Flush()
+		if flush {
+			flusher.Flush()
+		}
 		return true
 	}
 
-	// Send only the tail window; older events page in via .../history.
-	for _, ev := range merged[start:] {
-		if !send(ev) {
+	// Compact main-agent clients only render the newest page. Keep a few
+	// more pages buffered for immediate scrolling. The remainder of the hot
+	// window contributes unread/task hints; /history supplies full details.
+	hotStart := start
+	var hints []replayHint
+	if view.epoch != 0 && hotRounds > 0 && tail-start > maxHistoryPage && r.URL.Query().Get("compact") == "1" {
+		start = tail - 3*replayWindow
+		hints, err = view.hotHints(r.Context(), s.st, id, hotStart, start)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
-	// Mark the end of the history replay: the frontend buffers replayed
-	// events and only renders the latest page once this marker arrives
-	// (everything after it is a live event, rendered immediately). The
-	// payload carries the window's absolute offset (start) and the full
-	// event count (total) so the frontend can show and page the remainder,
-	// plus the footer stats for the events it did not receive.
-	endMeta, _ := json.Marshal(map[string]any{
-		"start": start,
-		"total": len(merged),
-		"stats": computeReplayStats(merged[:start]),
-		// hot_rounds tells the client this replay used the main-agent round
-		// window (0 = the ordinary tail-event window).
+	// Flush the first frame promptly, then let gzip combine replay frames.
+	// A page bounds SQLite parameters and the number of live payloads.
+	for lo := start; lo < len(merged); lo += maxHistoryPage {
+		page, err := view.page(r.Context(), s.st, id, lo, min(lo+maxHistoryPage, len(merged)))
+		if err != nil {
+			if r.Context().Err() == nil {
+				log.Printf("replay page %s: %v", id, err)
+			}
+			return
+		}
+		for _, ev := range page {
+			if !send(ev, sendSeq == 0) {
+				return
+			}
+		}
+	}
+	meta := map[string]any{
+		"start": start, "total": len(merged),
+		"stats":      replayPrefixStats(merged[:start], hotStart),
 		"hot_rounds": hotRounds,
-	})
-	if !send(&store.Event{Kind: "replay_end", Ts: time.Now(), Data: endMeta}) {
+	}
+	if hotStart < start {
+		meta["hot_start"] = hotStart
+		meta["hot_hints"] = hints
+	}
+	endMeta, _ := json.Marshal(meta)
+	if !send(&store.Event{Kind: "replay_end", Ts: time.Now(), Data: endMeta}, true) {
 		return
 	}
 
@@ -1917,7 +1943,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case ev := <-ch:
-			if !send(ev) {
+			if !send(ev, true) {
 				return
 			}
 		case <-keepAlive.C:
@@ -1935,6 +1961,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 // pages in via handleSessionHistory. 50 matches the frontend's HISTORY_PAGE,
 // so one "load more" click fetches exactly the next page.
 const replayWindow = 50
+const maxHistoryPage = 500
 
 // replayWindowStart returns the index of the first event to send: the last n
 // events, extended backwards to the most recent user prompt so the frontend's
@@ -2269,16 +2296,16 @@ func (s *Server) handleSessionHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	before, _ := strconv.Atoi(r.URL.Query().Get("before"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > maxHistoryPage {
 		limit = replayWindow
 	}
-	merged, err := s.replayEvents(sess)
+	view, err := s.replayForDisplay(r.Context(), sess)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if before > len(merged) {
-		before = len(merged)
+	if before > len(view.events) {
+		before = len(view.events)
 	}
 	if before < 0 {
 		before = 0
@@ -2287,15 +2314,36 @@ func (s *Server) handleSessionHistory(w http.ResponseWriter, r *http.Request) {
 	if from < 0 {
 		from = 0
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"events": merged[from:before], "from": from})
+	page, err := view.page(r.Context(), s.st, id, from, before)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Add("Vary", "Accept-Encoding")
+	if acceptsGzip(r) {
+		w.Header().Set("Content-Encoding", "gzip")
+		gz, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+		defer gz.Close()
+		w = &gzipResponseWriter{ResponseWriter: w, gz: gz}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": page, "from": from})
 }
 
 // acceptsGzip reports whether the client advertised gzip support.
 func acceptsGzip(r *http.Request) bool {
 	for _, enc := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
-		if strings.EqualFold(strings.TrimSpace(strings.SplitN(enc, ";", 2)[0]), "gzip") {
-			return true
+		parts := strings.Split(enc, ";")
+		if !strings.EqualFold(strings.TrimSpace(parts[0]), "gzip") {
+			continue
 		}
+		for _, param := range parts[1:] {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				q, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+				return err == nil && q > 0
+			}
+		}
+		return true
 	}
 	return false
 }
@@ -2337,9 +2385,22 @@ type replayStats struct {
 // are the estimation fallback. The frontend adds these totals to what it tracks
 // for the window, so a huge session's footer still reflects the whole history.
 func computeReplayStats(events []*store.Event) replayStats {
+	return replayPrefixStats(events, len(events))
+}
+
+// Compact mode moves some previously client-counted events into the prefix.
+// Like trackStats in the browser, skip subagent frames in that portion and
+// restart the gap estimator where the original hot window began.
+func replayPrefixStats(events []*store.Event, hotStart int) replayStats {
 	var st replayStats
 	var prevTs int64
-	for _, e := range events {
+	for i, e := range events {
+		if i == hotStart {
+			prevTs = 0
+		}
+		if i >= hotStart && e.Stat != nil && e.Stat.Subagent {
+			continue
+		}
 		ts := e.Ts.UnixMilli()
 		if ts != 0 {
 			if st.FirstTs == 0 || ts < st.FirstTs {
@@ -2545,17 +2606,27 @@ func eventFingerprint(e *store.Event) string {
 	}
 	// content is normally an array of blocks, but some stacks write a plain
 	// string; decode it lazily so that shape does not fail the whole event.
-	var blocks []struct {
-		Type      string `json:"type"`
-		ID        string `json:"id"`
-		ToolUseID string `json:"tool_use_id"`
-	}
+	var blocks []fingerprintBlock
 	if d.Message != nil && len(d.Message.Content) > 0 {
 		_ = json.Unmarshal(d.Message.Content, &blocks)
 	}
-	switch d.Type {
+	var mid string
+	if d.Message != nil {
+		mid = d.Message.ID
+	}
+	return streamFingerprint(e.Ts, d.Type, d.Subtype, d.Session, d.Message != nil, mid, blocks)
+}
+
+type fingerprintBlock struct {
+	Type      string `json:"type"`
+	ID        string `json:"id"`
+	ToolUseID string `json:"tool_use_id"`
+}
+
+func streamFingerprint(ts time.Time, typ, subtype, session string, hasMessage bool, mid string, blocks []fingerprintBlock) string {
+	switch typ {
 	case "assistant":
-		if d.Message != nil {
+		if hasMessage {
 			// Include the block signature so split lines of one API step
 			// (thinking / tool_use blocks share a message id) survive dedup,
 			// while genuine duplicates (same id + same blocks) still collapse.
@@ -2563,20 +2634,20 @@ func eventFingerprint(e *store.Event) string {
 			for _, b := range blocks {
 				parts = append(parts, b.Type+":"+b.ID)
 			}
-			return "assistant|" + d.Message.ID + "|" + strings.Join(parts, ",")
+			return "assistant|" + mid + "|" + strings.Join(parts, ",")
 		}
 	case "user":
-		if d.Message != nil && len(blocks) > 0 {
+		if hasMessage && len(blocks) > 0 {
 			if id := blocks[0].ToolUseID; id != "" {
-				return "tool_result|" + id + "|" + e.Ts.Format(time.RFC3339Nano)
+				return "tool_result|" + id + "|" + ts.Format(time.RFC3339Nano)
 			}
 		}
 	case "system":
-		if d.Subtype == "init" && d.Session != "" {
-			return "init|" + d.Session
+		if subtype == "init" && session != "" {
+			return "init|" + session
 		}
 	}
-	return fallback
+	return "stream|" + ts.Format(time.RFC3339Nano)
 }
 
 // ---- claude history import ----

@@ -406,7 +406,7 @@ flowchart LR
   A2A <--> PA
 ```
 
-| Engine | Live channel | Session id | Replay source |
+| Engine | Live channel | Session id | Native history source |
 |---|---|---|---|
 | `claude` | one `claude -p --output-format stream-json --verbose [--resume <sid>] [--model <m>]` process per turn; prompt on stdin | uuid | `~/.claude/projects/**/<sid>.jsonl` |
 | `opencode` | a shared long-lived `opencode serve`: HTTP to create sessions / send prompts, `/event` SSE for events (**not** `opencode run`) | `ses_…` | `opencode export <sid>` |
@@ -416,7 +416,8 @@ flowchart LR
 
 The five engines all have different event formats, but each adapter converts them into the same canonical events before rendering, so tool cards, the trajectory view and replay/live consistency share one frontend implementation. `qoder` is a Claude Code fork: its event format and transcript layout match `claude` (history under `~/.qoder-cn`), so they share one adapter.
 
-- **Persistence boundary**: AgentDeck itself only writes three event kinds — `user`, `status`, `rewind`; assistant / tool / thinking stream events are not persisted and are re-parsed live from each engine's own transcript on every SSE connection. There is exactly one authoritative copy of history (on the CLI side), so a restart loses nothing and two records can never disagree. Replay sends a tail window; older events are paged in. Main agent sessions are additionally layered hot/cold by the last N rounds (`main_agent.history_rounds`, default 100; display only, nothing is deleted). claude/qoder transcripts are parsed **incrementally by byte offset**: an append-only turn reads only the new bytes, a smaller / rotated / rewritten file falls back to a full parse, and the first open after a restart does a full parse — so a daily refresh no longer rescans hundreds of MB.
+- **Replay sources**: After history conversion, AgentDeck merges control events (prompts, status, rewind, etc.) with conversation events from `canonical-events.db`. Streaming deltas remain live-only. Native transcripts are still used for resume, legacy imports, and fallback when no converted events are available.
+- **Long main-agent sessions**: The hot window covers the last `main_agent.history_rounds` rounds (default 100). For large windows, chat fetches the latest page including the most recent prompt, a few look-ahead pages and the data needed for totals, unread jumps and tasks. Load more or open Trajectory to retrieve earlier bodies. An in-memory index is built on first use, extended on append and invalidated on rewind. This does not truncate history or alter the model context.
 - **Continuation**: claude / qoder capture the session id from `system/init` on the first turn and then use `--resume`; opencode gets a `ses_…` at creation and sends the current model / variant in every prompt body; mcode uses `--session`; codex uses `exec resume`.
 - **Stop**: claude / qoder / mcode / codex kill the current process group (`Setpgid` at spawn, killing the whole tree); opencode calls the serve `interrupt` endpoint.
 - **Turn boundary**: the first four end with the child process or `result` / `turn.completed`; opencode is a shared long-lived process and closes turns on `/event`'s `session.status` (busy → idle), with a timed re-check as a backstop.
