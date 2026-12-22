@@ -57,6 +57,11 @@ func TestEmitPersistsDurableStreamOnly(t *testing.T) {
 	m.emit("s1", "stream", assistant)
 	m.emit("s1", "stream", map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta"}})
 	m.emit("s1", "stream", map[string]any{"type": "oc_text_delta", "delta": "h"})
+	m.emit("s1", "stream", map[string]any{"type": "pi_stream_start", "streamID": "p1"})
+	m.emit("s1", "stream", map[string]any{"type": "pi_text_delta", "streamID": "p1", "index": 0, "delta": "p"})
+	m.emit("s1", "stream", map[string]any{"type": "pi_thinking_delta", "streamID": "p1", "index": 0, "delta": "t"})
+	m.emit("s1", "stream", map[string]any{"type": "pi_stream_complete", "streamID": "p1"})
+	m.emit("s1", "stream", map[string]any{"type": "pi_summary", "subtype": "compaction", "summary": "早期摘要", "tokensBefore": 42000})
 	m.emit("s1", "stream", map[string]any{
 		"type":    "user",
 		"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "content": "ok"}}},
@@ -65,15 +70,18 @@ func TestEmitPersistsDurableStreamOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("canonical events = %d, want 2 (assistant + user)", len(got))
+	if len(got) != 3 {
+		t.Fatalf("canonical events = %d, want 3 (assistant + pi_summary + user)", len(got))
 	}
 	if !strings.Contains(string(got[0].Data), "hello") {
 		t.Fatalf("first event = %s", got[0].Data)
 	}
 	var d map[string]any
-	if err := json.Unmarshal(got[1].Data, &d); err != nil || d["type"] != "user" {
+	if err := json.Unmarshal(got[1].Data, &d); err != nil || d["type"] != "pi_summary" {
 		t.Fatalf("second event = %s", got[1].Data)
+	}
+	if err := json.Unmarshal(got[2].Data, &d); err != nil || d["type"] != "user" {
+		t.Fatalf("third event = %s", got[2].Data)
 	}
 	// Transient event still reaches subscribers live.
 	ch, unsub := m.Subscribe("s1")

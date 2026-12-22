@@ -433,6 +433,9 @@
             </div>
             <div class="ns-toolbar-right">
               <select id="ns-cli" class="pill-select"></select>
+              <!-- 与主 composer 复用同一套「provider · 模型 · 推理」组合触发器：
+                   下面三个原生 select 保留在 DOM 里做状态源（CSS 隐藏），菜单改值后
+                   dispatch change，既有 refreshNsEffort / nsSend 等逻辑不变。 -->
               <select id="ns-provider" class="pill-select"></select>
               <select id="ns-model" class="pill-select"></select>
               <select id="ns-effort" class="pill-select" title="推理等级">
@@ -443,6 +446,19 @@
                 <option value="xhigh">xhigh</option>
                 <option value="max">max</option>
               </select>
+              <div id="ns-model-combo" class="model-combo">
+                <button id="ns-model-trigger" class="model-combo-trigger" type="button"
+                        aria-haspopup="menu" aria-expanded="false" aria-label="Provider、模型与推理档位">
+                  <span class="mc-prov"></span>
+                  <span class="mc-sep" aria-hidden="true">·</span>
+                  <span class="mc-name"></span>
+                  <span class="mc-eff"></span>
+                  <svg class="mc-chev" width="14" height="14" viewBox="0 0 24 24" fill="none"
+                       stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+                       aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                </button>
+                <div id="ns-model-menu" class="model-combo-menu hidden" role="menu" aria-label="Provider、模型与推理档位"></div>
+              </div>
               <button id="ns-send" class="round-send-btn" title="发送"><i data-lucide="arrow-up"></i></button>
             </div>
           </div>
@@ -723,6 +739,7 @@
   <div class="menu-divider"></div>
   <button data-action="rename"><i data-lucide="pencil"></i>重命名</button>
   <button data-action="fork"><i data-lucide="git-fork"></i>分叉会话</button>
+  <button data-action="branches" class="hidden"><i data-lucide="git-branch"></i>Pi 分支…</button>
   <button data-action="archive"><i data-lucide="archive"></i>归档</button>
   <button data-action="delete" class="danger"><i data-lucide="trash-2"></i>删除</button>
 </div>
@@ -783,6 +800,21 @@
     <div class="modal-actions">
       <button class="ghost-btn" data-close>取消</button>
       <button class="primary-btn" id="rename-submit">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Pi 会话树分支：列出/切换 Pi transcript 里的各个分支（只改 active leaf 与回放） -->
+<div id="modal-pi-tree" class="modal hidden">
+  <div class="modal-card wide pi-tree-card">
+    <h3>Pi 会话分支</h3>
+    <div class="settings-note">下列是 Pi 会话树里的分支。切换会更新本会话的回放，并让下一轮从所选分支继续；旧分支仍保留在 Pi transcript 中，可随时切回。</div>
+    <div id="pi-tree-status" class="pi-tree-status"></div>
+    <div id="pi-tree-list" class="pi-tree-list"></div>
+    <div class="modal-actions">
+      <button class="ghost-btn" id="pi-tree-refresh" type="button">刷新</button>
+      <span class="role-prompt-spacer"></span>
+      <button class="ghost-btn" data-close type="button">关闭</button>
     </div>
   </div>
 </div>
@@ -1000,6 +1032,7 @@
       <button class="import-tab hidden" data-kind="qoder">qoder</button>
       <button class="import-tab hidden" data-kind="codex">codex</button>
       <button class="import-tab hidden" data-kind="dsh">dsh</button>
+      <button class="import-tab hidden" data-kind="pi">pi</button>
     </div>
     <div class="import-hint" id="import-hint"></div>
     <div class="import-filter">
@@ -1140,6 +1173,12 @@
         <div class="settings-sub settings-worker-status hidden" id="ma-worker-status"></div>
       </div>
       <button id="ma-worker-save" class="ghost-btn" type="button">保存</button>
+    </div>
+    <div class="settings-row">
+      <div class="settings-text">
+        <div class="settings-label">Pi 登录状态</div>
+        <div class="settings-sub" id="pi-auth-status">打开设置时检测…</div>
+      </div>
     </div>
     <div class="settings-row">
       <div class="settings-text">

@@ -50,11 +50,11 @@ AgentDeck 是一个跑在本机或远程服务器上的单文件 Go 服务：它
 
 典型用法：在远程开发机、跳板机或容器里跑 AgentDeck，笔记本和手机打开浏览器继续跟进；同一台机器上并行维护多个项目的会话；或者让一个主 Agent 统一派工、worker 各自干活并回报验收。
 
-### 六个引擎，一套界面
+### 七个引擎，一套界面
 
-`config.yaml` 里 cli / provider 的 `kind` 决定会话用哪个引擎：`claude`（缺省，Claude Code 及同协议的厂商封装）、`opencode`、`mcode`（MiniMax Code）、`qoder`（Qoder CLI CN）、`codex`（Codex CLI 及同协议的厂商封装）、`dsh`（DeepSeek Harness）。会话绑定单一引擎，创建时 cli 与 provider 的 kind 必须一致；之后换模型、档位、权限模式都不丢上下文，只是不跨引擎迁移。
+`config.yaml` 里 cli / provider 的 `kind` 决定会话用哪个引擎：`claude`（缺省，Claude Code 及同协议的厂商封装）、`opencode`、`mcode`（MiniMax Code）、`qoder`（Qoder CLI CN）、`codex`（Codex CLI 及同协议的厂商封装）、`dsh`（DeepSeek Harness）、`pi`（Pi coding agent）。会话绑定单一引擎，创建时 cli 与 provider 的 kind 必须一致；之后换模型、档位、权限模式都不丢上下文，只是不跨引擎迁移。
 
-opencode / mcode / qoder / codex 四个引擎的模型清单由各 CLI 自己提供，配置里留空才是对的：opencode 读 `opencode models`（登录过的 provider 还会被自动发现），mcode 读它自己的运行时配置，qoder 读 `qoderclicn --list-models`，codex 优先读账号级 live `debug models`（失败时回退离线 `--bundled`），封装版则读它自己的 wrapper 模型目录。写死模型名一定会过期。**dsh 例外**：它没有列模型的 CLI 面，`models` 在 config 里静态声明（DeepSeek 官方目录：`deepseek-v4-pro` / `deepseek-v4-flash` / `deepseek-flash`）。
+opencode / mcode / qoder / codex / pi 五个引擎的模型清单由各 CLI 自己提供，配置里留空才是对的：opencode 读 `opencode models`（登录过的 provider 还会被自动发现），mcode 读它自己的运行时配置，qoder 读 `qoderclicn --list-models`，codex 优先读账号级 live `debug models`（失败时回退离线 `--bundled`），封装版则读它自己的 wrapper 模型目录，pi 读 `pi --offline --list-models`（每个模型的 thinking / images 能力也在里面；登录过的 provider 同样会自动发现为 `pi-<id>`）。写死模型名一定会过期。**dsh 例外**：它没有列模型的 CLI 面，`models` 在 config 里静态声明（DeepSeek 官方目录：`deepseek-v4-pro` / `deepseek-v4-flash` / `deepseek-flash`）。
 
 各引擎的实况通道与历史来源见 [工作原理](#工作原理)。
 
@@ -110,13 +110,13 @@ flowchart TB
 - **工具卡片**：Bash 终端视图、Read/Write/Edit 的 diff、TodoWrite 检查清单、thinking 折叠块、子代理折叠卡片。
 - **轨迹视图**：把同一份事件流投影成按轮分组的台账，按角色筛选、关键词搜索，点开单条看 summary / preview / raw 三档。
 - **工作区面板（多标签页 / 分屏）**：右侧统一面板，右上角只留「搜索 / 工作区」两个图标（浏览器入口收进面板）。默认空态是开始页（工作区文件 / 新建终端 / 浏览器三个入口），**点 `+` 也回到同一个开始页**，选卡片后开始页被对应标签替换；文件树入口本身不算内容（关掉它或只剩它时回到开始页），文件 / 终端 / 浏览器标签都可新建、切换、关闭。右上角支持**左右分屏**（两栏各有自己的标签组，终端进程不重启，分屏状态按会话记住）和**全屏**；手机/平板的终端底部还有一排**特殊键**（Esc / Tab / Ctrl / Alt / 方向键 / Home / End / PgUp / PgDn / 常用符号，Ctrl/Alt 可粘滞），按输入能力自动显示、桌面不出现。文件标签各自记住预览位置，终端在刷新和切会话后能接回同一个 shell。路径严格限制在**当前会话的工作区**内。
-- **使用统计**：六个引擎的会话合并计数，8 个指标 + GitHub 式热力图，增量缓存。
+- **使用统计**：七个引擎的会话合并计数，8 个指标 + GitHub 式热力图，增量缓存。
 
 ### 回滚、分叉、回到 TUI
 
 每条带文件 checkpoint 的用户消息都能 ⏪ 回滚。claude 先 `--rewind-files` 恢复文件、删除期间新建的文件，再截断 transcript 与事件日志，消息文本回填输入框；opencode 走它自己的 `revert/stage` + `commit`。Bash 改的文件不在 checkpoint 内——这一点不打算假装能兜住。
 
-claude / qoder 还能把当前 transcript 复制成新会话，codex 则走它自己的 `codex exec fork <thread-id>`，都能从同一上下文另开一条分支。每个会话都保留引擎自己的 session id，点「resume」复制命令就能回到 TUI 继续，Web 里做的一切状态都在：claude/qoder 带 `--model` 与档位，opencode 是 `-s <sid>`，mcode 是 `--session <mvs_…>`，codex 是 `resume <sid>`，dsh 是 `--session-id <sid>`。
+claude / qoder 还能把当前 transcript 复制成新会话，codex 则走它自己的 `codex exec fork <thread-id>`，pi 走 Pi 的 session-format fork（新 JSONL + `parentSession`），都能从同一上下文另开一条分支；pi 会话还可从会话菜单「Pi 分支…」查看 `/tree` 产生的多条分支并切换 active branch（只追加隐藏 leaf 标记，旧分支保留可随时切回）。每个会话都保留引擎自己的 session id，点「resume」复制命令就能回到 TUI 继续，Web 里做的一切状态都在：claude/qoder 带 `--model` 与档位，opencode 是 `-s <sid>`，mcode 是 `--session <mvs_…>`，codex 是 `resume <sid>`，dsh 是 `--session-id <sid>`，pi 是 `--session-id <sid>`。
 
 ### 输出：HTML 图表、Mermaid 与产物
 
@@ -180,8 +180,8 @@ claude / qoder 还能把当前 transcript 复制成新会话，codex 则走它�
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="docs/images/readme/en/readme-stats.png"><img src="docs/images/readme/en/readme-stats.png" alt="六引擎合并的使用统计"></a><br>
-      <sub><b>统计</b> · 六引擎合并计数，按日按模型看 tokens</sub>
+      <a href="docs/images/readme/en/readme-stats.png"><img src="docs/images/readme/en/readme-stats.png" alt="七引擎合并的使用统计"></a><br>
+      <sub><b>统计</b> · 七引擎合并计数，按日按模型看 tokens</sub>
     </td>
     <td width="50%" align="center">
       <a href="docs/images/readme/en/readme-trajectory.png"><img src="docs/images/readme/en/readme-trajectory.png" alt="轨迹视图按轮分组的台账"></a><br>
@@ -300,7 +300,7 @@ providers:
 其余引擎的 cli 片段：
 
 <details>
-<summary>展开 mcode / qoder / codex / dsh</summary>
+<summary>展开 mcode / qoder / codex / dsh / pi</summary>
 
 ```yaml
 clis:
@@ -340,6 +340,13 @@ clis:
     permission_mode: "default"   # default → workspace-write；bypassPermissions → danger-full-access
     args: []
     env: {}
+
+  - name: "pi"
+    kind: "pi"                   # Pi coding agent（pi --mode json，prompt 走 stdin）
+    path: "/abs/path/to/pi"      # 官方安装脚本装到 ~/.local/bin 或 ~/bin
+    permission_mode: "bypassPermissions"  # plan/readOnly 只开放 read/grep/find/ls
+    args: []
+    env: {}
 ```
 
 ```yaml
@@ -363,6 +370,15 @@ providers:
         input: [text]
       - name: "deepseek-flash"
         input: [text]
+
+  # pi：凭据走 pi 自己的 ~/.pi/agent/auth.json（/login 或 pi auth login）。
+  # AgentDeck 的 provider 名是全局的；与已有 opencode provider 重名时用
+  # provider_id 指向 pi 自己的 provider id。models 留空 = CLI 动态目录。
+  - name: "pi-opencode-go"
+    kind: "pi"
+    provider_id: "opencode-go"
+    env: {}
+    models: []
 ```
 
 </details>
@@ -436,7 +452,7 @@ flowchart LR
 | `qoder` | `qoderclicn -p --output-format stream-json [--resume <sid>] [--model <m>] [--reasoning-effort <l>]`（没有 `--verbose`） | uuid | `~/.qoder-cn/projects/**/<sid>.jsonl` |
 | `codex` | `codex exec --json [resume <sid>] [-m <m>] [-c model_reasoning_effort=<l>]`，prompt 走 stdin | thread uuid | `$CODEX_HOME/sessions/**/rollout-*-<sid>.jsonl` |
 
-五个引擎的事件格式各不相同，但都经各自的适配层转成同一套 canonical 事件再渲染，所以工具卡片、轨迹视图、回放与实时的一致性在前端是共用一套逻辑。`qoder` 是 Claude Code 的 fork，事件格式与 transcript 布局都与 `claude` 同构（历史放在 `~/.qoder-cn` 下），因此两者共用适配层。
+各引擎的事件格式各不相同，但都经各自的适配层转成同一套 canonical 事件再渲染，所以工具卡片、轨迹视图、回放与实时的一致性在前端是共用一套逻辑。`qoder` 是 Claude Code 的 fork，事件格式与 transcript 布局都与 `claude` 同构（历史放在 `~/.qoder-cn` 下），因此两者共用适配层。`pi` 的 `pi --mode json` 事件流与 `~/.pi/agent/sessions` JSONL 由 `internal/pihist` 统一适配，MCP 通过每轮生成的 Pi 扩展注册。
 
 - **持久化边界**：AgentDeck 自己只落盘 `user`、`status`、`rewind` 三类事件；assistant / tool / thinking 等 stream 事件不落盘，每次 SSE 连接时从各引擎自己的 transcript 现场解析后合并回放。历史只有一份权威副本（在 CLI 那边），服务重启不丢，也不会出现两份互相打架的记录。回放只发尾部窗口，更早的事件按页拉；主 Agent 会话默认再按「最近 N 轮」冷热分层（只影响展示，不删历史）。claude/qoder 的 transcript 由服务端**按字节 offset 增量解析**：每轮只追加时只读新增字节，文件变小/轮转/重写时全量回退，进程重启后第一次打开走全量回退——所以日常刷新不再每次重扫几百 MB 的 transcript。
 - **续接**：claude / qoder 首轮从 `system/init` 捕获 session id，之后 `--resume`；opencode 建会话时拿到 `ses_…`，每轮在 prompt body 里带上当前 model / variant；mcode 用 `--session`；codex 用 `exec resume`。
@@ -486,7 +502,7 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | 五引擎 | cli/provider 的 `kind` 选 `claude`（缺省）、`opencode`、`mcode`、`qoder` 或 `codex`，同一套界面里管理不同引擎的会话。会话绑定单一引擎，创建/修改/导入时 cli 与 provider 的 kind 必须一致。 |
 | 多 CLI / Provider / Model | 配置文件定义多个 CLI 与 API 后端；会话内一键热切换 CLI、Provider、Model、权限模式与推理档位（opencode 的对应概念是 variant）。opencode / mcode / qoder / codex 的模型清单由各自 CLI 动态提供；opencode 里登录的 provider 还会被自动发现。 |
 | Personal Agent | 设置 → 界面形态切到 Personal Agent：左栏主 Agent 头像 + worker，中栏需要你队列 / 主 Agent 会话 / 任务看板，右栏卡片优先详情与常驻 composer。权限门 / 提问 / 待人工 / 待验收统一成队列，worker 回报与看板工具调用自动折叠。 |
-| 多 CLI 协作与 A2A | 五个引擎都能当主 Agent 或 worker，可以混用；`POST /api/a2a/send` 引擎中立，接收方不需要常驻。agentdeck MCP 给所有引擎注入 `send_message`、`new_session`、`read_session_messages`、`search_messages` 与看板工具；A2A 在对话流和轨迹里归入 A2A 角色。 |
+| 多 CLI 协作与 A2A | 七个引擎都能当主 Agent 或 worker，可以混用；`POST /api/a2a/send` 引擎中立，接收方不需要常驻。agentdeck MCP 给所有引擎注入 `send_message`、`new_session`、`read_session_messages`、`search_messages` 与看板工具；A2A 在对话流和轨迹里归入 A2A 角色。 |
 | 导入已有会话 | 扫描各引擎自己的历史目录（`~/.claude/projects`、`~/.qoder-cn/projects`、opencode / mcode 的会话库、codex 的 rollout 目录），把本地历史会话一键接进 Web UI 继续聊。 |
 | 回滚（rewind） | 每条带文件 checkpoint 的用户消息可 ⏪ 回滚。claude：CLI 恢复 Write/Edit 改过的文件、删除期间新建的文件，对话与 transcript 一并截断，消息文本回填输入框。opencode：走它自己的 revert 快照。Bash 改的文件不在 checkpoint 内。其余引擎隐藏入口。 |
 | 流式实时对话 | SSE 推送，Markdown 渲染、代码高亮、工具调用折叠块、token 与花费统计、排队与停止。开 `partial_messages` 后支持打字机式逐 token 增量渲染。会话信息条显示轮数、步数、累计耗时与最近一轮 tok/s。 |
@@ -498,10 +514,10 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | 定时任务 | Personal Agent 左栏「定时任务」：用一句自然语言（规则解析，或能读 memory/tracking 的 AI 解析）或 cron 表达式创建，到点把 prompt 作为 A2A 消息投给指定会话；支持启停、立即执行、编辑、删除、一次性任务，以及按 workspace 只读查看 / 一键导入 Claude Code harness（`.claude/scheduled_tasks.json`）里的任务（多工作目录扫描、按路径+id 去重）。调度器是 AgentDeck 进程内置的 Go 实现，**不依赖系统 crontab**，Windows / macOS / Linux 通用。 |
 | 工具调用可视化 | Bash 终端视图、Read/Write/Edit diff、TodoWrite 检查清单、thinking 折叠块、子代理折叠卡片。 |
 | HTML / Mermaid 可视化 | `html` 围栏点「渲染」成沙箱 iframe，`mermaid` 围栏画成图并跟随深浅主题。iframe 不给 `allow-same-origin`，页面完全自包含。完整报告优先发布成产物，聊天里只回链接与结论。 |
-| 会话分叉 | claude / qoder 可把当前 transcript 复制成新会话，codex 走官方 `codex exec fork`；从同一上下文另开一条分支（不动原会话）。 |
+| 会话分叉 | claude / qoder 可把当前 transcript 复制成新会话，codex 走官方 `codex exec fork`，pi 走 Pi session-format fork；从同一上下文另开一条分支（不动原会话）。pi 会话还可在会话菜单「Pi 分支…」里查看并切换 `/tree` 的多条分支。 |
 | 轨迹视图 | 会话内「轨迹」tab 把同一份事件流投影成按轮分组的台账：折叠/展开轮次、按角色筛选、关键词搜索，点开单条记录看 summary / preview / raw 三档详情。 |
 | 历史检索（主 Agent） | 长会话默认只加载最近 N 轮（`main_agent.history_rounds`，缺省 100），更早的按「加载更多」从归档翻页；本地 SQLite FTS5 全文索引（BM25，无模型/embedding 依赖）支持按角色、时间范围检索 user/assistant/peer 文本与工具名/命令摘要，结果带 snippet/轮次并可跳转定位。索引可随时删了重建，也可由主 Agent 通过 `search_session_history` MCP 工具查询。 |
-| 使用统计 | 五个引擎的会话合并计数（页面上标出各自的会话数）：8 个指标 + GitHub 式热力图，按日按模型看 tokens 构成。增量缓存——首次全量扫描较慢，之后秒回。qoder 的 `usage` 不上报 token（计费走 credits），所以它的 token 类指标无意义，消息数/工具数/活跃天数仍准。 |
+| 使用统计 | 七个引擎的会话合并计数（页面上标出各自的会话数）：8 个指标 + GitHub 式热力图，按日按模型看 tokens 构成。增量缓存——首次全量扫描较慢，之后秒回。qoder 的 `usage` 不上报 token（计费走 credits），所以它的 token 类指标无意义，消息数/工具数/活跃天数仍准。 |
 | 本地文件与图片预览 | 点击消息里的本地文件链接（如 `/path/to/file.md:12`）直接开右侧工作区面板并定位到那一行（工作区外退回旧的预览浮层）。模型回复里的 `![](/abs/path.png)` 经 `/api/image` 代理显示，同样限制在会话工作区内。 |
 | 工作区面板 | 右侧统一面板，多标签页 + 左右分屏 + 全屏。默认空态是开始页（工作区文件 / 新建终端 / 浏览器三个入口），点右上角 `+` 也回到同一个开始页，选卡片后开始页被对应标签替换；文件树入口本身可关闭，只剩它时回到开始页；右上角聊天栏只保留搜索与工作区两个图标。文件树 + 文件预览（Markdown、代码高亮、图片，带面包屑与「显示更改 / 查看源代码 / 刷新 / 用系统默认程序打开」）、终端（每标签一个 PTY，跑在会话工作区里；刷新 / 切会话后能接回原来的 shell 与输出；手机/平板上底部自带一排特殊键——Esc / Tab / Ctrl / Alt / 方向键 / Home / End / PgUp / PgDn / 常用符号，Ctrl/Alt 可粘滞，按输入能力自动显示、桌面不出现）、浏览器实时画面。分屏后两栏各有自己的标签组（终端独立、进程不重启，文件/浏览器视图跟随当前栏），分屏状态按会话记住。文件树懒加载、可筛选、可只看有改动的文件；标签可新建、切换、关闭。全部文件路径严格限制在当前会话的工作区内。 |
 | 全局待办备忘 | 与单个会话无关的 checklist，存在服务端 `data/notes.json`，换设备 / 重启都不丢。 |
@@ -541,8 +557,11 @@ Claude Code 的 `~/.claude/settings.json` 的 `env` 段会覆盖进程继承的�
 | POST | `/api/schedules/preview` | 校验 cron 并返回下次执行时间 `{cron}` |
 | POST | `/api/schedules/parse` | 自然语言 → cron 候选 `{text}`（规则解析） |
 | POST | `/api/schedules/parse-ai` | 自然语言 → AI 解析建议 `{text}`（一次性只读 agent，失败回退规则） |
-| POST | `/api/sessions/{id}/fork` | 分叉会话（claude / qoder / codex） |
+| POST | `/api/sessions/{id}/fork` | 分叉会话（claude / qoder / codex / pi） |
+| GET | `/api/sessions/{id}/pi-tree` | Pi 会话树分支列表（active leaf / 各分支标题、预览、消息数） |
+| POST | `/api/sessions/{id}/pi-tree/switch` | 切换 Pi 会话 active 分支 `{leaf}`（追加隐形 custom leaf，重建本段回放） |
 | POST | `/api/sessions/{id}/rewind` | 回滚到某条用户消息 `{checkpoint}`（claude / opencode） |
+| GET | `/api/pi-models` / `/api/pi-auth` / `/api/pi-sessions` / `/api/pi-sessions/preview` | pi 动态模型目录（stale-while-revalidate）/ 登录状态检查 / 导入列表 / 预览（`?cli=&provider=` / `?cli=&cwd=`） |
 | POST | `/api/sessions/{id}/permissions/request` | 审批 helper 上报工具调用（阻塞等决策） |
 | POST | `/api/sessions/{id}/permissions/{pid}` | 审批决策 `{behavior: allow\|allow_tool_session\|deny, message?}` |
 | GET | `/api/sessions/{id}/permissions/pending` | 未决审批列表（重连补卡） |
@@ -618,7 +637,7 @@ ssh user@remote 'GATEWAY_TOKEN=xxx ./agentdeck'
 <details>
 <summary>需要先装哪些 CLI？</summary>
 
-至少一个受支持的 CLI（claude / opencode / mcode / qoder / codex），AgentDeck 是这些 CLI 的控制层，不代替它们，也不需要额外的运行时。装几个就能用几个引擎，`config.yaml` 里没声明的不会出现在下拉里。
+至少一个受支持的 CLI（claude / opencode / mcode / qoder / codex / dsh / pi），AgentDeck 是这些 CLI 的控制层，不代替它们，也不需要额外的运行时。装几个就能用几个引擎，`config.yaml` 里没声明的不会出现在下拉里。
 
 </details>
 
@@ -639,7 +658,7 @@ ssh user@remote 'GATEWAY_TOKEN=xxx ./agentdeck'
 <details>
 <summary>主 Agent 和 worker 必须用同一个引擎吗？</summary>
 
-不必。A2A 是引擎中立的：地址名与投递走 `/api/a2a/send`，接收方不需要常驻，也不依赖 claude 的 `SendMessage`。独有能力分别是：常驻进程与原生 peer 消息只属于 claude；文件 checkpoint 回滚是 claude / opencode；分叉是 claude / qoder / codex。
+不必。A2A 是引擎中立的：地址名与投递走 `/api/a2a/send`，接收方不需要常驻，也不依赖 claude 的 `SendMessage`。独有能力分别是：常驻进程与原生 peer 消息只属于 claude；文件 checkpoint 回滚是 claude / opencode；分叉是 claude / qoder / codex / pi；pi 不支持 rewind / 常驻，但支持内嵌图片、MCP（agentdeck / browser）与角色提示。
 
 </details>
 

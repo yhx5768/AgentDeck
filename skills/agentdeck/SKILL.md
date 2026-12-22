@@ -6,7 +6,7 @@ description: 在本机的 AgentDeck（cc-webui）Web 控制台上管理会话—
 # AgentDeck Skill
 
 AgentDeck（内部标识 `cc-webui`）是本机的一个 Web 控制台，把 claude / opencode / mcode / qoder /
-codex 五个编码 CLI 统一成浏览器里的会话列表。本 skill 让**任意 Agent** 通过它的 HTTP API
+codex / dsh / pi 七个编码 CLI 统一成浏览器里的会话列表。本 skill 让**任意 Agent** 通过它的 HTTP API
 直接建会话、发消息、读结果——建出来的会话会出现在前端侧栏里，用户能实时看到。
 
 配套脚本：`scripts/agentdeck.py`（只用 Python 3 标准库，无需安装依赖）。
@@ -69,7 +69,7 @@ $AD run --name "查 500" --cli claude --cwd ~/Projects/my-app \
 | `profiles` / `config` | 原始配置视图 |
 
 **模型清单是动态的，不要凭记忆写模型名。** claude 从 `config.yaml` 读；
-opencode / mcode / qoder / codex 由各自 CLI 在运行时给出，`--fresh` 才强制刷新。
+opencode / mcode / qoder / codex / pi 由各自 CLI 在运行时给出，`--fresh` 才强制刷新。
 `models` 的输出里 `efforts` 列就是该模型支持的档位。
 
 ### 会话
@@ -87,14 +87,14 @@ opencode / mcode / qoder / codex 由各自 CLI 在运行时给出，`--fresh` �
 | `tail ID [--timeout S] [--follow]` | 跟随 SSE 事件流（默认本轮结束即退出） |
 | `stop ID` | 停止当前轮次 |
 | `goal ID TEXT [--max-turns N] [--max-hours H]` / `ungoal ID` | 自动续跑目标 |
-| `fork ID [--name N]` | 分叉（claude / qoder / codex） |
+| `fork ID [--name N]` | 分叉（claude / qoder / codex / pi） |
 | `rewind ID --checkpoint UUID` | 回滚（claude / opencode） |
 | `pending ID` / `answer ID PID --behavior allow\|deny [--message M]` | 看待回答的提问/审批卡并回复 |
 | `rm ID` | 删除 |
 | `upload ID PATH` | 上传附件，打印落盘路径 |
 
 `send` / `reply` / `run` 还可以带 `--file PATH`（作为附件上传）和 `--image PATH`
-（内嵌图片，**mcode / codex 不支持**，会被服务端 400）。文本可以用位置参数、
+（内嵌图片；mcode / codex / dsh 不支持、服务端 400，claude / qoder / opencode / pi 支持）。文本可以用位置参数、
 `--text`，或 `-` 从 stdin 读。
 
 ### 会话角色提示（role prompt）
@@ -109,7 +109,7 @@ $AD new --name "评审员" --cli claude --cwd ~/Projects/app \
         --role-prompt "你是代码评审员：只读代码、给评审意见，不要改文件。"
 ```
 
-- **引擎差异**：claude / qoder / mcode 走 `--append-system-prompt`，与界面自带的
+- **引擎差异**：claude / qoder / mcode / pi 走 `--append-system-prompt`，与界面自带的
   HTML 渲染提示合并成**一个**参数；codex 走 `-c instructions=`，同样合并。
   **opencode 暂不支持**（没有 append 语义，v1 prompt 的 `system` 是覆盖而非追加）：
   值会存下来，但不会注入。
@@ -132,7 +132,7 @@ $AD new --name "评审员" --cli claude --cwd ~/Projects/app \
 $AD history --engine claude --prefix 5c1b          # 列出本机历史会话
 $AD import --session-id <id> --cwd ~/Projects/app  # 导入
 ```
-`--engine` 取 `claude|opencode|mcode|qoder|codex`；opencode/mcode/codex 需要 `--cli`
+`--engine` 取 `claude|opencode|mcode|qoder|codex|dsh|pi`；opencode/mcode/codex/dsh/pi 需要 `--cli`
 （不给就自动挑该 kind 的第一个 cli）。**mcode 的 `--cwd` 是必填**（它不记录工作区）。
 
 ### 群聊（多 agent 并行编排）
@@ -155,15 +155,22 @@ $AD group-get <gid>                       # 成员 id 在这里；改档用 grou
 
 ## 引擎差异（会踩的坑）
 
-- **会话绑定单一引擎**：cli 与 provider 的 `kind` 必须一致（`claude`/`opencode`/`mcode`/`qoder`/`codex`），
+- **会话绑定单一引擎**：cli 与 provider 的 `kind` 必须一致（`claude`/`opencode`/`mcode`/`qoder`/`codex`/`dsh`/`pi`），
   不一致服务端直接 400 `engine mismatch`。`providers --cli X` 已经按引擎过滤过。
 - **档位语义随引擎变**：claude 是 `--effort`（low/medium/high/xhigh/max）；qoder 是
   `--reasoning-effort`（auto/none/low/…/ultracode）；opencode 是 `--variant`，**每个模型的键都不同**
-  （有的只有 `max`，有的 `none/thinking`，有的干脆没有）；mcode/codex 的档位也逐模型不同。
+  （有的只有 `max`，有的 `none/thinking`，有的干脆没有）；mcode/codex/pi 的档位也逐模型不同。
   先 `$AD efforts --cli C --provider P --model M` 问，别猜。留空 = 继承配置。
 - **常驻 / peer 消息（`--resident` / `--peer-name`）只有 claude 支持**，别的引擎 400。
-- **内嵌图片**只有 claude / qoder / opencode 支持；mcode / codex 只能走 `--file` 附件。
-- **fork** 支持 claude / qoder / codex；**rewind** 只有 claude / opencode。
+- **内嵌图片**只有 claude / qoder / opencode / pi 支持；mcode / codex / dsh 只能走 `--file` 附件。
+- **fork** 支持 claude / qoder / codex / pi；**rewind** 只有 claude / opencode。
+- **pi 的 provider 名**在 AgentDeck 里全局唯一，可能与 pi 自己的 provider id 不同（例如
+  `pi-opencode-go` → pi 的 `opencode-go`，由 config.yaml 的 `provider_id` 映射）；`pi` 登录的
+  provider 也会被自动发现为 `pi-<provider_id>`。模型名照 `/api/pi-models` 返回的 id 填即可，
+  别自己拼 provider 前缀；登录状态见设置「Pi 登录状态」或 `pi auth check --provider <id> --json`。
+- **pi 的 `/tree` 分支**可在 Web 会话菜单「Pi 分支…」查看/切换，接口是
+  `GET /api/sessions/{id}/pi-tree`（返回分支列表与 active_leaf）和
+  `POST /api/sessions/{id}/pi-tree/switch {leaf}`（追加隐藏 `custom` leaf 标记并重建回放，旧分支保留可切回）。
 - 改 `--cli`/`--provider` 而没给新 `--model` 时，旧 model 会退回新 provider 的默认模型。
 
 ## 典型工作流

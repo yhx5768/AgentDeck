@@ -34,6 +34,7 @@ import (
 	"cc-webui/internal/histindex"
 	"cc-webui/internal/mcodehist"
 	"cc-webui/internal/opencodehist"
+	"cc-webui/internal/pihist"
 	"cc-webui/internal/runner"
 	"cc-webui/internal/schedule"
 	"cc-webui/internal/store"
@@ -118,6 +119,10 @@ func effortOKFor(kind, s string) bool {
 		// dsh's deepseek adapter accepts exactly off/low/high/max; the values
 		// do not vary per model, so the set is fixed here and in the UI.
 		return validDshEffort(s)
+	case config.KindPi:
+		// Pi's --thinking flag accepts off/minimal/low/medium/high/xhigh/max;
+		// the model catalog carries the selectable subset per model.
+		return pihist.ValidEffort(s)
 	}
 	return validEffort(s)
 }
@@ -149,6 +154,11 @@ type Server struct {
 	// keeps its previous list (transient CLI errors must not empty the picker).
 	ocProvidersMu sync.Mutex
 	ocProviders   map[string][]string
+	// piProviders holds the last successful provider-id list per pi cli (same
+	// keep-previous-on-failure rule). Discovery merges pi-<id> provider entries
+	// into the live config so logged-in Pi providers need no config.yaml entry.
+	piProvidersMu sync.Mutex
+	piProviders   map[string][]string
 	// ocDiscoverKick wakes the discovery loop early (config reload added or
 	// renamed an opencode cli); buffered so a kick never blocks the caller.
 	ocDiscoverKick chan struct{}
@@ -158,6 +168,9 @@ type Server struct {
 	// dshCaches holds one incremental stats cache per dsh home (cli.home /
 	// $DSH_HOME / ~/.dsh).
 	dshCaches map[string]*dshhist.StatsCache
+	// piCaches holds one incremental stats cache per pi agent dir (cli.home /
+	// $PI_CODING_AGENT_DIR / ~/.pi/agent).
+	piCaches map[string]*pihist.StatsCache
 
 	// replayCache memoizes the parsed engine transcript per session so a
 	// switch back and forth (or a "load more" page fetch) does not re-parse a
@@ -416,6 +429,12 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/codex-sessions/preview", s.auth(s.handleCodexSessionPreview))
 	s.mux.Handle("GET /api/dsh-sessions", s.auth(s.handleDshSessions))
 	s.mux.Handle("GET /api/dsh-sessions/preview", s.auth(s.handleDshSessionPreview))
+	s.mux.Handle("GET /api/pi-models", s.auth(s.handlePiModels))
+	s.mux.Handle("GET /api/pi-auth", s.auth(s.handlePiAuth))
+	s.mux.Handle("GET /api/sessions/{id}/pi-tree", s.auth(s.handlePiTree))
+	s.mux.Handle("POST /api/sessions/{id}/pi-tree/switch", s.auth(s.handlePiTreeSwitch))
+	s.mux.Handle("GET /api/pi-sessions", s.auth(s.handlePiSessions))
+	s.mux.Handle("GET /api/pi-sessions/preview", s.auth(s.handlePiSessionPreview))
 	s.mux.Handle("GET /api/qoder-models", s.auth(s.handleQoderModels))
 	s.mux.Handle("GET /api/qoder-sessions", s.auth(s.handleQoderSessions))
 	s.mux.Handle("GET /api/qoder-sessions/preview", s.auth(s.handleQoderSessionPreview))
@@ -905,6 +924,28 @@ func (s *Server) resumeCommand(sess *store.Session) string {
 		}
 		return base + shellQuote(cliPath) + " --profile headless --session-id " +
 			shellQuote(sess.ClaudeSessionID) + " --permission-mode " + preset + " --approval-policy never -"
+	case config.KindPi:
+		// pi opens the existing session in its working directory with
+		// --session-id. Model/provider are only pinned when a model override
+		// exists; otherwise the session's recorded model wins. cli.home maps
+		// to --agent-dir so the command finds the same session tree.
+		if cliPath == "" {
+			cliPath = "pi"
+		}
+		cmd := base + shellQuote(cliPath)
+		if cli != nil && strings.TrimSpace(cli.Home) != "" {
+			cmd += " --agent-dir " + shellQuote(pihist.ResolveHome(cli))
+		}
+		cmd += " --session-id " + shellQuote(sess.ClaudeSessionID)
+		if prov := s.cfg().ProviderByName(sess.Provider); prov != nil {
+			if model := prov.EffectiveModel(sess.ModelOverride); model != "" {
+				cmd += " --provider " + shellQuote(piProviderID(prov)) + " --model " + shellQuote(model)
+			}
+		}
+		if sess.EffortOverride != "" {
+			cmd += " --thinking " + shellQuote(sess.EffortOverride)
+		}
+		return cmd
 	}
 	prov := s.cfg().ProviderByName(sess.Provider)
 	var settings string
@@ -1401,6 +1442,17 @@ func (s *Server) handlePatchSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Pi session display-name sync: append a session_info entry to the Pi
+	// transcript so Pi's own TUI / resume picker shows the renamed title too.
+	// Only on an actual name change; a missing transcript is logged (other
+	// metadata patches must still succeed).
+	if body.Name != nil && *body.Name != sess.Name && s.engineOf(sess) == config.KindPi && sess.ClaudeSessionID != "" {
+		if piCLI := s.cfg().CLIByName(sess.CLI); piCLI != nil && piCLI.IsPi() {
+			if err := pihist.RenameSessionIn(piHome(piCLI), sess.ClaudeSessionID, *body.Name); err != nil {
+				log.Printf("session %s: rename pi transcript: %v", sess.ID, err)
+			}
+		}
+	}
 	if body.Resident != nil {
 		if err := s.st.Upsert(sess, func(cur *store.Session) { cur.Resident = *body.Resident }); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -1582,6 +1634,8 @@ func (s *Server) handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	// whose prompt API takes file parts directly, so images travel on the
 	// real multimodal channel instead of degrading to a path mention.
 	if len(body.Images) > 0 {
+		// Pi accepts images: the runner hands them to `pi --mode json` via
+		// `@<path>` arguments, which Pi turns into native image blocks.
 		if eng := s.engineOf(sess); eng == config.KindMcode || eng == config.KindCodex || eng == config.KindDsh {
 			writeErr(w, http.StatusBadRequest, eng+" 引擎暂不支持内嵌图片消息（文件附件可用）")
 			return
@@ -2174,6 +2228,14 @@ func (s *Server) parseExternalEvents(sess *store.Session) []*store.Event {
 				log.Printf("dsh replay %s: %v", sess.ClaudeSessionID, err)
 			}
 		}
+	case config.KindPi:
+		if cli := s.cfg().CLIByName(sess.CLI); cli != nil {
+			if ps, err := pihist.FetchSessionIn(piHome(cli), sess.ClaudeSessionID); err == nil {
+				return ps.ToEvents()
+			} else {
+				log.Printf("pi replay %s: %v", sess.ClaudeSessionID, err)
+			}
+		}
 	default:
 		// claude and qoder share the transcript reader, differing only in
 		// which home directory it reads.
@@ -2735,6 +2797,29 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.view(sess))
 		return
 	}
+	if cli.IsPi() {
+		// pi import: the session JSONL lives under the cli's pi agent dir.
+		// Reading it doubles as the readability check (SSE re-parses on
+		// connect) and supplies the model the session last ran on.
+		if _, err := runner.ResolveCwd(body.Cwd); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		ps, err := pihist.FetchSessionIn(piHome(cli), body.ClaudeSessionID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "pi session not found: "+err.Error())
+			return
+		}
+		if m := ps.LastModel(); m != "" && s.modelKnown(cli, prov, m) {
+			sess.ModelOverride = m
+		}
+		if err := s.st.Upsert(sess, nil); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.view(sess))
+		return
+	}
 	if cli.IsOpenCode() {
 		// opencode import: the transcript lives in opencode's own store. The
 		// export doubles as the readability check (SSE re-exports on connect)
@@ -3156,6 +3241,13 @@ func (s *Server) modelKnown(cli *config.CLI, prov *config.Provider, model string
 			return true
 		}
 		return cat.Find(model) != nil
+	case cli.IsPi():
+		cat, err := s.piCatalogFor(cli, prov, false)
+		if err != nil {
+			log.Printf("pi model catalog unavailable, skipping model check for %q: %v", model, err)
+			return true
+		}
+		return cat.Find(model) != nil
 	}
 	return false
 }
@@ -3278,6 +3370,10 @@ func (s *Server) handleFork(w http.ResponseWriter, r *http.Request) {
 	engine := s.engineOf(src)
 	if engine == config.KindCodex {
 		s.handleCodexFork(w, r, src)
+		return
+	}
+	if engine == config.KindPi {
+		s.handlePiFork(w, r, src)
 		return
 	}
 	prof := claudehist.ClaudeProfile
@@ -3547,6 +3643,9 @@ func (s *Server) serveStatic() http.Handler {
 					MaxAge:   30 * 24 * 3600,
 				})
 			}
+			// 入口 HTML / JS 不带缓存：服务升级重启后普通刷新就能拿到新前端，
+			// 避免旧 app.js 配新后端（例如新引擎的模型下拉拿不到目录而空白）。
+			w.Header().Set("Cache-Control", "no-store")
 			http.ServeFileFS(w, r, s.static, "index.html")
 			return
 		}
@@ -3563,6 +3662,9 @@ func (s *Server) serveStatic() http.Handler {
 		if !s.tokenOK(r) && r.URL.Path != "/login.html" && !pwaAsset {
 			http.Redirect(w, r, "/login.html", http.StatusFound)
 			return
+		}
+		if r.URL.Path == "/app.js" || r.URL.Path == "/sw.js" {
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		fileServer.ServeHTTP(w, r)
 	})

@@ -450,6 +450,11 @@ def engine_models(ctx: Ctx, cli: dict, prov: dict):
         return [{"id": m.get("id", ""), "name": m.get("name") or m.get("id", ""),
                  "input": m.get("input") or [], "efforts": m.get("efforts") or [],
                  "default_effort": m.get("default_effort") or ""} for m in (r or {}).get("models", [])]
+    if kind == "pi":
+        r = api(ctx, "GET", f"/api/pi-models?cli={urllib.parse.quote(name)}&provider={urllib.parse.quote(pname)}")
+        return [{"id": m.get("id", ""), "name": m.get("name") or m.get("id", ""),
+                 "input": m.get("input") or [], "efforts": m.get("efforts") or [],
+                 "default_effort": m.get("default_effort") or ""} for m in (r or {}).get("models", [])]
     # claude：有 models_command 的 launcher 以命令输出为准
     if cli.get("models_command"):
         r = api(ctx, "GET", f"/api/cli-models?cli={urllib.parse.quote(name)}&provider={urllib.parse.quote(pname)}")
@@ -475,6 +480,12 @@ def engine_efforts(ctx: Ctx, cli: dict, prov: dict, model: str):
     if kind == "dsh":
         # dsh 的档位是固定集合（deepseek 适配器只认这四档），与模型无关。
         return ["off", "low", "high", "max"], "dsh reasoningEffort（off/low/high/max）"
+    if kind == "pi":
+        models = engine_models(ctx, cli, prov)
+        for m in models:
+            if m["id"] == model or m["name"] == model:
+                return m["efforts"], "pi --thinking（off/minimal/low/medium/high/xhigh/max；非 thinking 模型无档位）"
+        return [], f"pi：未找到模型 {model}" if model else "pi --thinking（先 --model 查该模型档位）"
     models = engine_models(ctx, cli, prov)
     for m in models:
         if m["id"] == model or m["name"] == model:
@@ -1136,6 +1147,7 @@ HISTORY_PATHS = {
     "mcode": "/api/mcode-sessions",
     "codex": "/api/codex-sessions",
     "dsh": "/api/dsh-sessions",
+    "pi": "/api/pi-sessions",
 }
 
 
@@ -1149,7 +1161,7 @@ def cmd_history(ctx: Ctx, a) -> int:
         q["cwd"] = a.cwd
     if a.prefix:
         q["prefix"] = a.prefix
-    if engine in ("opencode", "mcode", "codex", "dsh"):
+    if engine in ("opencode", "mcode", "codex", "dsh", "pi"):
         if a.cli:
             q["cli"] = a.cli
         else:
@@ -1424,7 +1436,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("models", "列出某 cli+provider 的可用模型（按引擎自动分派）", cmd_models)
     sp.add_argument("--cli", required=True)
     sp.add_argument("--provider")
-    sp.add_argument("--fresh", action="store_true", help="强制刷新动态目录（opencode/mcode/qoder/codex）")
+    sp.add_argument("--fresh", action="store_true", help="强制刷新动态目录（opencode/mcode/qoder/codex/pi）")
 
     sp = add("efforts", "列出某模型可用的推理档位（effort/variant）", cmd_efforts)
     sp.add_argument("--cli", required=True)

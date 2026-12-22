@@ -128,6 +128,12 @@ main_agent:
 #                 --json` 一次性进程 + $DSH_HOME/sessions 的 zstd 会话日志）。
 #                 只支持 default / bypassPermissions 两档权限；不支持 fork /
 #                 rewind / 常驻 / 内嵌图片（图片降级为文件附件）
+#                 kind: pi = Pi coding agent 引擎（`pi --mode json` 一次性进程 +
+#                 ~/.pi/agent/sessions 的 JSONL 会话日志）。prompt 走 stdin；
+#                 provider 名可用 provider_id 映射到 pi 自己的 provider id；
+#                 模型目录来自 `pi --offline --list-models`；支持角色提示 /
+#                 HTML hint / agentdeck+browser MCP；不支持 fork / rewind /
+#                 常驻 / 内嵌图片（图片降级为文件附件）
 #                 models_command = ["models"]：launcher 型 CLI 自己列网关模型时，
 #                 用它打印的清单替代 provider.models 的静态列表
 #   providers[] - 一个模型后端（kind: claude 的共享 env 是 BASE_URL/TOKEN；
@@ -228,6 +234,15 @@ clis:
     permission_mode: "default"    # default → workspace-write（越界直接拒绝，
                                    # headless 没有审批应答方）；bypassPermissions
                                    # → danger-full-access。只有这两档。
+    args: []
+    env: {}
+
+  - name: "pi"
+    kind: "pi"                    # Pi coding agent；每轮 `pi --mode json`（prompt 走 stdin）
+    path: "/abs/path/to/pi"       # 官方安装脚本装到 ~/.local/bin 或 ~/bin；建议写绝对路径
+    home: ""                      # 可选：agent 目录（缺省 $PI_CODING_AGENT_DIR 或 ~/.pi/agent）
+    permission_mode: "bypassPermissions"  # plan/readOnly 会限制为只读工具（read/grep/find/ls）；
+                                  # 常规执行无沙箱/审批（Pi 本身不弹审批）
     args: []
     env: {}
 
@@ -332,6 +347,17 @@ providers:
         input: [text]
       - name: "deepseek-flash"
         input: [text]
+
+  # pi 引擎示例：凭据走 pi 自己的 ~/.pi/agent/auth.json（`pi auth login opencode-go`
+  # 或 `/login`）或 provider.env。provider 名在 AgentDeck 内全局唯一，若与已声明的
+  # opencode/claude provider 重名（比如 opencode 引擎已经占用了 "opencode-go"），
+  # 用 provider_id 指向 pi 自己的 provider id。models 留空即可——可用模型由
+  # `pi --offline --list-models` 动态提供（/api/pi-models），含 thinking/images 能力。
+  - name: "pi-opencode-go"
+    kind: "pi"
+    provider_id: "opencode-go"
+    env: {}
+    models: []
 
   - name: "sensenova"                # 商汤日日新（SenseNova），见 https://platform.sensenova.cn/docs
     env:

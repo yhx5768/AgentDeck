@@ -18,6 +18,7 @@ import (
 	"cc-webui/internal/opencodehist"
 	"cc-webui/internal/opencodev2"
 	"cc-webui/internal/opencodever"
+	"cc-webui/internal/pihist"
 	"cc-webui/internal/runner"
 	"cc-webui/internal/statsagg"
 )
@@ -65,6 +66,10 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	// dsh 同理：cli.home / $DSH_HOME / ~/.dsh，去重后每个 home 一份缓存。
 	for _, home := range s.dshStatsHomes() {
 		fas = append(fas, s.dshStatsCache(home).Refresh(fresh)...)
+	}
+	// pi 同理：cli.home / $PI_CODING_AGENT_DIR / ~/.pi/agent，去重后每个 home 一份缓存。
+	for _, home := range s.piStatsHomes() {
+		fas = append(fas, s.piStatsCache(home).Refresh(fresh)...)
 	}
 	// qoder 的 home dir 是 per-installation（~/.qoder-cn），所以和 mcode 一样
 	// 按「有没有配 qoder cli」决定是否扫；模型名另有一层修正，见 qoderModelHints。
@@ -208,6 +213,39 @@ func (s *Server) dshStatsCache(home string) *dshhist.StatsCache {
 	}
 	c := dshhist.NewStatsCache(home)
 	s.dshCaches[home] = c
+	return c
+}
+
+// piStatsHomes returns the distinct pi agent dirs of the configured clis.
+func (s *Server) piStatsHomes() []string {
+	seen := map[string]bool{}
+	var homes []string
+	for i := range s.cfg().CLIs {
+		cli := &s.cfg().CLIs[i]
+		if !cli.IsPi() {
+			continue
+		}
+		h := piHome(cli)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		homes = append(homes, h)
+	}
+	return homes
+}
+
+// piStatsCache returns the incremental cache for one pi agent dir, creating it
+// on first use. Callers hold statsMu.
+func (s *Server) piStatsCache(home string) *pihist.StatsCache {
+	if s.piCaches == nil {
+		s.piCaches = map[string]*pihist.StatsCache{}
+	}
+	if c, ok := s.piCaches[home]; ok {
+		return c
+	}
+	c := pihist.NewStatsCache(home)
+	s.piCaches[home] = c
 	return c
 }
 

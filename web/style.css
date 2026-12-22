@@ -2444,6 +2444,7 @@ body.html-fs-open { overflow: hidden; }
 @keyframes stream-blink { 50% { opacity: 0; } }
 .msg-assistant .bubble.streaming::after,
 .msg-assistant .oc-stream-seg.streaming::after,
+.msg-assistant .pi-stream-seg.streaming::after,
 .thinking-block .tool-body.streaming::after {
   content: '▍';
   display: inline-block;
@@ -2451,6 +2452,46 @@ body.html-fs-open { overflow: hidden; }
   color: var(--accent, #7aa2f7);
   animation: stream-blink 1s steps(1) infinite;
 }
+
+/* Pi：工具执行中的实时部分输出 / 重试与压缩状态 / 上下文摘要块 */
+.tool-body .tool-live-out {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+  color: var(--dim);
+  background: var(--code-bg);
+  border-radius: var(--r-md);
+}
+.pi-status-line { font-family: var(--font-sans); }
+.pi-status-line.pi-status-ok { color: var(--green); }
+.pi-status-line.pi-status-err { color: var(--red); }
+.pi-summary {
+  margin: 8px 0 8px 16px;
+  padding: 0;
+  color: var(--dim);
+  font-size: var(--fs-sm);
+}
+.pi-summary > summary {
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+}
+.pi-summary > summary:hover { color: var(--fg); }
+.pi-summary-body {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--border);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.pi-summary-body > :first-child { margin-top: 0; }
+.pi-summary-body > :last-child { margin-bottom: 0; }
 
 /* ---------- edit diff view (old_string/new_string 红绿对比) ---------- */
 .tool-body.edit-diff { padding: 0; }
@@ -2704,12 +2745,13 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .pill-select.pill-pending:focus { background-color: var(--accent-dim); color: var(--accent); }
 .pill-select.pill-pending option { color: var(--fg); background: var(--bg2); }
 
-/* C2：composer 右组的「provider · 模型 · 推理」组合触发器（桌面端）。
-   三个原生 select 保留在 DOM 里做状态源（既有 change handler / 移动端 sheet 的
-   syncSheetSelect 都依赖它们），这里只做视觉隐藏——不用 .hidden 类，因为
-   refreshSessionEffort 会用 .hidden 切换 effort 是否可用。 */
-#session-provider, #session-model, #session-effort { display: none; }
-#session-cli { max-width: 168px; } /* fitCliPill 贴合宽度，最长 option 需 164px */
+/* C2：composer / 新建会话页的「provider · 模型 · 推理」组合触发器。
+   两边原生 provider/model/effort select 保留在 DOM 里做状态源（既有 change handler /
+   移动端 sheet 的 syncSheetSelect 都依赖它们），这里只做视觉隐藏——不用 .hidden 类，
+   因为 refreshSessionEffort / refreshNsEffort 会用 .hidden 切换 effort 是否可用。 */
+#session-provider, #session-model, #session-effort,
+#ns-provider, #ns-model, #ns-effort { display: none; }
+#session-cli, #ns-cli { max-width: 168px; } /* fitCliPill 贴合宽度，最长 option 需 164px */
 .model-combo { position: relative; display: inline-flex; align-items: center; min-width: 0; }
 .model-combo-trigger {
   display: inline-flex; align-items: center; gap: 4px;
@@ -3394,6 +3436,29 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
   to { opacity: 1; transform: scale(1) translateY(0); }
 }
 .modal-card.wide { width: 720px; }
+/* Pi 会话树分支弹窗（modal-pi-tree）：头部/底部固定，中间列表独立滚动 */
+.pi-tree-card { width: min(620px, 94vw); max-height: min(760px, 88vh); }
+.pi-tree-card .modal-actions { margin-top: var(--sp-2); align-items: center; }
+.pi-tree-status { color: var(--dim); font-size: var(--fs-sm); line-height: 1.5; overflow-wrap: anywhere; }
+.pi-tree-status.err { color: var(--red); }
+.pi-tree-list {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  max-height: 46vh; padding-right: 2px;
+}
+.pi-tree-list:empty { display: none; }
+.pi-tree-branch {
+  border: 1px solid var(--border); border-radius: var(--r-md);
+  padding: var(--sp-2) var(--sp-3); background: var(--bg2);
+  display: flex; flex-direction: column; gap: 4px;
+}
+.pi-tree-branch.active { border-color: var(--accent); background: var(--accent-dim); }
+.pi-tree-head { display: flex; align-items: center; gap: var(--sp-2); }
+.pi-tree-title { flex: 1 1 auto; min-width: 0; font-weight: 600; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pi-tree-badge { flex: none; font-size: var(--fs-xs); color: var(--accent); border: 1px solid var(--accent); border-radius: 999px; padding: 0 6px; }
+.pi-tree-preview { color: var(--dim); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.pi-tree-meta { color: var(--dim); font-size: var(--fs-xs); font-family: var(--font-mono); }
+.pi-tree-branch .ghost-btn { padding: 2px 10px; font-size: var(--fs-sm); flex: none; }
 .modal-card h3 { margin-bottom: var(--sp-1); font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; }
 .modal-card label {
   display: flex; flex-direction: column; gap: var(--sp-2);
@@ -4091,7 +4156,23 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .ns-toolbar-left { display: flex; align-items: center; gap: var(--sp-1); }
 .ns-toolbar-right {
   display: flex; align-items: center; gap: var(--sp-1);
-  margin-left: auto;
+  margin-left: auto; min-width: 0;
+}
+.ns-toolbar-right .model-combo { min-width: 0; }
+.ns-toolbar-right .model-combo-trigger { max-width: min(320px, 46vw); }
+@media (max-width: 640px) {
+  /* 窄屏一行放不下：左组（附件/权限）与右组（CLI/组合触发器/发送）分成两行，
+     右组靠右；避免组合触发器被挤到卡片外或压住发送按钮。 */
+  .ns-toolbar { flex-wrap: wrap; row-gap: var(--sp-1); }
+  .ns-toolbar-right { flex: 1 1 auto; position: relative; }
+  /* 菜单按右组右缘对齐而不是触发器右缘：窄屏触发器靠左，按触发器对齐会
+     让 300px 菜单伸出视口左侧。 */
+  .ns-toolbar-right .model-combo { position: static; }
+  .ns-toolbar-right .model-combo-menu {
+    right: 0; width: min(300px, calc(100vw - 64px));
+    transform-origin: 100% 100%;
+  }
+  #ns-model-combo .model-combo-trigger { max-width: 150px; }
 }
 
 /* 新建会话：名称 / 常驻 / 地址名（claude 才显示常驻开关）单独一行，

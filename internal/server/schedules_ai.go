@@ -17,6 +17,7 @@ import (
 
 	"cc-webui/internal/claudehist"
 	"cc-webui/internal/config"
+	"cc-webui/internal/pihist"
 	"cc-webui/internal/runner"
 	"cc-webui/internal/schedule"
 	"cc-webui/internal/store"
@@ -411,6 +412,10 @@ func scheduleAIPermissionMode(kind string) string {
 		// dsh maps plan -> --permission-mode read-only (fail-closed sandbox):
 		// the parser may read the tracking files but cannot write.
 		return "plan"
+	case config.KindPi:
+		// pi maps plan -> --tools read,grep,find,ls (no bash/edit/write):
+		// the parser may read the tracking files but cannot write.
+		return "plan"
 	default:
 		// opencode/mcode have no reliable read-only mode in this path; the
 		// strict role prompt carries the read-only requirement.
@@ -547,7 +552,7 @@ func (s *Server) runScheduleAIAgent(ctx context.Context, text string) (scheduleA
 }
 
 // removeScheduleAITranscript deletes the on-disk transcript created by the
-// temp turn (claude/qoder), so it never appears in import lists or stats.
+// temp turn (claude/qoder/pi), so it never appears in import lists or stats.
 func (s *Server) removeScheduleAITranscript(sess *store.Session, cli *config.CLI) {
 	if sess == nil || sess.ClaudeSessionID == "" {
 		return
@@ -555,6 +560,14 @@ func (s *Server) removeScheduleAITranscript(sess *store.Session, cli *config.CLI
 	kind := ""
 	if cli != nil {
 		kind = cli.Kind
+	}
+	if kind == config.KindPi {
+		if path, ok := pihist.FindSessionPath(piHome(cli), sess.ClaudeSessionID); ok {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				log.Printf("schedule ai: remove pi transcript %s: %v", path, err)
+			}
+		}
+		return
 	}
 	var prof claudehist.Profile
 	switch kind {

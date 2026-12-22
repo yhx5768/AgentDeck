@@ -645,11 +645,16 @@ const state = {
   agentToolMeta: {},  // Agent tool_use_id -> {title, type}（实时侧卡片标题来源）
   // opencode token 级流式：当前累积中的 part 气泡（按 partID 归属）
   ocPartID: '', ocBuf: '', ocBubble: null,
+  // Pi 流式：{ id, blocks:[{kind,index,buf,el,bodyEl,…}] }，按 contentIndex 归属；
+  // piToolOut 缓存工具执行中的 partialResult（卡片尚未建好时先存这里）
+  piStream: null,
+  piToolOut: {},
   ocVariants: {},     // "cli/provider" -> {ts, data:{model:[--variant 键]}|null}（带 TTL，见 ocVariantsFor）
   ocModels: {},       // "cli/provider" -> {ts, data:{models:[{name,input}]}|null}（带 TTL，见 ocModelsFor）
   mcodeCatalog: {},   // "cli/provider" -> {ts, data:{provider_id,models:[…],default_model}|null}（带 TTL，见 mcodeCatalogFor）
   qoderCatalog: {},   // "cli/provider" -> {ts, data:{models:[…],efforts:[…]}|null}（带 TTL，见 qoderCatalogFor）
   codexCatalog: {},   // "cli/provider" -> {ts, data:{models:[…]}|null}（带 TTL，见 codexCatalogFor）
+  piCatalog: {},      // "cli/provider" -> {ts, data:{models:[…]}|null}（带 TTL，见 piCatalogFor）
   cliModels: {},      // "cli/provider" -> {ts, data:{models:[…]}|null}（models_command 驱动的 CLI，带 TTL）
   nearBottom: true,
   home: '',           // server home dir, for ~ path shortening
@@ -2096,6 +2101,7 @@ $('#session-menu').addEventListener('click', async (e) => {
 async function handleSessionAction(action, s) {
   if (action === 'rename') return openRenameDialog(s);
   if (action === 'fork')   return forkSession(s);
+  if (action === 'branches') return openPiTreeDialog(s);
   if (action === 'archive') return toggleArchive(s);
   if (action === 'todo')   return patchSessionFlag(s.id, { todo: !s.todo });
   if (action === 'goal')   return openGoalDialog(s);
@@ -2229,6 +2235,137 @@ $('#rename-input').onkeydown = (e) => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submitRename(); }
   else if (e.key === 'Escape') { e.preventDefault(); closeRenameDialog(); }
 };
+
+// ---------- Pi 会话树分支（查看 / 切换） ----------
+let piTreeTarget = null;
+
+function closePiTreeDialog() {
+  const modal = $('#modal-pi-tree');
+  if (modal) modal.classList.add('hidden');
+  piTreeTarget = null;
+}
+
+function piTreeStatus(text, isErr) {
+  const el = $('#pi-tree-status');
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('err', !!isErr);
+}
+
+function renderPiTreeBranches(branches) {
+  const list = $('#pi-tree-list');
+  if (!list) return;
+  list.innerHTML = '';
+  if (!branches || !branches.length) {
+    const empty = document.createElement('div');
+    empty.className = 'pi-tree-status';
+    empty.textContent = '暂无可切换的 Pi 分支（仅有一条分支时这里只显示当前路径）';
+    list.appendChild(empty);
+    return;
+  }
+  for (const b of branches) {
+    const row = document.createElement('div');
+    row.className = 'pi-tree-branch' + (b.active ? ' active' : '');
+    row.dataset.leaf = b.leaf_id || '';
+    const head = document.createElement('div');
+    head.className = 'pi-tree-head';
+    const title = document.createElement('div');
+    title.className = 'pi-tree-title';
+    title.textContent = b.title || 'Pi 分支';
+    title.title = b.title || '';
+    head.appendChild(title);
+    if (b.active) {
+      const badge = document.createElement('span');
+      badge.className = 'pi-tree-badge';
+      badge.textContent = '当前';
+      head.appendChild(badge);
+    } else {
+      const btn = document.createElement('button');
+      btn.className = 'ghost-btn pi-tree-switch';
+      btn.type = 'button';
+      btn.textContent = '切换到此分支';
+      btn.onclick = () => switchPiBranch(b.leaf_id || '', btn);
+      head.appendChild(btn);
+    }
+    row.appendChild(head);
+    if (b.preview) {
+      const pv = document.createElement('div');
+      pv.className = 'pi-tree-preview';
+      pv.textContent = b.preview;
+      row.appendChild(pv);
+    }
+    const meta = document.createElement('div');
+    meta.className = 'pi-tree-meta';
+    const bits = [];
+    if (b.messages) bits.push(`${b.messages} 条消息`);
+    if (b.updated_at) {
+      const txt = formatMsgTime(b.updated_at);
+      if (txt) bits.push(txt);
+    }
+    if (b.leaf_id) bits.push('leaf ' + String(b.leaf_id).slice(0, 8));
+    meta.textContent = bits.join(' · ');
+    row.appendChild(meta);
+    list.appendChild(row);
+  }
+}
+
+async function loadPiTree() {
+  const s = piTreeTarget;
+  if (!s) return;
+  piTreeStatus('正在读取 Pi 分支…');
+  const list = $('#pi-tree-list');
+  if (list) list.innerHTML = '';
+  try {
+    const data = await api(`/api/sessions/${s.id}/pi-tree`);
+    if (!piTreeTarget || piTreeTarget.id !== s.id) return;
+    const branches = (data && data.branches) || [];
+    renderPiTreeBranches(branches);
+    piTreeStatus(branches.length > 1 ? `共 ${branches.length} 条分支` : '当前只有一条分支路径');
+  } catch (e) {
+    piTreeStatus('读取分支失败：' + e.message, true);
+  }
+}
+
+async function openPiTreeDialog(s) {
+  piTreeTarget = s;
+  const modal = $('#modal-pi-tree');
+  if (modal) modal.classList.remove('hidden');
+  piTreeStatus('');
+  const list = $('#pi-tree-list');
+  if (list) list.innerHTML = '';
+  await loadPiTree();
+}
+
+async function switchPiBranch(leaf, btn) {
+  const s = piTreeTarget;
+  if (!s || !leaf) return;
+  const list = $('#pi-tree-list');
+  const btns = list ? [...list.querySelectorAll('.pi-tree-switch')] : [];
+  for (const b of btns) b.disabled = true;
+  if (btn) btn.textContent = '切换中…';
+  piTreeStatus('正在切换分支并重建回放…');
+  try {
+    await api(`/api/sessions/${s.id}/pi-tree/switch`, {
+      method: 'POST', body: JSON.stringify({ leaf }),
+    });
+    closePiTreeDialog();
+    await loadSessions();
+    await openSession(s.id);
+  } catch (e) {
+    piTreeStatus('切换失败：' + e.message, true);
+    for (const b of btns) b.disabled = false;
+    if (btn) btn.textContent = '切换到此分支';
+  }
+}
+
+const piTreeRefreshBtn = $('#pi-tree-refresh');
+if (piTreeRefreshBtn) piTreeRefreshBtn.onclick = () => loadPiTree();
+const piTreeModal = $('#modal-pi-tree');
+if (piTreeModal) {
+  piTreeModal.addEventListener('click', (e) => {
+    if (e.target === piTreeModal) piTreeTarget = null;
+  });
+}
 
 async function forkSession(s) {
   try {
@@ -2665,7 +2802,9 @@ async function openRolePromptDialog() {
   const engine = s.engine || 'claude';
   $('#role-prompt-note').textContent = engine === 'opencode'
     ? 'opencode 走隔离配置的 instructions 注入；改动在该会话的 serve 重启后生效。'
-    : '对已运行的常驻会话，改动在下次重启常驻后生效。';
+    : (engine === 'claude'
+      ? '对已运行的常驻会话，改动在下次重启常驻后生效。'
+      : '改动在该会话下一轮生效。');
   updateRolePromptCounter();
   openModal('#modal-role-prompt');
   // 长文本聚焦后光标默认落在末尾（Chrome 会滚到底），这里回到开头。
@@ -2761,6 +2900,7 @@ async function openSession(id) {
   // opencode 流式气泡不属于 state.live，切会话/重连时单独收尾。
   if (state.ocBubble) { liveFinalizeBlock(state.ocBubble); state.ocBubble = null; }
   state.ocPartID = ''; state.ocBuf = '';
+  if (typeof piStreamDiscardAll === 'function') piStreamDiscardAll();
   taskFoldReset();
   state.stats = freshStats();
   updateStatsUI();
@@ -6612,13 +6752,17 @@ function setEngineUI(engine) {
 
 // 会话菜单随目标会话（而非当前打开的会话）引擎过滤；菜单每次打开前重设。
 // fork 需要引擎提供的官方分叉能力：claude / qoder 复制 transcript 文件，
-// codex 走 CLI 自己的 `codex exec fork`；opencode / mcode / dsh 的会话存在
-// 各自 CLI 的库里，没有分叉面。
+// codex 走 CLI 自己的 `codex exec fork`，pi 用 Pi 的 session-format fork
+//（新 JSONL + parentSession）；opencode / mcode / dsh 没有分叉面。
 function syncMenuForEngine(s) {
   const forkItem = document.querySelector('#session-menu [data-action="fork"]');
   if (forkItem) {
     const kind = s.engine || 'claude';
-    forkItem.classList.toggle('hidden', kind !== 'claude' && kind !== 'qoder' && kind !== 'codex');
+    forkItem.classList.toggle('hidden', kind !== 'claude' && kind !== 'qoder' && kind !== 'codex' && kind !== 'pi');
+  }
+  const branchesItem = document.querySelector('#session-menu [data-action="branches"]');
+  if (branchesItem) {
+    branchesItem.classList.toggle('hidden', (s.engine || 'claude') !== 'pi');
   }
 }
 
@@ -6647,7 +6791,7 @@ function applyAttachGate() {
     const kind = provKind(provider);
     // opencode / mcode / qoder / codex 的模型清单是 CLI 侧的，config 里通常
     // 为空；这里异步拉一次再判，避免首屏附件按钮一直是禁用的。
-    if (kind === 'opencode' || kind === 'mcode' || kind === 'qoder' || kind === 'codex'
+    if (kind === 'opencode' || kind === 'mcode' || kind === 'qoder' || kind === 'codex' || kind === 'pi'
       || (kind === 'claude' && cliHasModelsCommand(cli))) {
       modelsForProvider(provider, cli).then((models) => {
         // 期间可能已经切了会话/provider，判定必须落在当前这一组上。
@@ -6679,9 +6823,10 @@ const provKind = (name) => kindOf(state.providers.find((p) => p.name === name));
 // claude 与 qoder 都吃：qoderclicn 1.1.65 实测能正确读出 base64 PNG 的内容，
 // 都走 --input-format stream-json 的多模态载荷。
 // opencode 走 `opencode serve` 的 prompt file part，同样原样内嵌。
-// mcode 与 codex 没有内嵌通道，图片降级成文件附件（见 attachFiles /
-// nsAttachFiles）；codex 另外会把图片文件的路径以 -i 传给 CLI。
-const engineTakesImages = (kind) => kind === 'claude' || kind === 'qoder' || kind === 'opencode';
+// Pi 走 `@<file>` 参数把图片作为原生 image 块送进首条 prompt（模型目录标了
+// images 的模型可用）；mcode / codex / dsh 没有内嵌通道，图片降级成文件附件
+// （见 attachFiles / nsAttachFiles）；codex 另外会把图片文件的路径以 -i 传给 CLI。
+const engineTakesImages = (kind) => kind === 'claude' || kind === 'qoder' || kind === 'opencode' || kind === 'pi';
 
 function fillCLISelect(sel, value, kind) {
   fillSelect(sel, kind ? state.clis.filter((c) => kindOf(c) === kind) : state.clis, value,
@@ -6962,6 +7107,33 @@ function codexEffortsFor(catalog, modelName) {
   return (m && m.efforts) || [];
 }
 
+// ---- pi 模型目录 ----
+// pi 的模型清单由 CLI 自己维护（`pi --offline --list-models`，只列当前已登录
+// provider 的模型，带 thinking / images 能力），随账号和 CLI 升级变化，config
+// 里 models 留空。服务端解析后经 /api/pi-models 下发；provider_id 允许 AgentDeck
+// 的 provider 名与 pi 的 provider id 不同（例如 pi-opencode-go → opencode-go）。
+// 缓存策略与其它目录一致（10 分钟 TTL + 每次真拉带 fresh=1）。
+const PI_CATALOG_TTL = 10 * 60 * 1000;
+async function piCatalogFor(cliName, providerName) {
+  const key = `${cliName}/${providerName}`;
+  const ent = state.piCatalog[key];
+  if (ent && Date.now() - ent.ts < PI_CATALOG_TTL) return ent.data;
+  let data = null;
+  try {
+    data = await api(`/api/pi-models?cli=${encodeURIComponent(cliName)}&provider=${encodeURIComponent(providerName)}&fresh=1`);
+  } catch (_) {
+    // 拉取失败 = pi 没装/没登录，保持空目录，退回 config 静态列表
+  }
+  state.piCatalog[key] = { ts: Date.now(), data: data || null };
+  return data;
+}
+
+function piEffortsFor(catalog, modelName) {
+  if (!catalog || !modelName || !Array.isArray(catalog.models)) return [];
+  const m = catalog.models.find((x) => x.id === modelName);
+  return (m && m.efforts) || [];
+}
+
 // ---- models_command 驱动的模型目录（launcher 类 CLI）----
 // 有些 launcher 自己列出网关可用模型（`<cli> models` 输出 "Available Models:"
 // + 逗号清单），账号/CLI 升级都会变。cli 配了 models_command 时，模型下拉改
@@ -7018,6 +7190,12 @@ async function modelsForProvider(providerName, cliName) {
   }
   if (kind === 'codex' && cliName) {
     const cat = await codexCatalogFor(cliName, providerName);
+    if (cat && Array.isArray(cat.models) && cat.models.length) {
+      return cat.models.map((m) => ({ name: m.id, input: m.input || [] }));
+    }
+  }
+  if (kind === 'pi' && cliName) {
+    const cat = await piCatalogFor(cliName, providerName);
     if (cat && Array.isArray(cat.models) && cat.models.length) {
       return cat.models.map((m) => ({ name: m.id, input: m.input || [] }));
     }
@@ -7086,6 +7264,13 @@ async function refreshSessionEffort() {
     apply('codex', keys);
     return;
   }
+  if (engine === 'pi') {
+    const ms = await modelsForProvider(s.provider, s.cli);
+    const model = s.model_override || (ms[0] && ms[0].name) || '';
+    const keys = piEffortsFor(await piCatalogFor(s.cli, s.provider), model);
+    apply('pi', keys);
+    return;
+  }
   if (engine === 'dsh') {
     // dsh 的档位是固定集合（off/low/high/max），与模型无关。
     apply('dsh', DSH_EFFORTS);
@@ -7118,6 +7303,11 @@ async function refreshNsEffort() {
     applyEffortOptions(sel, 'codex', codexEffortsFor(cat, $('#ns-model').value));
     return;
   }
+  if (kind === 'pi') {
+    const cat = await piCatalogFor(cliName, $('#ns-provider').value);
+    applyEffortOptions(sel, 'pi', piEffortsFor(cat, $('#ns-model').value));
+    return;
+  }
   if (kind === 'dsh') {
     applyEffortOptions(sel, 'dsh', DSH_EFFORTS);
     return;
@@ -7147,6 +7337,11 @@ async function refreshNewEffort() {
   if (kind === 'codex') {
     const cat = await codexCatalogFor(cliName, $('#new-provider').value);
     applyEffortOptions(sel, 'codex', codexEffortsFor(cat, $('#new-model').value), wrap);
+    return;
+  }
+  if (kind === 'pi') {
+    const cat = await piCatalogFor(cliName, $('#new-provider').value);
+    applyEffortOptions(sel, 'pi', piEffortsFor(cat, $('#new-model').value), wrap);
     return;
   }
   if (kind === 'dsh') {
@@ -7181,12 +7376,15 @@ function renderModelList(sel, models, value, defaultLabel) {
 // provider 时，先发的请求后到也不能把下拉覆盖成上一个 provider 的模型。
 function fillModelSelect(sel, providerName, value, cliName, defaultLabel) {
   const kind = provKind(providerName);
-  if ((kind === 'opencode' || kind === 'mcode' || kind === 'qoder' || kind === 'codex'
+  if ((kind === 'opencode' || kind === 'mcode' || kind === 'qoder' || kind === 'codex' || kind === 'pi'
     || (kind === 'claude' && cliHasModelsCommand(cliName))) && cliName) {
     sel.dataset.provider = providerName;
     modelsForProvider(providerName, cliName).then((models) => {
       if (sel.dataset.provider !== providerName) return;
       renderModelList(sel, models, value, defaultLabel);
+      // 快速新建弹窗切到动态目录引擎时，模型是异步落定的；落定后再刷一次
+      // 推理档位，否则 applyNewEngineUI 那次刷新读到的还是空模型（档位下拉被隐藏）。
+      if (sel.id === 'new-model') refreshNewEffort();
     });
     return;
   }
@@ -7209,6 +7407,7 @@ async function refreshProfiles() {
     state.mcodeCatalog = {}; // 同理：mcode provider 改名/新增后旧目录对不上
     state.qoderCatalog = {}; // 同理：qoder 目录按 cli/provider 缓存，改名后失效
     state.codexCatalog = {}; // 同理：codex 目录按 cli/provider 缓存，改名后失效
+    state.piCatalog = {};    // 同理：pi 目录按 cli/provider 缓存，改名后失效
     state.cliModels = {};    // 同理：models_command 目录按 cli/provider 缓存，改名后失效
     rerenderProfileSelects();
   } catch (_) {
@@ -7301,14 +7500,16 @@ function connectEvents(id) {
     // Buffer replayed history; render only the latest page when the
     // replay_end marker arrives. Live events render immediately.
     if (state.replaying) {
-      state.historyBuf.push(ev);
+      if (!piIsStreamControlEvent(ev)) state.historyBuf.push(ev);
       return;
     }
     safeRenderEvent(ev);
     if (typeof agentFoldSoon === 'function') agentFoldSoon(); // Personal Agent：新到的 worker 回报并入折叠组
     // live 事件同样进入 historyBuf，作为轨迹视图的数据源；
-    // stream_event 增量太多且轨迹用不到（完整 assistant 事件兜底），不入。
-    if (ev.kind !== 'stream' || !ev.data || ev.data.type !== 'stream_event') {
+    // stream_event 增量太多且轨迹用不到（完整 assistant 事件兜底），不入；
+    // Pi 的流式控制/增量事件同理只用于实时绘制，不进历史缓冲与轨迹。
+    if (!piIsStreamControlEvent(ev) &&
+        (ev.kind !== 'stream' || !ev.data || ev.data.type !== 'stream_event')) {
       state.historyBuf.push(ev);
       trajOnEvent();
       if (taskFoldEvent(ev)) syncTaskPanel(); // Task*/TodoWrite 变化 → 更新任务面板
@@ -7352,6 +7553,7 @@ function resetChatForReplay() {
   // opencode 流式气泡不属于 state.live，切会话/重连时单独收尾。
   if (state.ocBubble) { liveFinalizeBlock(state.ocBubble); state.ocBubble = null; }
   state.ocPartID = ''; state.ocBuf = '';
+  if (typeof piStreamDiscardAll === 'function') piStreamDiscardAll();
   taskFoldReset();
   state.stats = freshStats();
   trajReset();
@@ -7403,6 +7605,9 @@ function applyReplayStats(s) {
 function trackStats(ev) {
   const st = state.stats;
   if (!st) return;
+  // Pi 的流式增量/控制事件只负责实时绘制，不参与轮数/耗时估算（否则每个
+  // delta 都会吃掉估算 LLM 时长所依赖的相邻事件间隔）。
+  if (typeof piIsStreamControlEvent === 'function' && piIsStreamControlEvent(ev)) return;
   const ts = Date.parse(ev.ts) || 0;
   if (ts) {
     if (!st.firstTs || ts < st.firstTs) st.firstTs = ts;
@@ -8334,7 +8539,9 @@ function toolSummary(input) {
   }
   if (input.command) return String(input.command).slice(0, 120);
   if (input.file_path) return input.file_path;
-  if (input.pattern) return input.pattern;
+  const pathArg = typeof input.path === 'string' && input.path ? input.path : '';
+  if (input.pattern) return pathArg && pathArg !== input.pattern ? `${input.pattern} · ${pathArg}` : input.pattern;
+  if (pathArg) return pathArg;
   if (input.url) return input.url;
   if (input.prompt) return String(input.prompt).slice(0, 120);
   // opencode Code Mode：真正的工具调用埋在 input.code 里。摘要给「N 步 · 建卡
@@ -8383,11 +8590,44 @@ function renderToolUse(block, box, ts, raw) {
     body.textContent = JSON.stringify(block.input, null, 2);
   }
   details.append(summary, body);
+  // Pi 流式工具调用：toolcall_start 阶段的占位卡（pi-tool-pending）在完整
+  // tool_use 到达时就地换成真正的工具卡，位置/顺序不变、不出现两张卡。
+  const prevCard = block.id && state.toolBlocks ? state.toolBlocks[block.id] : null;
+  let piPending = prevCard && prevCard.classList && prevCard.classList.contains('pi-tool-pending') ? prevCard : null;
+  if (!piPending && state.piStream && block.pi_stream_id && state.piStream.id === String(block.pi_stream_id)) {
+    const ix = Number(block.pi_index);
+    if (Number.isInteger(ix)) {
+      const pb = state.piStream.blocks.find((x) => x.kind === 'tool' && x.index === ix && !x.taken && x.el && x.el.classList.contains('pi-tool-pending'));
+      if (pb) piPending = pb.el;
+    }
+  }
   // raw：直接挂进调用方给的容器（子代理卡片体），不包消息气泡壳
   if (raw) box.appendChild(details);
+  else if (piPending && piPending.isConnected) piPending.replaceWith(details);
   else wrapInMsg(details, box, ts);
+  if (piPending) {
+    if (state.piStream && state.piStream.blocks) {
+      const st = state.piStream;
+      const pb = st.blocks.find((x) => x.el === piPending);
+      if (pb) {
+        pb.taken = true;
+        pb.done = true;
+        pb.el = null;
+        st.blocks = st.blocks.filter((x) => x !== pb);
+      }
+    }
+    if (state.toolBlocks) {
+      for (const k of Object.keys(state.toolBlocks)) {
+        if (state.toolBlocks[k] === piPending) delete state.toolBlocks[k];
+      }
+    }
+  }
   if (block.id) {
     state.toolBlocks[block.id] = details;
+    if (state.piToolOut && state.piToolOut[block.id] && typeof applyPiToolOut === 'function') {
+      applyPiToolOut(details, state.piToolOut[block.id]);
+      delete state.piToolOut[block.id];
+    }
     // 工具计时：tool_use 落盘即起表，每秒刷一次已用时长；tool_result 回来定格。
     const start = Date.now();
     const elapsedEl = summary.querySelector('.tool-elapsed');
@@ -8458,7 +8698,7 @@ function buildToolView(block, details, body) {
     body.appendChild(buildBashView(input));
     return true;
   }
-  if (name === 'read' && input && typeof input.file_path === 'string') {
+  if (name === 'read' && input && typeof (input.file_path || input.path) === 'string') {
     body.appendChild(buildReadView(input));
     return true;
   }
@@ -8809,10 +9049,12 @@ function filePathHead(cls, text, path) {
 }
 
 // Read：文件路径 + 行范围；文件内容在 tool_result 里（等宽展示即可）
+// file_path is Claude/opencode's spelling; path is Pi's.
 function buildReadView(input) {
   const view = document.createElement('div');
   view.className = 'read-view';
-  view.appendChild(filePathHead('read-path', input.file_path, input.file_path));
+  const path = input.file_path || input.path || '';
+  view.appendChild(filePathHead('read-path', path, path));
   const meta = [];
   if (typeof input.offset === 'number') meta.push(`从第 ${input.offset} 行起`);
   if (typeof input.limit === 'number') meta.push(`共 ${input.limit} 行`);
@@ -8834,7 +9076,8 @@ function buildWriteView(input) {
   const lines = input.content.split('\n');
   // 末尾换行导致的空行不算一行内容
   const count = lines.length && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
-  view.appendChild(filePathHead('diff-file', `${input.file_path || '(新文件)'}（+${count} 行）`, input.file_path || ''));
+  const filePath = input.file_path || input.path || '';
+  view.appendChild(filePathHead('diff-file', `${filePath || '(新文件)'}（+${count} 行）`, filePath));
   const shown = lines.slice(0, WRITE_MAX_LINES);
   for (const l of shown) view.appendChild(diffLineEl('add', '+', l));
   if (lines.length > WRITE_MAX_LINES) {
@@ -8844,18 +9087,22 @@ function buildWriteView(input) {
 }
 
 // ---------- edit diff view ----------
-// 提取 edit 入参里的 (old_string, new_string) 对；兼容单 edit 与 edits 数组。
+// 提取 edit 入参里的替换对：Claude/opencode 用 (old_string, new_string) 或
+// edits[] 里的同名字段；Pi 用顶层或 edits[] 里的 (oldText, newText)。两种形状
+// 都接受，单条/数组都兼容。
 function editPairs(input) {
   if (!input || typeof input !== 'object') return [];
-  if (typeof input.old_string === 'string' && typeof input.new_string === 'string') {
-    return [[input.old_string, input.new_string]];
-  }
+  const pairOf = (e) => {
+    if (!e || typeof e !== 'object') return null;
+    if (typeof e.old_string === 'string' && typeof e.new_string === 'string') return [e.old_string, e.new_string];
+    if (typeof e.oldText === 'string' && typeof e.newText === 'string') return [e.oldText, e.newText];
+    return null;
+  };
   if (Array.isArray(input.edits)) {
-    return input.edits
-      .filter((e) => e && typeof e.old_string === 'string' && typeof e.new_string === 'string')
-      .map((e) => [e.old_string, e.new_string]);
+    return input.edits.map(pairOf).filter(Boolean);
   }
-  return [];
+  const single = pairOf(input);
+  return single ? [single] : [];
 }
 
 function buildEditDiff(input) {
@@ -8869,8 +9116,9 @@ function buildEditDiff(input) {
     totalAdd += newStr.split('\n').length;
   }
   const stat = `(−${totalDel} +${totalAdd}${pairs.length > 1 ? ` · ${pairs.length} 处` : ''})`;
-  if (input.file_path) {
-    view.appendChild(filePathHead('diff-file', `${input.file_path} ${stat}`, input.file_path));
+  const editPath = input.file_path || input.path || '';
+  if (editPath) {
+    view.appendChild(filePathHead('diff-file', `${editPath} ${stat}`, editPath));
   } else {
     const s = document.createElement('div');
     s.className = 'diff-file diff-stat';
@@ -8963,6 +9211,11 @@ function renderToolResult(block, box, raw) {
   };
   const target = block.tool_use_id && state.toolBlocks[block.tool_use_id];
   if (target) {
+    // Pi tool_execution_update 的实时部分输出在卡片里单独占一块；最终结果
+    // 到达时收掉它，避免和正式 tool-result 重复。
+    const liveOut = target.querySelector(':scope > .tool-body > .tool-live-out');
+    if (liveOut) liveOut.remove();
+    if (state.piToolOut && block.tool_use_id) delete state.piToolOut[block.tool_use_id];
     // Code Mode 的 execute 回执是 JSON（card_id / worker / session）：先把消息
     // 正文里的 ${taskId} 之类补成真实值，再按普通工具结果追加。单条
     // send_message 的 execute 卡同理（native SendMessage 的回执不是 JSON，会静默跳过）。
@@ -9651,6 +9904,7 @@ function liveTake(kind) {
 
 // turn 结束/中断时兜底：固化所有未被完整事件替换的 live block
 function liveFinalizeAll() {
+  if (typeof piStreamFinalizeAll === 'function') piStreamFinalizeAll();
   const l = state.live;
   if (!l) return;
   for (const b of l.blocks) if (!b.taken && !b.done) liveFinalizeBlock(b);
@@ -9790,6 +10044,389 @@ function renderOcReasoningDelta(d, box, ts) {
     return;
   }
   liveThinkingBlock(box, ts, text);
+}
+
+// ---------- Pi token-level streaming (pi_text_delta / pi_thinking_delta) ----------
+// Pi's `message_update` events explicitly separate text_delta / thinking_delta
+// and carry a contentIndex; the backend mints a streamID at message_start and
+// tags the complete assistant blocks at message_end with pi_stream_id /
+// pi_index. Complete blocks replace the matching live block IN PLACE, so text
+// and thinking both stream without duplicate bubbles or block reordering.
+// Refresh replay has no deltas and just renders the complete blocks.
+
+function piIsStreamControlEvent(ev) {
+  if (!ev || ev.kind !== 'stream' || !ev.data) return false;
+  const t = ev.data.type;
+  return t === 'pi_stream_start' || t === 'pi_text_delta' || t === 'pi_thinking_delta'
+    || t === 'pi_stream_complete' || t === 'pi_stream_discard'
+    || t === 'pi_tool_prepare' || t === 'pi_tool_prepare_delta' || t === 'pi_tool_progress'
+    || t === 'pi_retry_start' || t === 'pi_retry_end'
+    || t === 'pi_compaction_start' || t === 'pi_compaction_end';
+}
+
+function piStreamDropBlock(b) {
+  if (!b) return;
+  if (b.paintTimer) { clearTimeout(b.paintTimer); b.paintTimer = null; }
+  if (b.raf) { cancelAnimationFrame(b.raf); b.raf = null; }
+  if (b.kind === 'tool' && b.id && state.toolBlocks && state.toolBlocks[b.id] === b.el) {
+    delete state.toolBlocks[b.id];
+  }
+  if (b.el && b.el.isConnected) {
+    const host = b.el.closest ? b.el.closest('.msg-assistant') : null;
+    b.el.remove();
+    if (host && host.isConnected) {
+      const bubble = host.querySelector('.bubble');
+      if (bubble && !bubble.children.length) host.remove();
+    }
+  }
+  b.el = null;
+  b.done = true;
+}
+
+function piStreamFinalizeBlock(b) {
+  if (!b || b.taken || b.done) return;
+  if (b.kind === 'tool') { piStreamDropBlock(b); return; } // unfinished pending call card
+  if (!b.bodyEl) { b.done = true; return; } // 纯空白前缀从未建 DOM
+  liveFinalizeBlock(b);
+}
+
+function piStreamFinalizeAll() {
+  const st = state.piStream;
+  if (!st) return;
+  for (const b of st.blocks) piStreamFinalizeBlock(b);
+  state.piStream = null;
+}
+
+function piStreamDiscardAll() {
+  const st = state.piStream;
+  if (st) {
+    for (const b of st.blocks) piStreamDropBlock(b);
+  }
+  state.piStream = null;
+  state.piToolOut = {};
+}
+
+function piStreamBegin(id) {
+  if (state.piStream) piStreamFinalizeAll();
+  state.piStream = { id: String(id), blocks: [] };
+  return state.piStream;
+}
+
+function piStreamFor(id) {
+  if (!id) return null;
+  id = String(id);
+  if (!state.piStream || state.piStream.id !== id) piStreamBegin(id);
+  return state.piStream;
+}
+
+function piStreamFindBlock(st, index, kind) {
+  for (const b of st.blocks) {
+    if (b.index === index && b.kind === kind) return b;
+  }
+  return null;
+}
+
+function piStreamNewBlock(st, index, kind) {
+  const b = {
+    kind, index, streamID: st.id, buf: '', el: null, bodyEl: null,
+    done: false, taken: false, raf: null, paintTimer: null, lastPaintAt: 0,
+  };
+  st.blocks.push(b);
+  return b;
+}
+
+// 正文只画进自己的 .pi-stream-seg：thinking / 工具卡可能在正文收尾前挂进同一个
+// .bubble，直接替换 .bubble 会把它们擦掉（同 opencode oc-stream-seg 的教训）。
+function piStreamTextBubble(b, box, ts) {
+  const bubble = addMsg('msg-assistant', 'agent', box, ts);
+  const seg = document.createElement('div');
+  seg.className = 'pi-stream-seg streaming';
+  bubble.appendChild(seg);
+  b.el = bubble.parentElement;
+  b.bodyEl = seg;
+  return b;
+}
+
+function piStreamThinkingBlock(b, box, ts) {
+  const details = document.createElement('details');
+  details.className = 'tool-block thinking-block';
+  details.open = true;
+  const summary = document.createElement('summary');
+  summary.textContent = 'thinking…';
+  const body = document.createElement('div');
+  body.className = 'tool-body streaming';
+  details.append(summary, body);
+  wrapInMsg(details, box, ts);
+  b.el = details;
+  b.bodyEl = body;
+  return b;
+}
+
+function renderPiStreamStart(d) {
+  if (!d || !d.streamID) return;
+  piStreamBegin(d.streamID);
+}
+
+function renderPiTextDelta(d, box, ts) {
+  const id = d && d.streamID;
+  const delta = d && d.delta;
+  if (!id || typeof delta !== 'string' || !delta) return;
+  const st = piStreamFor(id);
+  const index = Number.isInteger(d.index) ? d.index : 0;
+  let b = piStreamFindBlock(st, index, 'text');
+  if (b && b.taken) return;
+  if (!b) b = piStreamNewBlock(st, index, 'text');
+  b.buf += delta;
+  if (!b.bodyEl) {
+    if (!b.buf.trim()) return; // 纯空白前缀不建空气泡，出现正文时连前缀一起画
+    piStreamTextBubble(b, box, ts);
+  }
+  liveSchedulePaint(b);
+}
+
+function renderPiThinkingDelta(d, box, ts) {
+  const id = d && d.streamID;
+  const delta = d && d.delta;
+  if (!id || typeof delta !== 'string' || !delta) return;
+  const st = piStreamFor(id);
+  const index = Number.isInteger(d.index) ? d.index : 0;
+  let b = piStreamFindBlock(st, index, 'thinking');
+  if (b && b.taken) return;
+  if (!b) b = piStreamNewBlock(st, index, 'thinking');
+  b.buf += delta;
+  if (!b.bodyEl) {
+    if (!b.buf.trim()) return;
+    piStreamThinkingBlock(b, box, ts);
+  }
+  liveSchedulePaint(b);
+}
+
+// Pi toolcall_start：先挂一张轻量占位卡（工具名 + 参数生成中），完整
+// tool_use 的 canonical 事件到达后由 renderToolUse 就地替换。
+function renderPiToolPrepare(d, box, ts) {
+  const id = d && d.streamID;
+  if (!id) return;
+  const st = piStreamFor(id);
+  const index = Number.isInteger(d.index) ? d.index : 0;
+  let b = piStreamFindBlock(st, index, 'tool');
+  if (b && b.taken) return;
+  if (b && b.el) return;
+  const name = (d && d.name) || 'tool';
+  const callId = (d && d.id) || ('pi-pending-' + id + '-' + index);
+  const details = document.createElement('details');
+  details.className = 'tool-block tool-running pi-tool-pending';
+  details.dataset.tool = name;
+  const summary = document.createElement('summary');
+  const status = document.createElement('span'); status.className = 'tool-status'; status.textContent = '●';
+  const nm = document.createElement('span'); nm.className = 'tool-name'; nm.textContent = name;
+  const stText = document.createElement('span'); stText.className = 'tool-summary-text'; stText.textContent = '生成参数中…';
+  const elapsed = document.createElement('span'); elapsed.className = 'tool-elapsed';
+  summary.append(status, nm, stText, elapsed);
+  const body = document.createElement('div');
+  body.className = 'tool-body';
+  const pre = document.createElement('pre'); pre.className = 'pi-tool-args';
+  body.appendChild(pre);
+  details.append(summary, body);
+  wrapInMsg(details, box, ts);
+  if (!b) b = piStreamNewBlock(st, index, 'tool');
+  b.id = callId;
+  b.name = name;
+  b.el = details;
+  b.bodyEl = pre;
+  b.buf = '';
+  if (state.toolBlocks) state.toolBlocks[callId] = details;
+}
+
+function renderPiToolPrepareDelta(d) {
+  const id = d && d.streamID;
+  if (!id || state.piStream == null || state.piStream.id !== String(id)) return;
+  const index = Number.isInteger(d.index) ? d.index : 0;
+  const b = piStreamFindBlock(state.piStream, index, 'tool');
+  if (!b || b.taken || b.done) return;
+  b.buf += (d && d.delta) || '';
+  if (b.bodyEl) b.bodyEl.textContent = b.buf.length > 4000 ? b.buf.slice(0, 4000) + '…' : b.buf;
+}
+
+// 工具执行中的实时部分输出：卡片已存在就直接塞进卡片 body 的 .tool-live-out；
+// 若进度先到（卡片未建），先缓存到 state.piToolOut，renderToolUse 建卡后补上。
+function applyPiToolOut(card, text) {
+  if (!card) return;
+  const body = card.querySelector('.tool-body');
+  if (!body) return;
+  let out = body.querySelector(':scope > .tool-live-out');
+  if (!out) {
+    out = document.createElement('pre');
+    out.className = 'tool-live-out';
+    body.appendChild(out);
+  }
+  out.textContent = text;
+  if (card.classList.contains('tool-running')) {
+    const st = card.querySelector('.tool-status');
+    if (st) st.textContent = '●';
+  }
+}
+
+function renderPiToolProgress(d) {
+  const id = d && d.toolCallId;
+  if (!id) return;
+  const text = typeof d.output === 'string' ? d.output : '';
+  if (!text) return;
+  const clipped = text.length > 8000 ? text.slice(0, 8000) + '\n…' : text;
+  state.piToolOut = state.piToolOut || {};
+  state.piToolOut[id] = clipped;
+  const card = state.toolBlocks && state.toolBlocks[id];
+  if (card && card.isConnected) applyPiToolOut(card, clipped);
+}
+
+// ---- Pi transient status / durable compaction summary blocks ----
+function piNoteLine(box, key) {
+  const host = box || $('#messages');
+  if (!host) return null;
+  let el = host.querySelector(`.pi-status-line[data-pi-status="${key}"]`);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'meta-line pi-status-line';
+    el.dataset.piStatus = key;
+    host.appendChild(el);
+  }
+  return el;
+}
+
+function piRemoveNote(box, key) {
+  const host = box || $('#messages');
+  const el = host && host.querySelector(`.pi-status-line[data-pi-status="${key}"]`);
+  if (el) el.remove();
+}
+
+function piReasonLabel(reason) {
+  switch (reason) {
+    case 'threshold': return '上下文超过阈值';
+    case 'manual': return '手动压缩';
+    case 'overflow': return '上下文溢出恢复';
+    case 'branchSummary': return '分支摘要';
+    default: return reason || '自动';
+  }
+}
+
+function renderPiRetryStart(d, box) {
+  const line = piNoteLine(box, 'retry');
+  if (!line) return;
+  const what = d && d.scope === 'summary' ? '摘要生成' : '模型请求';
+  const attempt = d && d.attempt ? `第 ${d.attempt}${d.maxAttempts ? '/' + d.maxAttempts : ''} 次，` : '';
+  const delay = d && d.delayMs ? `${d.delayMs >= 1000 ? (d.delayMs / 1000).toFixed(d.delayMs % 1000 ? 1 : 0) + ' 秒' : d.delayMs + ' 毫秒'}后` : '';
+  const err = d && d.errorMessage ? `：${d.errorMessage}` : '';
+  line.textContent = `⟳ ${what}失败，${attempt}${delay}重试${err}`;
+  line.classList.remove('pi-status-ok', 'pi-status-err');
+}
+
+function renderPiRetryEnd(d, box) {
+  const line = piNoteLine(box, 'retry');
+  if (!line) return;
+  if (d && d.success) {
+    line.textContent = `✓ 重试成功${d.attempt ? `（第 ${d.attempt} 次）` : ''}`;
+    line.classList.add('pi-status-ok');
+    line.classList.remove('pi-status-err');
+  } else {
+    const err = d && d.finalError ? `：${d.finalError}` : '';
+    line.textContent = `✗ 重试失败${err}`;
+    line.classList.add('pi-status-err');
+    line.classList.remove('pi-status-ok');
+  }
+}
+
+function renderPiCompactionStart(d, box) {
+  const line = piNoteLine(box, 'compaction');
+  if (!line) return;
+  line.textContent = `🗜 正在压缩上下文（${piReasonLabel(d && d.reason)}）…`;
+  line.classList.remove('pi-status-ok', 'pi-status-err');
+}
+
+function renderPiCompactionEnd(d, box) {
+  const line = piNoteLine(box, 'compaction');
+  if (!line) return;
+  if (d && d.ok) {
+    line.remove(); // the durable pi_summary block that follows takes over
+  } else if (d && d.aborted) {
+    line.textContent = `上下文压缩已取消（${piReasonLabel(d.reason)}）`;
+  } else {
+    line.textContent = `✗ 上下文压缩失败${d && d.errorMessage ? '：' + d.errorMessage : ''}`;
+    line.classList.add('pi-status-err');
+  }
+}
+
+function renderPiSummary(d, box) {
+  if (!d || !String(d.summary || '').trim()) return;
+  const host = box || $('#messages');
+  const details = document.createElement('details');
+  details.className = 'pi-summary';
+  const summary = document.createElement('summary');
+  const label = d.subtype === 'branch_summary' ? '分支摘要' : '上下文摘要';
+  let tok = '';
+  if (typeof d.tokensBefore === 'number' && d.tokensBefore > 0) {
+    tok = ` · 压缩前约 ${d.tokensBefore.toLocaleString()} tokens`;
+  }
+  summary.textContent = `${label}${tok}`;
+  const body = document.createElement('div');
+  body.className = 'pi-summary-body';
+  body.innerHTML = md(d.summary || '');
+  details.append(summary, body);
+  host.appendChild(details);
+}
+
+// 完整 assistant 块到达时按 (streamID, contentIndex, kind) 精确取走 live 块。
+// 返回 null 表示不是本流的块（或元数据缺失），调用方退回既有的通用路径。
+function piTakeLiveBlock(streamID, index, kind) {
+  const st = state.piStream;
+  if (!st || !streamID || st.id !== String(streamID)) return null;
+  const ix = Number(index);
+  if (!Number.isInteger(ix)) return null;
+  for (const b of st.blocks) {
+    if (b.kind === kind && b.index === ix && !b.taken) {
+      b.taken = true;
+      if (b.paintTimer) { clearTimeout(b.paintTimer); b.paintTimer = null; }
+      if (b.raf) { cancelAnimationFrame(b.raf); b.raf = null; }
+      return b;
+    }
+  }
+  return null;
+}
+
+// 用最终 markdown 就地替换流式正文段（保留同一气泡里的兄弟节点）；去掉
+// .pi-stream-seg 包装后 DOM 与刷新回放完全同形。
+function piFinalizeTextLiveBlock(b, text) {
+  const seg = b && b.bodyEl;
+  if (!seg || !seg.parentNode) return false;
+  const parent = seg.parentNode;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = md(text);
+  const frag = document.createDocumentFragment();
+  while (tmp.firstChild) frag.appendChild(tmp.firstChild);
+  seg.classList.remove('streaming');
+  parent.replaceChild(frag, seg);
+  b.buf = text;
+  b.done = true;
+  b.bodyEl = null;
+  return true;
+}
+
+function piStreamComplete(d) {
+  const id = d && d.streamID;
+  const st = state.piStream;
+  if (!st || (id && st.id !== String(id))) return;
+  // Normal path: every displayable block was taken and replaced in place by its
+  // canonical assistant event. Anything left is an empty/ignored block: keep
+  // whatever was already painted, just settle it and clear the stream state.
+  for (const b of st.blocks) piStreamFinalizeBlock(b);
+  state.piStream = null;
+}
+
+function piStreamDiscard(d) {
+  const id = d && d.streamID;
+  const st = state.piStream;
+  if (!st || (id && st.id !== String(id))) return;
+  for (const b of st.blocks) piStreamDropBlock(b);
+  state.piStream = null;
+  state.piToolOut = {};
 }
 
 // 单条事件渲染失败不能拖垮整段回放。renderEvent 里全是 DOM 手术（md 的代码块壳、
@@ -10524,6 +11161,21 @@ function renderEvent(ev, box) {
         // 空消息过滤：无正文的 text/thinking 不占位（Claude 5 会发无文本 thinking，
         // 中断/空 delta 也会留下空壳），否则时间线被空白块切断。
         if (block.type === 'text') {
+          // Pi：流式正文块带 pi_stream_id / pi_index，完整文本就地替换（换正文
+          // 不换气泡、不挪位置，兄弟 thinking/工具卡不受影响）。
+          const piLive = typeof piTakeLiveBlock === 'function'
+            ? piTakeLiveBlock(block.pi_stream_id, block.pi_index, 'text') : null;
+          if (piLive) {
+            if (block.text && block.text.trim()) {
+              if (piFinalizeTextLiveBlock(piLive, block.text)) continue;
+              piLive.done = true;
+            } else {
+              if (piLive.bodyEl && piLive.bodyEl.isConnected) piLive.bodyEl.remove();
+              if (piLive.el && piLive.el.isConnected && !piLive.el.querySelector('.bubble').children.length) piLive.el.remove();
+              piLive.done = true;
+              continue;
+            }
+          }
           if (!block.text || !block.text.trim()) {
             // 空正文不占位（Claude 5 会发无文本 thinking；opencode 每步还会在
             // reasoning 与工具之间吐一个纯空白的 text part，实测正文就是
@@ -10564,7 +11216,9 @@ function renderEvent(ev, box) {
           if (!block.name) continue;
           renderToolUse(block, box, ev.ts);
         } else if (block.type === 'thinking') {
-          const lb = liveTake('thinking');
+          const piLive = typeof piTakeLiveBlock === 'function'
+            ? piTakeLiveBlock(block.pi_stream_id, block.pi_index, 'thinking') : null;
+          const lb = piLive || liveTake('thinking');
           if (block.thinking && block.thinking.trim()) {
             const details = document.createElement('details');
             details.className = 'tool-block thinking-block';
@@ -10579,13 +11233,43 @@ function renderEvent(ev, box) {
             // 收到完整 thinking 块），于是原消息里的 live 块被摘走后就剩一个空气
             // 泡，后到的工具卡又跟它分了家。就地替换既保住原气泡，也让同一事件的
             // thinking / 工具卡留在同一处。
-            if (lb && lb.el.isConnected) lb.el.replaceWith(details);
+            if (lb && lb.el && lb.el.isConnected) lb.el.replaceWith(details);
             else wrapInMsg(details, box, ev.ts);
+            if (piLive) piLive.done = true;
+          } else if (piLive) {
+            if (piLive.el && piLive.el.isConnected) piLive.el.remove();
+            piLive.done = true;
           } else if (lb) {
             liveFinalizeBlock(lb); // 完整版被后端 strip 成空，保留 live 版
           }
         }
       }
+    } else if (d.type === 'pi_stream_start') {
+      renderPiStreamStart(d);
+    } else if (d.type === 'pi_text_delta') {
+      renderPiTextDelta(d, box, ev.ts);
+    } else if (d.type === 'pi_thinking_delta') {
+      renderPiThinkingDelta(d, box, ev.ts);
+    } else if (d.type === 'pi_stream_complete') {
+      piStreamComplete(d);
+    } else if (d.type === 'pi_stream_discard') {
+      piStreamDiscard(d);
+    } else if (d.type === 'pi_tool_prepare') {
+      renderPiToolPrepare(d, box, ev.ts);
+    } else if (d.type === 'pi_tool_prepare_delta') {
+      renderPiToolPrepareDelta(d);
+    } else if (d.type === 'pi_tool_progress') {
+      renderPiToolProgress(d);
+    } else if (d.type === 'pi_retry_start') {
+      renderPiRetryStart(d, box);
+    } else if (d.type === 'pi_retry_end') {
+      renderPiRetryEnd(d, box);
+    } else if (d.type === 'pi_compaction_start') {
+      renderPiCompactionStart(d, box);
+    } else if (d.type === 'pi_compaction_end') {
+      renderPiCompactionEnd(d, box);
+    } else if (d.type === 'pi_summary') {
+      renderPiSummary(d, box);
     } else if (d.type === 'oc_text_delta') {
       renderOcTextDelta(d, box, ev.ts);
     } else if (d.type === 'oc_reasoning_delta') {
@@ -11990,6 +12674,10 @@ async function refreshPendingEffort() {
       const ms = await modelsForProvider(p.provider, p.cli);
       const model = p.model || (ms[0] && ms[0].name) || '';
       keys = codexEffortsFor(await codexCatalogFor(p.cli, p.provider), model);
+    } else if (engine === 'pi') {
+      const ms = await modelsForProvider(p.provider, p.cli);
+      const model = p.model || (ms[0] && ms[0].name) || '';
+      keys = piEffortsFor(await piCatalogFor(p.cli, p.provider), model);
     } else if (engine === 'dsh') {
       keys = DSH_EFFORTS;
     }
@@ -12511,12 +13199,20 @@ $('#btn-expand').onclick = () => setSidebarCollapsed(false);
 
 // ---------- modals ----------
 function openModal(sel) { $(sel).classList.remove('hidden'); }
-function closeModal(el) { el.closest('.modal').classList.add('hidden'); }
+function closeModal(el) {
+  const m = el.closest('.modal');
+  m.classList.add('hidden');
+  if (m.id === 'modal-pi-tree' && typeof piTreeTarget !== 'undefined') piTreeTarget = null;
+}
 document.querySelectorAll('[data-close]').forEach((b) => {
   b.onclick = () => closeModal(b);
 });
 document.querySelectorAll('.modal').forEach((m) => {
-  m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
+  m.addEventListener('click', (e) => {
+    if (e.target !== m) return;
+    m.classList.add('hidden');
+    if (m.id === 'modal-pi-tree' && typeof piTreeTarget !== 'undefined') piTreeTarget = null;
+  });
 });
 
 // ---------- 设置 modal（通知开关，存 localStorage，见上方通知模块） ----------
@@ -12535,7 +13231,44 @@ $('#btn-settings').onclick = () => {
   openModal('#modal-settings');
   loadMaWorkerSettings();
   loadMaAutocreateSetting();
+  refreshPiAuthStatus();
 };
+
+// Settings → Pi 登录状态：逐个 Pi provider 调 /api/pi-auth（服务端跑
+// `pi auth check --provider <id> --json`），显示已就绪/未登录与登录命令提示。
+async function refreshPiAuthStatus() {
+  const el = $('#pi-auth-status');
+  if (!el) return;
+  el.style.whiteSpace = 'pre-line';
+  const clis = (state.clis || []).filter((c) => c.kind === 'pi');
+  if (!clis.length) {
+    el.textContent = '未配置 Pi CLI（config.yaml 中 kind: pi）';
+    return;
+  }
+  const provs = (state.providers || []).filter((p) => p.kind === 'pi');
+  if (!provs.length) {
+    el.textContent = '未发现 Pi provider：可在 config.yaml 声明，或运行 pi auth login <provider> 后等待自动发现';
+    return;
+  }
+  el.textContent = '正在检测…';
+  const cliName = clis[0].name;
+  const lines = [];
+  for (const p of provs) {
+    try {
+      const res = await api(`/api/pi-auth?cli=${encodeURIComponent(cliName)}&provider=${encodeURIComponent(p.name)}`);
+      const pid = res.provider_id || p.provider_id || p.name;
+      if (res.status === 'ready') {
+        lines.push(`${p.name}（${pid}）：已就绪${res.auth_type ? ' · ' + res.auth_type : ''}`);
+      } else {
+        const reason = res.reason ? ' · ' + res.reason : '';
+        lines.push(`${p.name}（${pid}）：${res.status || '未就绪'}${reason}（可运行 pi auth login ${pid}）`);
+      }
+    } catch (err) {
+      lines.push(`${p.name}：检测失败（${err.message}）`);
+    }
+  }
+  el.textContent = lines.join('\n');
+}
 
 $('#pref-banner').addEventListener('change', async (e) => {
   const prefs = notifyPrefs();
@@ -12711,7 +13444,7 @@ async function refreshMaWorkerModel(value) {
   if (!providerName) { render([]); return; }
   const kind = provKind(providerName);
   const dynamic = !!cliName && (kind === 'opencode' || kind === 'mcode' || kind === 'qoder'
-    || kind === 'codex' || (kind === 'claude' && cliHasModelsCommand(cliName)));
+    || kind === 'codex' || kind === 'pi' || (kind === 'claude' && cliHasModelsCommand(cliName)));
   if (!dynamic) { render(providerModels(providerName)); return; }
   // 竞态防护：连点切换 provider/cli 时，先发后到的请求不能覆盖当前下拉。
   const token = providerName + '|' + cliName;
@@ -12764,6 +13497,8 @@ async function refreshMaWorkerEffort(value) {
     keys = qoderEfforts(await qoderCatalogFor(cliName, providerName));
   } else if (kind === 'codex' && cliName && providerName) {
     keys = codexEffortsFor(await codexCatalogFor(cliName, providerName), modelName);
+  } else if (kind === 'pi' && cliName && providerName) {
+    keys = piEffortsFor(await piCatalogFor(cliName, providerName), modelName);
   } else if (kind === 'dsh') {
     keys = DSH_EFFORTS;
   } else if (kind === 'claude') {
@@ -13115,6 +13850,7 @@ function renderStats(stats) {
   if (engines.qoder) scopeParts.push(`qoder ${fmtInt(engines.qoder)} 个（~/.qoder-cn/projects）`);
   if (engines.codex) scopeParts.push(`codex ${fmtInt(engines.codex)} 个`);
   if (engines.dsh) scopeParts.push(`dsh ${fmtInt(engines.dsh)} 个（~/.dsh/sessions）`);
+  if (engines.pi) scopeParts.push(`pi ${fmtInt(engines.pi)} 个（~/.pi/agent/sessions）`);
   $('#stats-scope').textContent = scopeParts.join(' + ') || (stats.total_sessions ? '本机全部会话' : '无');
   const daily = stats.daily_activity || [];
   const totalTokens = (stats.daily_model_tokens || []).reduce(
@@ -13365,6 +14101,7 @@ const IMPORT_HINTS = {
   qoder: 'qoder 会话存于 <code>~/.qoder-cn/projects/&lt;cwd-slug&gt;/&lt;session-id&gt;.jsonl</code>（与 Claude Code 同构，只是 home 不同）。也可以 <code>qoderclicn --list-sessions</code> 看当前项目的会话。',
   codex: 'codex 会话存于 <code>$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-&lt;session-id&gt;.jsonl</code>（wrapper 的 home 以 <code>cli.home</code> 为准）。导入时按 transcript 里的模型对齐到所选 provider。',
   dsh: 'dsh 会话存于 <code>$DSH_HOME/sessions/&lt;cwd-slug&gt;/&lt;session-id&gt;/session.vN.jsonl.zstd</code>（默认 home 是 <code>~/.dsh</code>）。导入时按 transcript 里的模型对齐到所选 provider。',
+  pi: 'pi 会话存于 <code>~/.pi/agent/sessions/&lt;cwd-slug&gt;/&lt;timestamp&gt;_&lt;session-id&gt;.jsonl</code>（<code>cli.home</code> 或 <code>PI_CODING_AGENT_DIR</code> 可改 agent 目录）。导入时按 transcript 里的模型对齐到所选 provider。',
 };
 
 function syncImportTabs(kind) {
@@ -13426,20 +14163,21 @@ async function scanImport() {
     ? '工作目录（mcode 不记录会话目录，导入时按此设置）'
     : (kind === 'opencode' ? '工作目录过滤（留空 = 全部项目）' : '工作目录过滤');
   const params = new URLSearchParams();
-  if (kind === 'opencode' || kind === 'mcode' || kind === 'codex' || kind === 'dsh') {
-    // opencode / mcode / codex / dsh 的会话源在各自 CLI 自己的存储里，按 cli 查询
+  if (kind === 'opencode' || kind === 'mcode' || kind === 'codex' || kind === 'dsh' || kind === 'pi') {
+    // opencode / mcode / codex / dsh / pi 的会话源在各自 CLI 自己的存储里，按 cli 查询
     params.set('cli', cliSel.value);
   }
-  // claude / qoder / opencode / codex / dsh 都记录会话目录，cwd 是过滤条件；
+  // claude / qoder / opencode / codex / dsh / pi 都记录会话目录，cwd 是过滤条件；
   // 留空时服务端列全部项目。
-  if (cwd && (kind === 'claude' || kind === 'qoder' || kind === 'opencode' || kind === 'codex' || kind === 'dsh')) params.set('cwd', cwd);
+  if (cwd && (kind === 'claude' || kind === 'qoder' || kind === 'opencode' || kind === 'codex' || kind === 'dsh' || kind === 'pi')) params.set('cwd', cwd);
   if (prefix) params.set('prefix', prefix);
   const url = (kind === 'claude'
       ? '/api/claude-sessions'
       : (kind === 'mcode' ? '/api/mcode-sessions'
         : (kind === 'qoder' ? '/api/qoder-sessions'
           : (kind === 'codex' ? '/api/codex-sessions'
-            : (kind === 'dsh' ? '/api/dsh-sessions' : '/api/opencode-sessions')))))
+            : (kind === 'dsh' ? '/api/dsh-sessions'
+              : (kind === 'pi' ? '/api/pi-sessions' : '/api/opencode-sessions'))))))
     + '?' + params.toString();
   try {
     state.importList = await api(url);
@@ -13532,7 +14270,7 @@ async function selectImportPreview(item, row) {
     pane.innerHTML = '<div class="ip-empty">加载中…</div>';
     const params = new URLSearchParams({ id: item.session_id });
     const kind = state.importKind;
-    if (kind === 'opencode' || kind === 'mcode' || kind === 'codex' || kind === 'dsh') {
+    if (kind === 'opencode' || kind === 'mcode' || kind === 'codex' || kind === 'dsh' || kind === 'pi') {
       params.set('cli', $('#import-cli').value);
     } else if (item.cwd) {
       params.set('cwd', item.cwd);
@@ -13542,7 +14280,8 @@ async function selectImportPreview(item, row) {
         : (kind === 'mcode' ? 'mcode-sessions'
           : (kind === 'qoder' ? 'qoder-sessions'
             : (kind === 'codex' ? 'codex-sessions'
-              : (kind === 'dsh' ? 'dsh-sessions' : 'opencode-sessions'))));
+              : (kind === 'dsh' ? 'dsh-sessions'
+                : (kind === 'pi' ? 'pi-sessions' : 'opencode-sessions')))));
       p = await api('/api/' + base + '/preview?' + params.toString());
     } catch (e) {
       pane.innerHTML = '<div class="ip-empty">加载失败：' + e.message + '</div>';
@@ -13665,7 +14404,7 @@ function renderModelOptions(sel, providerName) {
   // opencode / mcode / qoder 的模型不在 config 里静态声明（可用集合由 CLI 自己
   // 决定），异步拉目录后重建；dataset.provider 防止连点切换时旧请求覆盖新结果。
   const kind = provKind(providerName);
-  if (kind === 'opencode' || kind === 'mcode' || kind === 'qoder' || kind === 'codex'
+  if (kind === 'opencode' || kind === 'mcode' || kind === 'qoder' || kind === 'codex' || kind === 'pi'
     || (kind === 'claude' && cliHasModelsCommand($('#ns-cli').value))) {
     const cliName = $('#ns-cli').value;
     sel.dataset.provider = providerName;
@@ -14418,6 +15157,19 @@ function applyMemberColor(bubble, memberID) {
   const row = bubble.closest('.msg') || bubble.parentElement;
   if (row) row.style.setProperty('--agent-color', `var(--agent-${(idx % 8) + 1})`);
 }
+// 群成员流式草稿：已完成块（buf）+ 仍在生成的 Pi token 增量（partials）拼成
+// 纯文本；member_end 时由完整文本 md() 替换。非流式引擎没有 partials，退化成
+// 原来的「整块追加」。
+function groupLiveRender(live) {
+  if (!live || !live.bubble) return;
+  const parts = [];
+  if (live.buf) parts.push(live.buf);
+  for (const key of (live.partialOrder || [])) {
+    const t = live.partials && live.partials[key];
+    if (t) parts.push(t);
+  }
+  live.bubble.textContent = parts.join('\n\n');
+}
 function gStatusLine(key, text) {
   const box = $('#group-messages');
   let el = box.querySelector(`[data-gstatus="${key}"]`);
@@ -14476,11 +15228,48 @@ function connectGroupEvents(gid) {
       if (!live) {
         const bubble = addMsg('msg-assistant group-member-msg', escapeHtml(d.member_name || '成员'), box);
         applyMemberColor(bubble, d.member_id);
-        live = turn[d.member_id] = { bubble, buf: '' };
+        live = turn[d.member_id] = { bubble, buf: '', partials: {}, partialOrder: [] };
+      }
+      if (d.stream_id) {
+        const key = `${d.stream_id}:${d.index || 0}`;
+        if (live.partials && live.partials[key] != null) {
+          delete live.partials[key];
+          live.partialOrder = (live.partialOrder || []).filter((k) => k !== key);
+        }
       }
       live.buf += (live.buf ? '\n\n' : '') + (d.text || '');
-      live.bubble.textContent = live.buf; // 流式先纯文本，结束再 md
+      groupLiveRender(live);
       gClearStatus(`begin-${d.turn_id}-${d.member_id}`);
+    } else if (d.type === 'member_delta') {
+      state.groupLive = state.groupLive || {};
+      const turn = (state.groupLive[d.turn_id] = state.groupLive[d.turn_id] || {});
+      let live = turn[d.member_id];
+      if (!live) {
+        const bubble = addMsg('msg-assistant group-member-msg', escapeHtml(d.member_name || '成员'), box);
+        applyMemberColor(bubble, d.member_id);
+        live = turn[d.member_id] = { bubble, buf: '', partials: {}, partialOrder: [] };
+      }
+      live.partials = live.partials || {};
+      live.partialOrder = live.partialOrder || [];
+      const key = `${d.stream_id || ''}:${d.index || 0}`;
+      if (live.partials[key] == null) {
+        live.partials[key] = '';
+        live.partialOrder.push(key);
+      }
+      live.partials[key] += d.delta || '';
+      groupLiveRender(live);
+      gClearStatus(`begin-${d.turn_id}-${d.member_id}`);
+    } else if (d.type === 'member_stream_discard') {
+      const turn = state.groupLive && state.groupLive[d.turn_id];
+      const live = turn && turn[d.member_id];
+      if (live && live.partials) {
+        const prefix = `${d.stream_id || ''}:`;
+        for (const k of Object.keys(live.partials)) {
+          if (k.startsWith(prefix)) delete live.partials[k];
+        }
+        live.partialOrder = (live.partialOrder || []).filter((k) => !k.startsWith(prefix));
+        groupLiveRender(live);
+      }
     } else if (d.type === 'member_end') {
       const turn = state.groupLive && state.groupLive[d.turn_id];
       const live = turn && turn[d.member_id];
@@ -14572,6 +15361,10 @@ async function refreshNgEffort(row, wrap) {
   }
   if (kind === 'codex') {
     apply('codex', codexEffortsFor(await codexCatalogFor(cliName, provName), model.value));
+    return;
+  }
+  if (kind === 'pi') {
+    apply('pi', piEffortsFor(await piCatalogFor(cliName, provName), model.value));
     return;
   }
   if (kind === 'dsh') {
@@ -14880,16 +15673,35 @@ $('#modal-goal').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submitGoal();
 });
 
-// ---------- composer 模型组合触发器（C2：provider · 模型 · 推理） ----------
-// 桌面端 composer 右组：CLI 原生胶囊 + 一颗自绘组合触发器（provider · 模型 ·
-// effort）。provider/model/effort 三个原生 select 仍保留在 DOM 里（CSS 隐藏），
-// 作为唯一状态源：菜单只做「改 select 值 + dispatch change」，所以既有 change
-// handler（PATCH、pendingSwitch 草稿、provider→model→effort 联动）和移动端底部
-// sheet 的 syncSheetSelect 都不用改。根层三行（Provider / 模型 / 推理档位）→
+// ---------- 模型组合触发器（provider · 模型 · 推理；composer 与新建会话页共用） ----------
+// 右组：CLI 原生胶囊 + 一颗自绘组合触发器（provider · 模型 · effort）。
+// provider/model/effort 三个原生 select 仍保留在 DOM 里（CSS 隐藏），作为唯一
+// 状态源：菜单只做「改 select 值 + dispatch change」，既有 change handler
+// （PATCH、pendingSwitch 草稿、provider→model→effort 联动、新建会话的
+// refreshNsEffort / nsSend）都不用改。根层三行（Provider / 模型 / 推理档位）→
 // 钻入各自选项列表（选项文案直接取原生 select 的 option）。
+// 同一套代码通过 MC_INSTANCES 服务主 composer（session-*，默认实例）和
+// 新建会话页（ns-*）；新增入口只需加一份 id 映射，不要复制交互逻辑。
 const mcState = { pane: 'root', slide: '', skipMorph: false };
-let mcCloseTimer = null;
-let mcSlideTimer = null;
+const mcStateNs = { pane: 'root', slide: '', skipMorph: false };
+const MC_INSTANCES = [
+  {
+    key: 'session', state: mcState,
+    cli: 'session-cli', provider: 'session-provider', model: 'session-model', effort: 'session-effort',
+    combo: 'session-model-combo', trigger: 'session-model-trigger', menu: 'session-model-menu',
+    closeTimer: null, slideTimer: null,
+  },
+  {
+    key: 'ns', state: mcStateNs,
+    cli: 'ns-cli', provider: 'ns-provider', model: 'ns-model', effort: 'ns-effort',
+    combo: 'ns-model-combo', trigger: 'ns-model-trigger', menu: 'ns-model-menu',
+    closeTimer: null, slideTimer: null,
+  },
+];
+const mcDefaultInst = MC_INSTANCES[0];
+
+function mcInst(inst) { return inst || mcDefaultInst; }
+function mcById(inst, key) { return document.getElementById(mcInst(inst)[key]); }
 
 function mcLabel(sel) {
   if (!sel) return '';
@@ -14897,9 +15709,13 @@ function mcLabel(sel) {
   return o ? o.textContent : '';
 }
 
-function mcMenuOpen() {
-  const menu = document.getElementById('session-model-menu');
+function mcMenuOpen(inst) {
+  const menu = mcById(inst, 'menu');
   return !!menu && !menu.classList.contains('hidden') && !menu.classList.contains('closing');
+}
+
+function mcOpenInst() {
+  return MC_INSTANCES.find((inst) => mcMenuOpen(inst)) || null;
 }
 
 function mcReducedMotion() {
@@ -14908,8 +15724,8 @@ function mcReducedMotion() {
 
 // CLI 原生胶囊按当前选项贴合宽度（否则会占最宽 option 的 150px 留白）；
 // 超过 max 才省略 + title 显示全名。
-function fitCliPill() {
-  const sel = $('#session-cli');
+function fitCliPill(inst) {
+  const sel = mcById(inst, 'cli');
   if (!sel) return;
   const cs = getComputedStyle(sel);
   const ctx = fitCliPill._ctx || (fitCliPill._ctx = document.createElement('canvas').getContext('2d'));
@@ -14921,22 +15737,24 @@ function fitCliPill() {
   sel.title = txt || 'CLI';
 }
 
-function mcFocusFirstRow() {
-  const menu = document.getElementById('session-model-menu');
-  if (!menu || !mcMenuOpen()) return;
+function mcFocusFirstRow(inst) {
+  const menu = mcById(inst, 'menu');
+  if (!menu || !mcMenuOpen(inst)) return;
   const first = menu.querySelector('.mc-row:not([disabled])');
   if (first) first.focus();
 }
 
-function renderModelMenu() {
-  const menu = document.getElementById('session-model-menu');
-  if (!menu || !mcMenuOpen()) return;
-  const pSel = document.getElementById('session-provider');
-  const mSel = document.getElementById('session-model');
-  const eSel = document.getElementById('session-effort');
+function renderModelMenu(inst) {
+  const I = mcInst(inst);
+  const st = I.state;
+  const menu = mcById(I, 'menu');
+  if (!menu || !mcMenuOpen(I)) return;
+  const pSel = mcById(I, 'provider');
+  const mSel = mcById(I, 'model');
+  const eSel = mcById(I, 'effort');
   const effHidden = !eSel || eSel.classList.contains('hidden');
-  if (mcState.pane === 'effort' && effHidden) mcState.pane = 'root';
-  const pane = mcState.pane;
+  if (st.pane === 'effort' && effHidden) st.pane = 'root';
+  const pane = st.pane;
 
   // 根层只变了值（如 provider 选中后的异步 PATCH 重建了 model/effort select）时
   // 原地改文本即可：整表重建会把刚起的回退滑动动画打断。
@@ -14950,22 +15768,22 @@ function renderModelMenu() {
         const v = row.querySelector('.mc-val');
         if (v) v.textContent = vals[i] || '—';
       });
-      mcState.slide = '';
-      mcState.skipMorph = false;
+      st.slide = '';
+      st.skipMorph = false;
       return;
     }
   }
 
-  const slide = mcState.slide;
-  mcState.slide = '';
-  const prevH = (mcState.skipMorph || mcReducedMotion()) ? 0 : menu.offsetHeight;
-  mcState.skipMorph = false;
+  const slide = st.slide;
+  st.slide = '';
+  const prevH = (st.skipMorph || mcReducedMotion()) ? 0 : menu.offsetHeight;
+  st.skipMorph = false;
   if (menu._mcMorph) {
     try { menu._mcMorph.cancel(); } catch (_) {}
     menu._mcMorph = null;
   }
   menu.classList.remove('mc-morphing', 'mc-slide-fwd', 'mc-slide-back');
-  if (mcSlideTimer) { clearTimeout(mcSlideTimer); mcSlideTimer = null; }
+  if (I.slideTimer) { clearTimeout(I.slideTimer); I.slideTimer = null; }
   menu.dataset.pane = pane;
   menu.innerHTML = '';
   let rowIdx = 0;
@@ -14983,10 +15801,10 @@ function renderModelMenu() {
       b.querySelector('.mc-lbl').textContent = label;
       b.querySelector('.mc-val').textContent = value || '—';
       b.addEventListener('click', () => {
-        mcState.pane = next;
-        mcState.slide = 'fwd';
-        renderModelMenu();
-        mcFocusFirstRow();
+        st.pane = next;
+        st.slide = 'fwd';
+        renderModelMenu(I);
+        mcFocusFirstRow(I);
       });
       return addRow(b);
     };
@@ -15000,10 +15818,10 @@ function renderModelMenu() {
     back.innerHTML = '<span class="mc-lbl">‹</span><span class="mc-val"></span>';
     back.querySelector('.mc-val').textContent = pane === 'provider' ? 'Provider' : pane === 'model' ? '模型' : '推理档位';
     back.addEventListener('click', () => {
-      mcState.pane = 'root';
-      mcState.slide = 'back';
-      renderModelMenu();
-      mcFocusFirstRow();
+      st.pane = 'root';
+      st.slide = 'back';
+      renderModelMenu(I);
+      mcFocusFirstRow(I);
     });
     addRow(back);
 
@@ -15022,7 +15840,7 @@ function renderModelMenu() {
         b.innerHTML = '<span class="mc-opt-name"></span><span class="mc-check" aria-hidden="true"></span>';
         b.querySelector('.mc-opt-name').textContent = o.textContent;
         b.querySelector('.mc-check').textContent = o.value === cur ? '✓' : '';
-        b.addEventListener('click', () => mcPick(sel.id, o.value));
+        b.addEventListener('click', () => mcPick(sel.id, o.value, I));
         addRow(b);
         any = true;
       }
@@ -15038,9 +15856,9 @@ function renderModelMenu() {
   // 钻入 / 返回的方向滑动（行元素刚重建，加类即触发 keyframes）
   if ((slide === 'fwd' || slide === 'back') && !mcReducedMotion()) {
     menu.classList.add(slide === 'fwd' ? 'mc-slide-fwd' : 'mc-slide-back');
-    mcSlideTimer = setTimeout(() => {
+    I.slideTimer = setTimeout(() => {
       menu.classList.remove('mc-slide-fwd', 'mc-slide-back');
-      mcSlideTimer = null;
+      I.slideTimer = null;
     }, 260);
   }
 
@@ -15065,47 +15883,56 @@ function renderModelMenu() {
   }
 }
 
-function mcPick(selId, value) {
+function mcPick(selId, value, inst) {
+  const I = mcInst(inst);
+  const st = I.state;
   const sel = document.getElementById(selId);
   if (!sel) return;
   const prev = sel.value;
   sel.value = value;
   if (sel.value !== value) return; // 选项被并发重建、值不存在：不动
-  if (selId === 'session-model' || selId === 'session-effort') {
+  if (selId === I.model || selId === I.effort) {
     if (prev !== value) sel.dispatchEvent(new Event('change', { bubbles: true }));
-    closeModelMenu(true);
+    closeModelMenu(true, I);
   } else {
     // provider 选完回根层（带方向滑动）；模型列表由既有 handler 按新 provider 重建
-    mcState.pane = 'root';
-    mcState.slide = 'back';
+    st.pane = 'root';
+    st.slide = 'back';
     if (prev !== value) sel.dispatchEvent(new Event('change', { bubbles: true }));
-    syncModelCombo();
-    mcFocusFirstRow();
+    syncModelCombo(I);
+    mcFocusFirstRow(I);
   }
 }
 
-function mcOpenPane(pane) {
-  const menu = document.getElementById('session-model-menu');
+function mcOpenPane(pane, inst) {
+  const I = mcInst(inst);
+  const menu = mcById(I, 'menu');
   if (!menu) return;
-  openModelMenu();
-  mcState.pane = pane;
-  mcState.slide = 'fwd';
-  mcState.skipMorph = true;
-  renderModelMenu();
-  mcFocusFirstRow();
+  openModelMenu(I);
+  I.state.pane = pane;
+  I.state.slide = 'fwd';
+  I.state.skipMorph = true;
+  renderModelMenu(I);
+  mcFocusFirstRow(I);
 }
 
-function openModelMenu() {
-  const menu = document.getElementById('session-model-menu');
-  const trigger = document.getElementById('session-model-trigger');
+function openModelMenu(inst) {
+  const I = mcInst(inst);
+  const menu = mcById(I, 'menu');
+  const trigger = mcById(I, 'trigger');
   if (!menu || !trigger) return;
-  if (mcCloseTimer) { clearTimeout(mcCloseTimer); mcCloseTimer = null; }
+  // 同一时间只保持一个组合菜单展开（主 composer / 新建会话页共用页面）。
+  for (const other of MC_INSTANCES) {
+    if (other !== I && mcMenuOpen(other)) closeModelMenu(false, other);
+  }
+  if (I.closeTimer) { clearTimeout(I.closeTimer); I.closeTimer = null; }
   const wasClosing = menu.classList.contains('closing');
   menu.classList.remove('closing');
-  mcState.pane = 'root';
-  mcState.slide = '';
-  mcState.skipMorph = true;
-  if (mcSlideTimer) { clearTimeout(mcSlideTimer); mcSlideTimer = null; }
+  const st = I.state;
+  st.pane = 'root';
+  st.slide = '';
+  st.skipMorph = true;
+  if (I.slideTimer) { clearTimeout(I.slideTimer); I.slideTimer = null; }
   menu.classList.remove('mc-slide-fwd', 'mc-slide-back');
   menu.classList.remove('hidden');
   if (wasClosing) {
@@ -15115,22 +15942,24 @@ function openModelMenu() {
     menu.style.animation = '';
   }
   trigger.setAttribute('aria-expanded', 'true');
-  syncModelCombo();
-  mcFocusFirstRow();
+  syncModelCombo(I);
+  mcFocusFirstRow(I);
 }
 
-function closeModelMenu(refocus) {
-  const menu = document.getElementById('session-model-menu');
-  const trigger = document.getElementById('session-model-trigger');
+function closeModelMenu(refocus, inst) {
+  const I = mcInst(inst);
+  const menu = mcById(I, 'menu');
+  const trigger = mcById(I, 'trigger');
   if (!menu || menu.classList.contains('hidden') || menu.classList.contains('closing')) return;
   if (trigger) {
     trigger.setAttribute('aria-expanded', 'false');
     if (refocus) trigger.focus();
   }
-  mcState.pane = 'root';
-  mcState.slide = '';
-  mcState.skipMorph = false;
-  if (mcSlideTimer) { clearTimeout(mcSlideTimer); mcSlideTimer = null; }
+  const st = I.state;
+  st.pane = 'root';
+  st.slide = '';
+  st.skipMorph = false;
+  if (I.slideTimer) { clearTimeout(I.slideTimer); I.slideTimer = null; }
   if (menu._mcMorph) {
     try { menu._mcMorph.cancel(); } catch (_) {}
     menu._mcMorph = null;
@@ -15141,22 +15970,23 @@ function closeModelMenu(refocus) {
     if (!menu.classList.contains('closing')) return;
     menu.classList.remove('closing');
     menu.classList.add('hidden');
-    mcCloseTimer = null;
+    I.closeTimer = null;
   };
   if (mcReducedMotion()) { finish(); return; }
-  if (mcCloseTimer) clearTimeout(mcCloseTimer);
-  mcCloseTimer = setTimeout(finish, 120);
+  if (I.closeTimer) clearTimeout(I.closeTimer);
+  I.closeTimer = setTimeout(finish, 120);
 }
 
 // 触发器 / 菜单都从三个原生 select 派生；任何选项重建、值变化、class 变化
 // （effort 的 .hidden、pendingSwitch 的 .pill-pending）后调它同步。
-function syncModelCombo() {
-  const trigger = document.getElementById('session-model-trigger');
-  const menu = document.getElementById('session-model-menu');
+function syncModelCombo(inst) {
+  const I = mcInst(inst);
+  const trigger = mcById(I, 'trigger');
+  const menu = mcById(I, 'menu');
   if (!trigger) return;
-  const pSel = document.getElementById('session-provider');
-  const mSel = document.getElementById('session-model');
-  const eSel = document.getElementById('session-effort');
+  const pSel = mcById(I, 'provider');
+  const mSel = mcById(I, 'model');
+  const eSel = mcById(I, 'effort');
   const prov = mcLabel(pSel), model = mcLabel(mSel), effort = mcLabel(eSel);
   const effHidden = !eSel || eSel.classList.contains('hidden') || !effort;
   const provEl = trigger.querySelector('.mc-prov');
@@ -15170,36 +16000,58 @@ function syncModelCombo() {
   effEl.classList.toggle('hidden', effHidden);
   trigger.title = [prov, model, effHidden ? '' : effort].filter(Boolean).join(' · ');
   trigger.classList.toggle('pill-pending', !!(mSel && mSel.classList.contains('pill-pending')));
-  fitCliPill();
-  if (menu && mcMenuOpen()) renderModelMenu();
+  fitCliPill(I);
+  if (menu && mcMenuOpen(I)) renderModelMenu(I);
 }
 
 function initModelCombo() {
-  const trigger = document.getElementById('session-model-trigger');
-  const menu = document.getElementById('session-model-menu');
-  if (!trigger || !menu) return;
-  trigger.addEventListener('click', () => {
-    if (mcMenuOpen()) closeModelMenu();
-    else openModelMenu();
-  });
+  // 每个实例绑定自己的 trigger / select；DOM 中不存在的实例（测试或未渲染视图）跳过。
+  for (const I of MC_INSTANCES) {
+    const trigger = mcById(I, 'trigger');
+    const menu = mcById(I, 'menu');
+    if (!trigger || !menu) continue;
+    trigger.addEventListener('click', () => {
+      if (mcMenuOpen(I)) closeModelMenu(false, I);
+      else openModelMenu(I);
+    });
+    // 原生 select 是唯一状态源：选项/子节点重建或 class 变（hidden / pill-pending）都同步
+    const mo = new MutationObserver(() => syncModelCombo(I));
+    for (const key of ['provider', 'model', 'effort']) {
+      const sel = mcById(I, key);
+      if (!sel) continue;
+      mo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      sel.addEventListener('change', () => syncModelCombo(I));
+    }
+    const cliSel = mcById(I, 'cli');
+    if (cliSel) {
+      new MutationObserver(() => fitCliPill(I)).observe(cliSel, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+      cliSel.addEventListener('change', () => fitCliPill(I));
+    }
+    syncModelCombo(I);
+  }
   document.addEventListener('pointerdown', (e) => {
-    if (!mcMenuOpen()) return;
-    const combo = document.getElementById('session-model-combo');
-    if (combo && !combo.contains(e.target)) closeModelMenu();
+    for (const I of MC_INSTANCES) {
+      if (!mcMenuOpen(I)) continue;
+      const combo = mcById(I, 'combo');
+      if (combo && !combo.contains(e.target)) closeModelMenu(false, I);
+    }
   });
   // capture 阶段拦 Esc（先退子面板再关闭），避免同一次按键触发其它全局 Esc 逻辑
   document.addEventListener('keydown', (e) => {
-    if (!mcMenuOpen()) return;
+    const I = mcOpenInst();
+    if (!I) return;
+    const menu = mcById(I, 'menu');
+    if (!menu) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (mcState.pane !== 'root') {
-        mcState.pane = 'root';
-        mcState.slide = 'back';
-        renderModelMenu();
-        mcFocusFirstRow();
+      if (I.state.pane !== 'root') {
+        I.state.pane = 'root';
+        I.state.slide = 'back';
+        renderModelMenu(I);
+        mcFocusFirstRow(I);
       } else {
-        closeModelMenu(true);
+        closeModelMenu(true, I);
       }
       return;
     }
@@ -15215,21 +16067,9 @@ function initModelCombo() {
       rows[next].focus();
     }
   }, true);
-  // 原生 select 是唯一状态源：选项/子节点重建或 class 变（hidden / pill-pending）都同步
-  const mo = new MutationObserver(() => syncModelCombo());
-  for (const id of ['session-provider', 'session-model', 'session-effort']) {
-    const sel = document.getElementById(id);
-    if (!sel) continue;
-    mo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-    sel.addEventListener('change', () => syncModelCombo());
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => { for (const I of MC_INSTANCES) fitCliPill(I); });
   }
-  const cliSel = document.getElementById('session-cli');
-  if (cliSel) {
-    new MutationObserver(() => fitCliPill()).observe(cliSel, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-    cliSel.addEventListener('change', fitCliPill);
-  }
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitCliPill());
-  syncModelCombo();
 }
 
 initModelCombo();

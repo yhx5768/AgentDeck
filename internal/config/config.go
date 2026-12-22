@@ -23,7 +23,9 @@ import (
 // same transcript layout under ~/.qoder-cn; kind "codex" is the Codex CLI
 // (codex exec --json stdout + $CODEX_HOME/sessions rollout files), which also
 // covers compatible wrapper binaries; kind "dsh" is DeepSeek Harness
-// (`dsh --profile headless --json` stdout + $DSH_HOME/sessions/*.jsonl.zstd).
+// (`dsh --profile headless --json` stdout + $DSH_HOME/sessions/*.jsonl.zstd);
+// kind "pi" is Pi (`pi --mode json` stdout + $PI_CODING_AGENT_DIR/sessions
+// JSONL).
 const (
 	KindClaude   = "claude"
 	KindOpenCode = "opencode"
@@ -31,6 +33,7 @@ const (
 	KindQoder    = "qoder"
 	KindCodex    = "codex"
 	KindDsh      = "dsh"
+	KindPi       = "pi"
 )
 
 // CLI describes one chat CLI binary.
@@ -47,8 +50,8 @@ type CLI struct {
 	// Home relocates a per-installation CLI home for engines that read their own
 	// transcript from a fixed directory. Codex uses it as CODEX_HOME (some
 	// wrapper binaries write to a fixed directory and ignore the env var, so it
-	// must be declared here); dsh uses it as DSH_HOME (default ~/.dsh). Other
-	// engines ignore it.
+	// must be declared here); dsh uses it as DSH_HOME (default ~/.dsh); pi uses
+	// it as PI_CODING_AGENT_DIR (default ~/.pi/agent). Other engines ignore it.
 	Home string `yaml:"home" json:"home,omitempty"`
 	// ModelProvider is the codex `model_provider` id to pin when a config
 	// override is passed. It matters for launcher wrappers: any `-c` flag makes
@@ -89,11 +92,17 @@ type Model struct {
 // opencode-kind clis the provider name must equal the opencode CLI's provider
 // id (auth comes from opencode's own auth.json, env is not consulted).
 type Provider struct {
-	Name   string            `yaml:"name" json:"name"`
-	Kind   string            `yaml:"kind" json:"kind"` // engine kind, defaults to KindClaude
-	Proxy  *ProxyConfig      `yaml:"proxy" json:"-"`
-	Env    map[string]string `yaml:"env" json:"-"` // shared by all models
-	Models []Model           `yaml:"models" json:"-"`
+	Name string `yaml:"name" json:"name"`
+	Kind string `yaml:"kind" json:"kind"` // engine kind, defaults to KindClaude
+	// ProviderID maps this AgentDeck provider to an engine-side provider id
+	// when the two cannot share a name. Pi providers need this because
+	// provider names are global in config.yaml: an existing opencode provider
+	// named "opencode-go" would otherwise collide with Pi's own opencode-go
+	// integration. Empty means the provider Name itself.
+	ProviderID string            `yaml:"provider_id" json:"provider_id,omitempty"`
+	Proxy      *ProxyConfig      `yaml:"proxy" json:"-"`
+	Env        map[string]string `yaml:"env" json:"-"` // shared by all models
+	Models     []Model           `yaml:"models" json:"-"`
 }
 
 // IsClaude reports whether this cli speaks the Claude Code protocol — the
@@ -129,6 +138,24 @@ func (c *CLI) IsDsh() bool { return c.Kind == KindDsh }
 
 // IsDsh mirrors CLI.IsDsh for providers.
 func (p *Provider) IsDsh() bool { return p.Kind == KindDsh }
+
+// IsPi reports whether this cli speaks the Pi protocol.
+func (c *CLI) IsPi() bool { return c.Kind == KindPi }
+
+// IsPi mirrors CLI.IsPi for providers.
+func (p *Provider) IsPi() bool { return p.Kind == KindPi }
+
+// EffectiveProviderID returns the provider id the engine itself expects:
+// the explicit provider_id override when set, otherwise the config name.
+func (p *Provider) EffectiveProviderID() string {
+	if p == nil {
+		return ""
+	}
+	if id := strings.TrimSpace(p.ProviderID); id != "" {
+		return id
+	}
+	return p.Name
+}
 
 // ModelByName returns the model with the given name, or nil.
 func (p *Provider) ModelByName(name string) *Model {
@@ -503,6 +530,7 @@ func Load(path string) (*Config, error) {
 		if cfg.Providers[i].Kind == "" {
 			cfg.Providers[i].Kind = KindClaude
 		}
+		cfg.Providers[i].ProviderID = strings.TrimSpace(cfg.Providers[i].ProviderID)
 	}
 	if cfg.Browser.MaxBrowsers <= 0 {
 		cfg.Browser.MaxBrowsers = 2

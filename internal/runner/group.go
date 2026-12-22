@@ -76,12 +76,15 @@ type GroupEntry struct {
 // GroupEvent is the live payload fanned out on the group channel
 // ("group:"+gid runtime subs, Kind="group").
 type GroupEvent struct {
-	Type       string   `json:"type"` // user|member_begin|member_text|member_end|turn_end
+	Type       string   `json:"type"` // user|member_begin|member_text|member_delta|member_stream_discard|member_end|turn_end
 	TurnID     string   `json:"turn_id,omitempty"`
 	MemberID   string   `json:"member_id,omitempty"`
 	MemberName string   `json:"member_name,omitempty"`
 	Recipients []string `json:"recipients,omitempty"`
 	Text       string   `json:"text,omitempty"`
+	StreamID   string   `json:"stream_id,omitempty"`
+	Index      int      `json:"index,omitempty"`
+	Delta      string   `json:"delta,omitempty"`
 	OK         bool     `json:"ok,omitempty"`
 	Error      string   `json:"error,omitempty"`
 	Ts         int64    `json:"ts"`
@@ -442,10 +445,7 @@ func (m *Manager) runGroupMember(gid string, st *groupTurnState, mb *GroupMember
 					m.forwardGroupPermission(gid, mb, ev)
 					continue
 				}
-				if t := memberTextOf(ev); t != "" {
-					texts = append(texts, t)
-					m.BroadcastGroup(gid, GroupEvent{Type: "member_text", TurnID: st.turnID, MemberID: mb.ID, MemberName: mb.Name, Text: t})
-				}
+				m.groupForwardMemberEvent(gid, st.turnID, mb, ev, &texts)
 			default:
 				break drain
 			}
@@ -462,10 +462,7 @@ func (m *Manager) runGroupMember(gid string, st *groupTurnState, mb *GroupMember
 						m.forwardGroupPermission(gid, mb, ev)
 						continue
 					}
-					if t := memberTextOf(ev); t != "" {
-						texts = append(texts, t)
-						m.BroadcastGroup(gid, GroupEvent{Type: "member_text", TurnID: st.turnID, MemberID: mb.ID, MemberName: mb.Name, Text: t})
-					}
+					m.groupForwardMemberEvent(gid, st.turnID, mb, ev, &texts)
 				default:
 					goto observed
 				}
@@ -490,35 +487,101 @@ func (m *Manager) runGroupMember(gid string, st *groupTurnState, mb *GroupMember
 	m.BroadcastGroup(gid, end)
 }
 
-// memberTextOf extracts one assistant text block from a member stream event.
-// Deltas (stream_event) are skipped: the completed block arrives separately,
-// which is also what the member timeline renders.
-func memberTextOf(ev *store.Event) string {
+// memberTextInfoOf extracts one assistant text block (plus Pi streaming
+// metadata when present) from a member stream event. Completed blocks arrive
+// one canonical event at a time; Pi deltas are handled separately.
+type memberTextInfo struct {
+	Text     string
+	StreamID string
+	Index    int
+}
+
+func memberTextInfoOf(ev *store.Event) *memberTextInfo {
 	if ev == nil || ev.Kind != "stream" {
-		return ""
+		return nil
 	}
 	var d struct {
 		Type    string `json:"type"`
 		Message struct {
 			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+				Type      string `json:"type"`
+				Text      string `json:"text"`
+				StreamID  string `json:"pi_stream_id"`
+				StreamIdx int    `json:"pi_index"`
 			} `json:"content"`
 		} `json:"message"`
 	}
-	if err := json.Unmarshal(ev.Data, &d); err != nil {
-		return ""
-	}
-	if d.Type != "assistant" {
-		return ""
+	if err := json.Unmarshal(ev.Data, &d); err != nil || d.Type != "assistant" {
+		return nil
 	}
 	var parts []string
+	info := &memberTextInfo{}
 	for _, c := range d.Message.Content {
 		if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
 			parts = append(parts, c.Text)
+			if info.StreamID == "" && c.StreamID != "" {
+				info.StreamID = c.StreamID
+				info.Index = c.StreamIdx
+			}
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	if len(parts) == 0 {
+		return nil
+	}
+	info.Text = strings.Join(parts, "\n\n")
+	return info
+}
+
+// memberTextOf extracts one assistant text block from a member stream event.
+func memberTextOf(ev *store.Event) string {
+	if info := memberTextInfoOf(ev); info != nil {
+		return info.Text
+	}
+	return ""
+}
+
+// groupForwardMemberEvent broadcasts a completed member text block and Pi live
+// text deltas / stream cleanup into the group channel. Thinking deltas and
+// tool progress stay out of the text-only group timeline.
+func (m *Manager) groupForwardMemberEvent(gid, turnID string, mb *GroupMember, ev *store.Event, texts *[]string) {
+	if info := memberTextInfoOf(ev); info != nil {
+		*texts = append(*texts, info.Text)
+		m.BroadcastGroup(gid, GroupEvent{
+			Type: "member_text", TurnID: turnID, MemberID: mb.ID, MemberName: mb.Name,
+			Text: info.Text, StreamID: info.StreamID, Index: info.Index,
+		})
+		return
+	}
+	if ev == nil || ev.Kind != "stream" {
+		return
+	}
+	var d struct {
+		Type     string `json:"type"`
+		StreamID string `json:"streamID"`
+		Index    int    `json:"index"`
+		Delta    string `json:"delta"`
+	}
+	if json.Unmarshal(ev.Data, &d) != nil {
+		return
+	}
+	switch d.Type {
+	case "pi_text_delta":
+		if d.Delta == "" {
+			return
+		}
+		m.BroadcastGroup(gid, GroupEvent{
+			Type: "member_delta", TurnID: turnID, MemberID: mb.ID, MemberName: mb.Name,
+			StreamID: d.StreamID, Index: d.Index, Delta: d.Delta,
+		})
+	case "pi_stream_discard", "pi_stream_complete":
+		if d.StreamID == "" {
+			return
+		}
+		m.BroadcastGroup(gid, GroupEvent{
+			Type: "member_stream_discard", TurnID: turnID, MemberID: mb.ID, MemberName: mb.Name,
+			StreamID: d.StreamID,
+		})
+	}
 }
 
 // composeGroupPrompt renders the snapshot for one member: full user turns,

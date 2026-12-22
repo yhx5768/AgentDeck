@@ -451,7 +451,8 @@ func (m *Manager) emit(sessionID, kind string, data any) {
 
 // durableStreamPayload reports whether a live stream payload is a durable
 // canonical content event worth persisting. Raw API deltas and progress frames
-// stay live-only; assistant/user content events are shared with replay.
+// stay live-only; assistant/user content events and Pi compaction summaries
+// are shared with replay.
 func durableStreamPayload(data any) (json.RawMessage, bool) {
 	var raw []byte
 	switch v := data.(type) {
@@ -473,7 +474,7 @@ func durableStreamPayload(data any) (json.RawMessage, bool) {
 		return nil, false
 	}
 	switch meta.Type {
-	case "assistant", "user":
+	case "assistant", "user", "pi_summary":
 		return json.RawMessage(append([]byte(nil), raw...)), true
 	default:
 		return nil, false
@@ -1041,8 +1042,9 @@ func ResolveCwd(dir string) (string, error) {
 // (runStreamJSONTurn, one argv dialect each), opencode-kind CLIs drive a
 // shared `opencode serve` process over HTTP+SSE (runOpenCodeTurn), mcode-kind
 // CLIs spawn `mcode exec` (runMcodeTurn), codex-kind CLIs spawn
-// `codex exec --json` (runCodexTurn), and dsh-kind CLIs spawn
-// `dsh --profile headless --json` (runDshTurn).
+// `codex exec --json` (runCodexTurn), dsh-kind CLIs spawn
+// `dsh --profile headless --json` (runDshTurn), and pi-kind CLIs spawn
+// `pi --mode json` (runPiTurn).
 func (m *Manager) runTurn(sessionID string, msg Message) {
 	sess := m.st.Get(sessionID)
 	if sess == nil {
@@ -1084,6 +1086,10 @@ func (m *Manager) runTurn(sessionID string, msg Message) {
 	}
 	if cli.IsDsh() {
 		m.runDshTurn(sessionID, msg, sess, cli, prov, resolvedCwd)
+		return
+	}
+	if cli.IsPi() {
+		m.runPiTurn(sessionID, msg, sess, cli, prov, resolvedCwd)
 		return
 	}
 	// claude-kind and qoder-kind CLIs share one spawn path: Qoder CLI CN is a

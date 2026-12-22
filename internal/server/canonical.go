@@ -13,6 +13,7 @@ import (
 	"cc-webui/internal/config"
 	"cc-webui/internal/dshhist"
 	"cc-webui/internal/mcodehist"
+	"cc-webui/internal/pihist"
 	"cc-webui/internal/store"
 )
 
@@ -124,6 +125,15 @@ func (s *Server) parseSegmentEvents(sess *store.Session, seg store.SessionSegmen
 			return nil, fmt.Errorf("dsh fetch %s: %w", sid, err)
 		}
 		return ds.ToEvents(), nil
+	case config.KindPi:
+		if cli == nil {
+			return nil, fmt.Errorf("cli %q not found", cliName)
+		}
+		ps, err := pihist.FetchSessionIn(piHome(cli), sid)
+		if err != nil {
+			return nil, fmt.Errorf("pi fetch %s: %w", sid, err)
+		}
+		return ps.ToEvents(), nil
 	default:
 		prof := claudehist.ClaudeProfile
 		if kind == config.KindQoder {

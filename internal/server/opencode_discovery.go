@@ -2,11 +2,13 @@ package server
 
 import (
 	"log"
+	"strings"
 	"time"
 
 	"cc-webui/internal/config"
 	"cc-webui/internal/opencodehist"
 	"cc-webui/internal/opencodev2"
+	"cc-webui/internal/pihist"
 )
 
 // OpenCodeDiscoveryInterval is how often the server re-reads the opencode
@@ -111,12 +113,92 @@ func (s *Server) discoverOpenCodeProviders() {
 	s.ocProvidersMu.Unlock()
 
 	discovered := mergeOpenCodeProviders(cfg, perCLI)
+
+	// Pi providers: `pi --offline --list-models` exposes the logged-in
+	// providers. Same keep-previous-on-failure rule, merged into the same
+	// discovered slice (pi-<providerID> entries with provider_id mapping).
+	piLive := map[string]bool{}
+	piReads := map[string][]string{}
+	for i := range cfg.CLIs {
+		cli := &cfg.CLIs[i]
+		if !cli.IsPi() {
+			continue
+		}
+		piLive[cli.Name] = true
+		ids, err := pihist.ListProviderIDsForEnv(cli.Path, piHome(cli), cli.EffectiveEnv(nil, ""))
+		if err != nil {
+			log.Printf("pi provider discovery for cli %q failed (keeping previous list): %v", cli.Name, err)
+			continue
+		}
+		piReads[cli.Name] = ids
+	}
+	s.piProvidersMu.Lock()
+	if s.piProviders == nil {
+		s.piProviders = map[string][]string{}
+	}
+	for name, ids := range piReads {
+		s.piProviders[name] = ids
+	}
+	for name := range s.piProviders {
+		if !piLive[name] {
+			delete(s.piProviders, name)
+		}
+	}
+	piPerCLI := make(map[string][]string, len(s.piProviders))
+	for name, ids := range s.piProviders {
+		piPerCLI[name] = ids
+	}
+	s.piProvidersMu.Unlock()
+	discovered = append(discovered, mergePiProviders(cfg, piPerCLI)...)
+
 	if s.cm.SetDiscoveredProviders(discovered) {
-		log.Printf("opencode providers discovered: %d auto provider(s)", len(discovered))
+		log.Printf("providers discovered: %d auto provider(s)", len(discovered))
 		if s.mgr != nil {
 			s.mgr.BroadcastConfigChanged()
 		}
 	}
+}
+
+// mergePiProviders turns per-cli Pi provider-id lists into discovered provider
+// entries named pi-<providerID> with provider_id=<providerID>. A config-declared
+// Pi provider covering the same provider_id (whatever its display name) wins,
+// so an explicit `pi-opencode-go` mapping is not duplicated.
+func mergePiProviders(cfg *config.Config, perCLI map[string][]string) []config.Provider {
+	if cfg == nil {
+		return nil
+	}
+	declaredNames := make(map[string]bool, len(cfg.Providers))
+	declaredIDs := map[string]bool{}
+	for i := range cfg.Providers {
+		p := cfg.Providers[i]
+		declaredNames[p.Name] = true
+		if p.Kind == config.KindPi {
+			if id := p.EffectiveProviderID(); id != "" {
+				declaredIDs[id] = true
+			}
+		}
+	}
+	seen := map[string]bool{}
+	var out []config.Provider
+	for i := range cfg.CLIs {
+		cli := &cfg.CLIs[i]
+		if !cli.IsPi() {
+			continue
+		}
+		for _, id := range perCLI[cli.Name] {
+			id = strings.TrimSpace(id)
+			if id == "" || seen[id] || declaredIDs[id] {
+				continue
+			}
+			name := "pi-" + id
+			if declaredNames[name] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, config.Provider{Name: name, Kind: config.KindPi, ProviderID: id})
+		}
+	}
+	return out
 }
 
 // mergeOpenCodeProviders turns per-cli provider-id lists into discovered

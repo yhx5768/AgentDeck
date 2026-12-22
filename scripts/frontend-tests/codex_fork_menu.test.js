@@ -1,9 +1,10 @@
 // 会话菜单「分叉会话」项的引擎可见面回归测试。
 //
 // 分叉由各引擎自己的官方能力提供：claude / qoder 复制 transcript 文件，
-// codex 走 `codex exec fork <thread-id>`（服务端 handleCodexFork）。opencode /
-// mcode / dsh 没有分叉面，菜单项要隐藏。这里钉住 syncMenuForEngine 的
-// 显隐契约（目标会话的 engine 决定，而不是当前打开的会话）。
+// codex 走 `codex exec fork <thread-id>`（服务端 handleCodexFork），pi 走
+// Pi 的 session-format fork（handlePiFork）。opencode / mcode / dsh 没有
+// 分叉面，菜单项要隐藏。这里钉住 syncMenuForEngine 的显隐契约（目标会话的
+// engine 决定，而不是当前打开的会话）。
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
@@ -46,7 +47,7 @@ function check(name, cond) {
   else { failed++; console.log('  FAIL ' + name); }
 }
 
-for (const kind of ['claude', 'qoder', 'codex']) {
+for (const kind of ['claude', 'qoder', 'codex', 'pi']) {
   w.__sync({ engine: kind });
   check(kind + ' 显示分叉菜单', !forkHidden());
 }

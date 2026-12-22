@@ -73,6 +73,22 @@ func (s *Server) validateEffort(cli *config.CLI, prov *config.Provider, model, e
 		if mm := cat.Find(m); err == nil && mm != nil && len(mm.Efforts) > 0 && !cat.EffortOK(m, effort) {
 			return fmt.Errorf("模型 %s 不支持推理档位 %q（可选：%s）", m, effort, strings.Join(mm.Efforts, ", "))
 		}
+	case config.KindPi:
+		if cli == nil || prov == nil {
+			return nil
+		}
+		cat, err := s.piCatalogFor(cli, prov, false)
+		if err == nil {
+			if mm := cat.Find(m); mm != nil {
+				if len(mm.Efforts) == 0 {
+					if effort != "off" {
+						return fmt.Errorf("模型 %s 不支持推理档位 %q", m, effort)
+					}
+				} else if !cat.EffortOK(m, effort) {
+					return fmt.Errorf("模型 %s 不支持推理档位 %q（可选：%s）", m, effort, strings.Join(mm.Efforts, ", "))
+				}
+			}
+		}
 	}
 	return nil
 }
