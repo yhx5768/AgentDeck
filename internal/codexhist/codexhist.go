@@ -1,5 +1,5 @@
-// Package codexhist adapts the Codex CLI (`codex`, and wrappers such as
-// Baidu's `ducx`) to cc-webui.
+// Package codexhist adapts the Codex CLI (`codex` and compatible wrapper
+// binaries) to cc-webui.
 //
 // Codex is its own protocol. The live path decodes the JSONL that
 // `codex exec --json` prints (thread.started / item.started / item.completed /

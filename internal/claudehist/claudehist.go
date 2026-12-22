@@ -791,7 +791,7 @@ func ReadRegistryEntry(pid int) *RegistryEntry {
 }
 
 // ReadRegistryForSession returns the live-session registry entry whose
-// sessionId matches, or nil. Launcher-style CLIs (e.g. baidu ducc) fork the
+// sessionId matches, or nil. Launcher-style CLIs fork the
 // real claude as a child process, so the registry file is named after the
 // child's pid, not the pid the host spawned — a sessionId scan finds it where
 // ReadRegistryEntry(pid) can't.

@@ -101,7 +101,7 @@ func TestSettingsFileCarriesEffort(t *testing.T) {
 // TestEnsureSettingsFile covers the resume-command path: the displayed path
 // must exist on disk (the CLI refuses to start otherwise), and a
 // (cli, provider) pair with no env must keep producing no --settings at all —
-// an env-less provider (ducc-models) gets its model from --model and its
+// an env-less provider gets its model from --model and its
 // endpoint from the CLI itself, so the copied command has no business pointing
 // at a file inside this checkout.
 func TestEnsureSettingsFile(t *testing.T) {
@@ -116,7 +116,7 @@ func TestEnsureSettingsFile(t *testing.T) {
 		t.Fatalf("displayed path must exist: %v", err)
 	}
 
-	if p := m.EnsureSettingsFile("ducc", "ducc-models", "deepseek-v4.1-flash[1m]", "max", nil); p != "" {
+	if p := m.EnsureSettingsFile("wrapper-cli", "wrapper-models", "deepseek-v4.1-flash[1m]", "max", nil); p != "" {
 		t.Fatalf("no env must yield no --settings, got %q", p)
 	}
 }

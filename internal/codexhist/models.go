@@ -9,15 +9,14 @@
 // out, or yields no visible models. Both shapes are the same (slug, display
 // name, supported reasoning levels, input modalities, context window).
 //
-// A launcher wrapper is different. `ducx` (Baidu's codex fork) serves its own
-// gateway models — GLM-5.3, DeepSeek-V4, … — and those are NOT in the bundled
-// catalog; `debug models --bundled` only reports the upstream gpt models. The
-// wrapper keeps the real list in
-// <CODEX_HOME>/model-catalogs/<model_provider>-models.json (the same file
-// `ducx models` prints from), with the same metadata shape. So the catalog
-// loader prefers that file when a home/provider is known, then falls back to
-// the bundled dump, then to `ducx models` (ids only) for short-lived wrapper
-// installs that have not materialized the file yet.
+// A launcher wrapper is different. A compatible wrapper serves its own
+// gateway models, and those are NOT in the bundled catalog; `debug models
+// --bundled` only reports the upstream gpt models. The wrapper keeps the real
+// list in <CODEX_HOME>/model-catalogs/<model_provider>-models.json (the same
+// file `<cli> models` prints from), with the same metadata shape. So the
+// catalog loader prefers that file when a home/provider is known, then falls
+// back to the bundled dump, then to `<cli> models` (ids only) for short-lived
+// wrapper installs that have not materialized the file yet.
 package codexhist
 
 import (
@@ -248,7 +247,7 @@ func loadWrapperCatalog(home, modelProvider string) (*Catalog, error) {
 	return ParseModels(raw)
 }
 
-// isCodexWrapper recognizes the launcher binaries that intercept a `models`
+// isCodexWrapper recognizes launcher binaries that intercept a `models`
 // subcommand. A native codex with an unknown name must never be probed that
 // way (it would start a real turn).
 func isCodexWrapper(cliPath string) bool {
@@ -256,7 +255,7 @@ func isCodexWrapper(cliPath string) bool {
 	return base == "ducx" || base == "baidu-codex"
 }
 
-// parseModelsCommand reads the plain-text `ducx models` output
+// parseModelsCommand reads the plain-text `<cli> models` output
 // ("Available Models:\nA, B, C"). It carries ids only: efforts and input
 // modalities are unknown, so those models inherit defaults and hide the
 // effort dropdown. This is only a fallback for a wrapper whose catalog file

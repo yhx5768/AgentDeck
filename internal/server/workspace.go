@@ -34,9 +34,9 @@ const (
 	// wsMaxEntries 单目录最多返回的条目数，防止一次拉爆几千个文件。
 	wsMaxEntries = 2000
 	// wsMaxSearchResults / wsMaxSearchScanned：搜索的返回条数与扫描上限。
-	// 搜索是递归遍历整棵树（文件树本身是懒加载的）。上限不能太小：实测
-	// ~/Projects/reading 的 work/ 下就有 66 万项，5 万的上限会连目标文件
-	// 所在目录都没走到就返回「没找到」。到上限/超时都带 truncated 回来。
+	// 搜索是递归遍历整棵树（文件树本身是懒加载的）。上限不能太小：大型
+	// 工作区下可能有数十万项，5 万的上限会连目标文件所在目录都没走到就
+	// 返回「没找到」。到上限/超时都带 truncated 回来。
 	wsMaxSearchResults = 200
 	wsMaxSearchScanned = 1000000
 	// wsSearchTimeout 单次搜索的墙上时间上限。超大仓库（或网络盘）里宁可

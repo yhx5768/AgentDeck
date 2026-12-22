@@ -1,6 +1,6 @@
 # P0 前端内存 / CPU 基准
 
-给 `docs/plans/p0-memory-optimization-report.html` 用的手动基准。不是 CI 测试：需要两个运行中的
+给本地 P0 内存优化报告用的手动基准。不是 CI 测试：需要两个运行中的
 测试实例（before / after）和本机 Chrome。它通过 CDP 打开真实页面，直接调用 app.js 里的
 流式渲染 / artifact / 附件 / 如流函数，测的是真实代码路径，不是复刻逻辑。
 

@@ -131,11 +131,10 @@ func TestMainAgentPromptEndpoint(t *testing.T) {
 			t.Errorf("default prompt lost %q", want)
 		}
 	}
-	// The default prompt must be self-contained: no machine-specific paths or
-	// removed tooling from the reading workspace it was once copied from.
-	for _, bad := range []string{"/home/soar", "routing-table", "tracking_ledger", "iql", "ducc"} {
+	// The default prompt must be self-contained: no machine-specific paths.
+	for _, bad := range []string{"/home/", "/Users/"} {
 		if strings.Contains(body.Prompt, bad) {
-			t.Errorf("default prompt still references %q", bad)
+			t.Errorf("default prompt still references machine-specific path prefix %q", bad)
 		}
 	}
 	if len(body.Prompt) > maxRolePromptBytes {

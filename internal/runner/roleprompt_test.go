@@ -145,7 +145,7 @@ func TestBuildCodexArgsRolePrompt(t *testing.T) {
 	if !strings.Contains(got, testRolePrompt) || !strings.Contains(got, "HTML") {
 		t.Fatalf("instructions lost role or hint: %s", got)
 	}
-	if !strings.Contains(got, "-c model_provider=oneapi") {
+	if !strings.Contains(got, "-c model_provider=custom-provider") {
 		t.Fatalf("missing provider pin: %s", got)
 	}
 }
@@ -167,7 +167,7 @@ func TestBuildCodexArgsRolePromptHintOff(t *testing.T) {
 	if strings.Contains(got, "HTML") {
 		t.Fatalf("hint leaked with html_render_hint=false: %s", got)
 	}
-	if !strings.Contains(got, "-c model_provider=oneapi") {
+	if !strings.Contains(got, "-c model_provider=custom-provider") {
 		t.Fatalf("missing provider pin: %s", got)
 	}
 }

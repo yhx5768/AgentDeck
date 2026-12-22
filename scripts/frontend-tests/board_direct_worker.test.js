@@ -141,7 +141,7 @@ const test = (name, fn) => tests.push({ name, fn });
 
 function setupWorker() {
   x.reset();
-  x.state.sessions = [worker, { id: 'main-1', name: 'Soar.AI', main_agent: true }];
+  x.state.sessions = [worker, { id: 'main-1', name: '示例助理', main_agent: true }];
   x.task = task;
   x.boardComposerSync(task);
 }
@@ -234,12 +234,12 @@ test('worker 被归档再恢复：同步入口跟着置灰/恢复，不会卡死
   pickWorker();
   assert.strictEqual(x.direct, true);
   // worker 归档：轮询把它从 state.sessions 拿掉
-  x.state.sessions = [{ id: 'main-1', name: 'Soar.AI', main_agent: true }];
+  x.state.sessions = [{ id: 'main-1', name: '示例助理', main_agent: true }];
   x.boardRecipientSyncWorkerState();
   assert.strictEqual(x.direct, false, 'worker 不可用要复位收件人');
   assert.strictEqual(x.choices[1].disabled, true);
   // 恢复
-  x.state.sessions = [worker, { id: 'main-1', name: 'Soar.AI', main_agent: true }];
+  x.state.sessions = [worker, { id: 'main-1', name: '示例助理', main_agent: true }];
   x.boardRecipientSyncWorkerState();
   assert.strictEqual(x.choices[1].disabled, false);
   x.choices[1].click();

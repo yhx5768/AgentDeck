@@ -74,7 +74,7 @@ function check(name, cond, extra) {
 
 // 一段贴近主 Agent 实际派工的 Code Mode 代码：先查重，再建卡 / 建 worker /
 // 绑定 / 评论 / 改状态，最后发派工单。变量 / shorthand 的写法也照实保留。
-const DISPATCH = `const taskCwd = "/Users/yhx5768/Projects/cc-webui";
+const DISPATCH = `const taskCwd = "/Users/you/Projects/cc-webui";
 const workerName = "cc-webui-派工展示优化";
 const title = "AgentDeck：主 Agent 派工/工具调用展示优化";
 

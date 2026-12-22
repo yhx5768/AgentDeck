@@ -6883,8 +6883,8 @@ function qoderEfforts(catalog) {
 // ---- codex 模型目录 ----
 // codex 的模型清单由 CLI 自己提供（原生 codex 走账号级 live `codex debug models`，
 // 失败时服务端回退离线 `--bundled`），随 CLI 升级和账号档位变化，写进 config 必然
-// 过期。服务端解析后经 /api/codex-models 下发；ducx 是同一协议，只是 home 和内置
-// 模型不同。缓存策略与其它目录一致。
+// 过期。服务端解析后经 /api/codex-models 下发；兼容 wrapper 是同一协议，只是 home 和
+// 内置模型不同。缓存策略与其它目录一致。
 const CODEX_CATALOG_TTL = 10 * 60 * 1000;
 async function codexCatalogFor(cliName, providerName) {
   const key = `${cliName}/${providerName}`;
@@ -6906,8 +6906,8 @@ function codexEffortsFor(catalog, modelName) {
   return (m && m.efforts) || [];
 }
 
-// ---- models_command 驱动的模型目录（ducc 等 launcher）----
-// 有些 launcher 自己列出网关可用模型（`ducc models` 输出 "Available Models:"
+// ---- models_command 驱动的模型目录（launcher 类 CLI）----
+// 有些 launcher 自己列出网关可用模型（`<cli> models` 输出 "Available Models:"
 // + 逗号清单），账号/CLI 升级都会变。cli 配了 models_command 时，模型下拉改
 // 拉 /api/cli-models；config 里的静态 models 只留作输入模态提示。
 const CLI_MODELS_TTL = 10 * 60 * 1000;
@@ -7114,7 +7114,7 @@ function renderModelList(sel, models, value, defaultLabel) {
     sel.appendChild(opt);
   }
   sel.value = value || '';
-  // 旧会话可能带着 config 里已经下线的模型名（ducc 的 [1m] 别名）。目录里
+  // 旧会话可能带着 config 里已经下线的模型名（旧版 [1m] 别名）。目录里
   // 没有这个值时 select 会落到空选中，这里退回「默认」，避免下拉显示空白。
   if (value && sel.value !== value) sel.value = '';
 }
@@ -10603,7 +10603,7 @@ function renderEvent(ev, box) {
     } else if (d.state === 'error') {
       liveFinalizeAll();
       updateStatusUI({ running: false, queued: 0 });
-      // For recoverable CLI errors (e.g. ducc's unrecognized_model warning
+      // For recoverable CLI errors (e.g. a launcher's unrecognized_model warning
       // after usable output has already streamed), show a warning banner and
       // allow the pending message to flush so the user can keep chatting.
       if (d.recoverable) {
@@ -13307,7 +13307,7 @@ const IMPORT_HINTS = {
   opencode: 'opencode 会话存于 opencode 自己的存储（<code>opencode session list</code>）。导入时会话按导出里的模型对齐到所选 provider。',
   mcode: 'mcode 会话存于它自己的运行时数据目录（<code>~/.minimax/v2/sessions/</code>，每个会话一个日期目录，session id 是 <code>mvs_</code> 开头的串）。导入时按 transcript 里的模型对齐到所选 provider；工作区需在下一步自行填写。',
   qoder: 'qoder 会话存于 <code>~/.qoder-cn/projects/&lt;cwd-slug&gt;/&lt;session-id&gt;.jsonl</code>（与 Claude Code 同构，只是 home 不同）。也可以 <code>qoderclicn --list-sessions</code> 看当前项目的会话。',
-  codex: 'codex 会话存于 <code>$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-&lt;session-id&gt;.jsonl</code>（ducx 的 home 是 <code>~/.baidu-cx</code>）。导入时按 transcript 里的模型对齐到所选 provider。',
+  codex: 'codex 会话存于 <code>$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*-&lt;session-id&gt;.jsonl</code>（wrapper 的 home 以 <code>cli.home</code> 为准）。导入时按 transcript 里的模型对齐到所选 provider。',
   dsh: 'dsh 会话存于 <code>$DSH_HOME/sessions/&lt;cwd-slug&gt;/&lt;session-id&gt;/session.vN.jsonl.zstd</code>（默认 home 是 <code>~/.dsh</code>）。导入时按 transcript 里的模型对齐到所选 provider。',
 };
 
@@ -14850,7 +14850,7 @@ function mcReducedMotion() {
   return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
-// CLI 原生胶囊按当前选项贴合宽度（否则 ducc 会占最宽 option 的 150px 留白）；
+// CLI 原生胶囊按当前选项贴合宽度（否则会占最宽 option 的 150px 留白）；
 // 超过 max 才省略 + title 显示全名。
 function fitCliPill() {
   const sel = $('#session-cli');

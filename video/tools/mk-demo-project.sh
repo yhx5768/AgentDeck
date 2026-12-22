@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Recreate the workspace fixture the film's "工作区面板" scene points at.
 #
-# It lives OUTSIDE this repository (/home/soar/Projects/agentdeck-demo) on
+# It lives OUTSIDE this repository (/home/you/Projects/agentdeck-demo) on
 # purpose: the workspace panel renders `git diff`, so the shot needs a real
 # repository with real uncommitted changes — and faking those inside the
 # cc-webui worktree would leave the tree dirty for the final merge.
@@ -9,7 +9,7 @@
 # Idempotent: wipes and rebuilds the fixture.
 set -euo pipefail
 
-D=${DEMO_PROJECT_DIR:-/home/soar/Projects/agentdeck-demo}
+D=${DEMO_PROJECT_DIR:-/home/you/Projects/agentdeck-demo}
 rm -rf "$D"
 mkdir -p "$D"/{cmd/gateway,internal/router,web}
 cd "$D"

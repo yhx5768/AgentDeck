@@ -148,7 +148,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose
   - `resident: true` → spawn（无 PeerName 则用清洗后的 Session.Name 先 `RenameSession` 兜底）；
   - `resident: false` → teardown；
   - `peer_name` 变更 → `RenameSession` + 常驻活着则自动重启（决策 4）。
-- **注册表回读**：spawn 后读 `~/.claude/sessions/<pid>.json`，把 CLI 实际注册名（可能是变体）存进 runtime 并随 `GET /api/sessions/{id}` 的 status 下发（`registered_name`），前端 popover 展示真实地址。launcher 型 CLI（ducc 会 fork 子进程写注册表）pid 查不到，按 claude session id 全目录扫描兜底（`claudehist.ReadRegistryForSession`），注册晚到由 `GetStatus` 按需刷新兜住。
+- **注册表回读**：spawn 后读 `~/.claude/sessions/<pid>.json`，把 CLI 实际注册名（可能是变体）存进 runtime 并随 `GET /api/sessions/{id}` 的 status 下发（`registered_name`），前端 popover 展示真实地址。launcher 型 CLI（会 fork 子进程写注册表）pid 查不到，按 claude session id 全目录扫描兜底（`claudehist.ReadRegistryForSession`），注册晚到由 `GetStatus` 按需刷新兜住。
 - 清洗规则：去控制字符、trim、限长；空则回退会话名；以 `/` 开头拒绝（不可寻址）。
 
 ### 5.6 settings 注入

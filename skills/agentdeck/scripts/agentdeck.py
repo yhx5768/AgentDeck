@@ -450,7 +450,7 @@ def engine_models(ctx: Ctx, cli: dict, prov: dict):
         return [{"id": m.get("id", ""), "name": m.get("name") or m.get("id", ""),
                  "input": m.get("input") or [], "efforts": m.get("efforts") or [],
                  "default_effort": m.get("default_effort") or ""} for m in (r or {}).get("models", [])]
-    # claude：有 models_command 的 launcher（ducc 之类）以命令输出为准
+    # claude：有 models_command 的 launcher 以命令输出为准
     if cli.get("models_command"):
         r = api(ctx, "GET", f"/api/cli-models?cli={urllib.parse.quote(name)}&provider={urllib.parse.quote(pname)}")
         return [{"id": m.get("name", ""), "name": m.get("name", ""), "input": m.get("input") or [],

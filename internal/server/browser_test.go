@@ -18,27 +18,27 @@ func TestSameOrigin(t *testing.T) {
 		{
 			name:   "no origin is allowed for non-browser clients",
 			remote: "203.0.113.9:4444",
-			host:   "ccview.xpsl.soarx.cc",
+			host:   "ccview.example.com",
 			want:   true,
 		},
 		{
 			name:    "direct http same host",
 			remote:  "203.0.113.9:4444",
-			host:    "xpsl.soarx.cc:8321",
-			headers: map[string]string{"Origin": "http://xpsl.soarx.cc:8321"},
+			host:    "example.com:8321",
+			headers: map[string]string{"Origin": "http://example.com:8321"},
 			want:    true,
 		},
 		{
 			name:    "direct https origin behind tls termination",
 			remote:  "203.0.113.9:4444",
-			host:    "xpsl.soarx.cc:8321",
-			headers: map[string]string{"Origin": "https://xpsl.soarx.cc:8321"},
+			host:    "example.com:8321",
+			headers: map[string]string{"Origin": "https://example.com:8321"},
 			want:    true,
 		},
 		{
 			name:    "direct different host is refused",
 			remote:  "203.0.113.9:4444",
-			host:    "xpsl.soarx.cc:8321",
+			host:    "example.com:8321",
 			headers: map[string]string{"Origin": "https://evil.example"},
 			want:    false,
 		},
@@ -47,7 +47,7 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin": "https://ccview.xpsl.soarx.cc",
+				"Origin": "https://ccview.example.com",
 			},
 			want: false,
 		},
@@ -56,8 +56,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc",
+				"Origin":            "https://ccview.example.com",
+				"X-Forwarded-Host":  "ccview.example.com",
 				"X-Forwarded-Proto": "https",
 			},
 			trustForwarded: false,
@@ -68,8 +68,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc",
+				"Origin":            "https://ccview.example.com",
+				"X-Forwarded-Host":  "ccview.example.com",
 				"X-Forwarded-Proto": "https",
 			},
 			trustForwarded: true,
@@ -80,8 +80,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc, inner.proxy:8080",
+				"Origin":            "https://ccview.example.com",
+				"X-Forwarded-Host":  "ccview.example.com, inner.proxy:8080",
 				"X-Forwarded-Proto": "https, http",
 			},
 			trustForwarded: true,
@@ -92,8 +92,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc",
+				"Origin":            "https://ccview.example.com",
+				"X-Forwarded-Host":  "ccview.example.com",
 				"X-Forwarded-Proto": "http",
 			},
 			trustForwarded: true,
@@ -104,8 +104,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "203.0.113.9:4444",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc",
+				"Origin":            "https://ccview.example.com",
+				"X-Forwarded-Host":  "ccview.example.com",
 				"X-Forwarded-Proto": "https",
 			},
 			trustForwarded: true,
@@ -116,9 +116,9 @@ func TestSameOrigin(t *testing.T) {
 			remote: "203.0.113.9:4444",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin": "https://ccview.xpsl.soarx.cc",
+				"Origin": "https://ccview.example.com",
 			},
-			trusted: []string{"https://ccview.xpsl.soarx.cc"},
+			trusted: []string{"https://ccview.example.com"},
 			want:    true,
 		},
 		{
@@ -126,9 +126,9 @@ func TestSameOrigin(t *testing.T) {
 			remote: "203.0.113.9:4444",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin": "https://ccview.xpsl.soarx.cc",
+				"Origin": "https://ccview.example.com",
 			},
-			trusted: []string{"https://ccview.xpsl.soarx.cc/"},
+			trusted: []string{"https://ccview.example.com/"},
 			want:    true,
 		},
 		{
@@ -136,9 +136,9 @@ func TestSameOrigin(t *testing.T) {
 			remote: "203.0.113.9:4444",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin": "https://ccview.xpsl.soarx.cc",
+				"Origin": "https://ccview.example.com",
 			},
-			trusted: []string{"http://ccview.xpsl.soarx.cc"},
+			trusted: []string{"http://ccview.example.com"},
 			want:    false,
 		},
 		{
@@ -146,9 +146,9 @@ func TestSameOrigin(t *testing.T) {
 			remote: "203.0.113.9:4444",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin": "https://ccview.xpsl.soarx.cc",
+				"Origin": "https://ccview.example.com",
 			},
-			trusted: []string{"https://ccview.xpsl.soarx.cc/api"},
+			trusted: []string{"https://ccview.example.com/api"},
 			want:    false,
 		},
 		{
@@ -158,7 +158,7 @@ func TestSameOrigin(t *testing.T) {
 			headers: map[string]string{
 				"Origin": "https://evil.example",
 			},
-			trusted: []string{"https://ccview.xpsl.soarx.cc"},
+			trusted: []string{"https://ccview.example.com"},
 			want:    false,
 		},
 		{
@@ -166,8 +166,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc:443",
+				"Origin":            "https://ccview.example.com",
+				"X-Forwarded-Host":  "ccview.example.com:443",
 				"X-Forwarded-Proto": "https",
 			},
 			trustForwarded: true,
@@ -178,8 +178,8 @@ func TestSameOrigin(t *testing.T) {
 			remote: "127.0.0.1:5000",
 			host:   "127.0.0.1:8321",
 			headers: map[string]string{
-				"Origin":            "https://ccview.xpsl.soarx.cc:8443",
-				"X-Forwarded-Host":  "ccview.xpsl.soarx.cc:9443",
+				"Origin":            "https://ccview.example.com:8443",
+				"X-Forwarded-Host":  "ccview.example.com:9443",
 				"X-Forwarded-Proto": "https",
 			},
 			trustForwarded: true,
@@ -189,7 +189,7 @@ func TestSameOrigin(t *testing.T) {
 			name:    "origin with a path is refused",
 			remote:  "127.0.0.1:5000",
 			host:    "127.0.0.1:8321",
-			headers: map[string]string{"Origin": "https://ccview.xpsl.soarx.cc/api"},
+			headers: map[string]string{"Origin": "https://ccview.example.com/api"},
 			want:    false,
 		},
 		{

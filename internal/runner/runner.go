@@ -284,7 +284,7 @@ func (m *Manager) GetStatus(sessionID string) Status {
 			name, _ := r.resident.regName()
 			if name == "" && r.resident.registryRefreshDue() {
 				// Registration may lag spawn (slow warmup) or be written by a
-				// child process (launcher CLIs like ducc) — refresh on demand
+				// child process (launcher-style CLIs) — refresh on demand
 				// so the frontend doesn't sit at "注册中" forever.
 				if e := m.lookupRegistry(r.resident, sess); e != nil {
 					r.resident.setRegName(e.Name, e.NameSource)
@@ -962,7 +962,7 @@ func (m *Manager) EnsureSettingsFile(cliName, providerName, modelName, effort st
 // invalid, should be one of: low, medium, high, xhigh, none") — and the
 // dropdown looked broken. Only a --settings file of our own outranks the
 // global one, which is why env-carrying providers get the level written there;
-// env-less providers (ducc-models) fall back to the process env, where a
+// env-less providers fall back to the process env, where a
 // global level still wins over the session's.
 //
 // Verified on CLI 2.1.226 by intercepting the request body: `--effort high`
@@ -1207,7 +1207,7 @@ func (m *Manager) runStreamJSONTurn(sessionID string, msg Message, sess *store.S
 	// A cli that owns its model list (models_command) has no meaningful
 	// config-side default: the static provider list is only hint data. An
 	// empty override means "let the launcher pick", not "pin the first model
-	// config.yaml still remembers" (ducc's old [1m] aliases are now rejected).
+	// config.yaml still remembers" (older model aliases may now be rejected).
 	model := sess.ModelOverride
 	if model == "" && len(cli.ModelsCommand) == 0 {
 		model = prov.EffectiveModel("")
@@ -1217,11 +1217,11 @@ func (m *Manager) runStreamJSONTurn(sessionID string, msg Message, sess *store.S
 	// Interactive approval (PermissionRequest hook) needs a --settings file
 	// even when there is no config env: without the file the CLI has nowhere
 	// to discover the hook and prompts are auto-denied headless. Env-less
-	// providers (ducc-models) otherwise skip the file for portability (see
+	// providers otherwise skip the file for portability (see
 	// SettingsPathWithPerm); the hook is the one exception worth pinning.
 	withHook := permissionHookWanted(cli, sess.PermissionMode)
 	// Only config env earns a --settings file (endpoint/token the CLI would not
-	// otherwise have). An env-less provider such as ducc-models gets its
+	// otherwise have). An env-less provider gets its
 	// endpoint and per-model setup from the launcher itself and its level from
 	// --effort plus the process env (applyEffortEnv), so there is nothing worth
 	// pinning the spawn to <data_dir>/settings/ — unless the approval hook
@@ -1755,7 +1755,7 @@ func (m *Manager) buildCodexArgs(msg Message, sess *store.Session, cli *config.C
 	if model != "" {
 		args = append(args, "-m", model)
 	}
-	// Any -c override makes ducx skip the provider it would otherwise inject,
+	// Any -c override makes some wrappers skip the provider it would otherwise inject,
 	// so a configured id is repeated here before the overrides that need it.
 	// The role prompt / HTML hint below is one of them, which is why this is
 	// not gated on EffortOverride alone.

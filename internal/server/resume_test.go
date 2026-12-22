@@ -19,14 +19,14 @@ func resumeTestServer(t *testing.T, dir string) *Server {
 	cfg := &config.Config{
 		DataDir: dir,
 		CLIs: []config.CLI{
-			{Name: "ducc", Path: "/opt/ducc"},
+			{Name: "wrapper-cli", Path: "/opt/wrapper-cli"},
 			{Name: "claude", Path: "claude"},
 			{Name: "qoder", Kind: config.KindQoder, Path: "/opt/qoderclicn"},
 		},
 		Providers: []config.Provider{
 			// Env-less backend: models are routed by the launcher itself,
 			// nothing to put in a settings file (see config.example.yaml).
-			{Name: "ducc-models", Models: []config.Model{{Name: "deepseek-v4.1-flash[1m]"}}},
+			{Name: "wrapper-models", Models: []config.Model{{Name: "deepseek-v4.1-flash[1m]"}}},
 			{Name: "sensenova",
 				Env:    map[string]string{"ANTHROPIC_BASE_URL": "https://token.sensenova.cn"},
 				Models: []config.Model{{Name: "sensenova-6.8-flash-lite", Env: map[string]string{"ANTHROPIC_MODEL": "sensenova-6.8-flash-lite"}}}},
@@ -54,10 +54,10 @@ func settingsEnv(t *testing.T, path string) map[string]string {
 	return got.Env
 }
 
-// TestResumeCommandCarriesModelAndEffort pins the ducc-models fix: an env-less
-// provider used to hand out a bare `ducc --resume <sid>`, losing the session's
-// model and reasoning level. The model can only travel on --model — the
-// launcher canonicalizes the flag into its own inner settings (ducc maps
+// TestResumeCommandCarriesModelAndEffort pins the env-less provider fix: an
+// env-less provider used to hand out a bare `<cli> --resume <sid>`, losing the
+// session's model and reasoning level. The model can only travel on --model —
+// the launcher canonicalizes the flag into its own inner settings (mapping
 // "Claude Sonnet 5" to "Claude Sonnet 5[1m]" plus that model's context window
 // and auth, and our settings file is merged last, so an env-pinned name would
 // override that with the raw config name) — and there is no --settings here:
@@ -66,12 +66,12 @@ func settingsEnv(t *testing.T, path string) map[string]string {
 func TestResumeCommandCarriesModelAndEffort(t *testing.T) {
 	s := resumeTestServer(t, t.TempDir())
 	sess := &store.Session{
-		ID: "s1", CLI: "ducc", Provider: "ducc-models",
+		ID: "s1", CLI: "wrapper-cli", Provider: "wrapper-models",
 		ModelOverride: "deepseek-v4.1-flash[1m]", EffortOverride: "max",
 		Cwd: "/w", ClaudeSessionID: "abc-123",
 	}
 	got := s.resumeCommand(sess)
-	want := "cd '/w' && '/opt/ducc' --resume abc-123 --model 'deepseek-v4.1-flash[1m]' --effort 'max'"
+	want := "cd '/w' && '/opt/wrapper-cli' --resume abc-123 --model 'deepseek-v4.1-flash[1m]' --effort 'max'"
 	if got != want {
 		t.Fatalf("resumeCommand =\n  %s\nwant\n  %s", got, want)
 	}
@@ -81,9 +81,9 @@ func TestResumeCommandCarriesModelAndEffort(t *testing.T) {
 // rides along when the session pins no effort.
 func TestResumeCommandEnvLessInheritEffort(t *testing.T) {
 	s := resumeTestServer(t, t.TempDir())
-	sess := &store.Session{ID: "s1", CLI: "ducc", Provider: "ducc-models", Cwd: "/w", ClaudeSessionID: "abc"}
+	sess := &store.Session{ID: "s1", CLI: "wrapper-cli", Provider: "wrapper-models", Cwd: "/w", ClaudeSessionID: "abc"}
 	got := s.resumeCommand(sess)
-	if want := "cd '/w' && '/opt/ducc' --resume abc --model 'deepseek-v4.1-flash[1m]'"; got != want {
+	if want := "cd '/w' && '/opt/wrapper-cli' --resume abc --model 'deepseek-v4.1-flash[1m]'"; got != want {
 		t.Fatalf("resumeCommand =\n  %s\nwant\n  %s", got, want)
 	}
 }
@@ -117,7 +117,7 @@ func TestResumeCommandEnvProviderKeepsSettings(t *testing.T) {
 // TestResumeCommandWithoutEngineSession: no claude session id, no command.
 func TestResumeCommandWithoutEngineSession(t *testing.T) {
 	s := resumeTestServer(t, t.TempDir())
-	if got := s.resumeCommand(&store.Session{ID: "s1", CLI: "ducc", Provider: "ducc-models", Cwd: "/w"}); got != "" {
+	if got := s.resumeCommand(&store.Session{ID: "s1", CLI: "wrapper-cli", Provider: "wrapper-models", Cwd: "/w"}); got != "" {
 		t.Fatalf("resumeCommand = %q, want empty", got)
 	}
 }

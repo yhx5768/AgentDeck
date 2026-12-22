@@ -45,22 +45,22 @@ async function main() {
 
   console.log('右栏');
   ev("document.querySelector('#agent-aside').classList.remove('hidden'); pa.asideOpen = true; pa.ui.sel = ''; pa.ui.card = ''; agentRenderAside(true)");
-  check('没有用户选择：默认就是最新「待人工」卡（不是空态）', ev('pa.ui.explicit') === false && /待人工/.test(doc.querySelector('.pa-ah').textContent) && /订单库分表迁移/.test(doc.querySelector('.pa-dt').textContent));
+  check('没有用户选择：默认就是最新「待人工」卡（不是空态）', ev('pa.ui.explicit') === false && /待人工/.test(doc.querySelector('.pa-ah').textContent) && /示例数据分片迁移/.test(doc.querySelector('.pa-dt').textContent));
   check('常驻留言框始终在', !!doc.querySelector('#agent-aside #pa-cnote') && doc.querySelector('#pa-cnote').placeholder.includes('mainAgent'));
   ev("agentSelectItem('perm:p1')");
   check('权限门：卡片头 + 命令预览 + worker 说明', /进行中/.test(doc.querySelector('.pa-ah').textContent) && /git push/.test(doc.querySelector('.pa-cmd').textContent) && /覆盖远端分支/.test(doc.querySelector('.pa-say').textContent));
   check('权限门：拒绝 / 本会话始终允许 / 允许一次', J([...doc.querySelectorAll('.pa-af button')].map((b) => b.textContent)) === J(['拒绝', '本会话始终允许', '允许一次']));
   check('live 条目的底栏有倒计时', !!doc.querySelector('.pa-af [data-pa-cd]'));
   ev("agentSelectItem('ask:a1')");
-  check('提问：渲染问题、选项和「其他」', /退款失败时怎么处理/.test(doc.querySelector('.perm-q-text').textContent) && doc.querySelectorAll('.pa-askf .perm-opt').length === 3);
+  check('提问：渲染问题、选项和「其他」', /同步失败时怎么处理/.test(doc.querySelector('.perm-q-text').textContent) && doc.querySelectorAll('.pa-askf .perm-opt').length === 3);
   const submit = () => doc.querySelector('.pa-af [data-pa-need]');
   check('没选之前提交按钮是禁用的', submit().disabled === true);
   doc.querySelectorAll('.pa-askf .perm-opt')[0].click();
-  check('选了选项 → 可提交，回传格式 {问题原文: 选项}', submit().disabled === false && J(ev('paAskAnswers(paItemById("ask:a1")).answers')) === J({ '退款失败时怎么处理？': '原路退回' }));
+  check('选了选项 → 可提交，回传格式 {问题原文: 选项}', submit().disabled === false && J(ev('paAskAnswers(paItemById("ask:a1")).answers')) === J({ '同步失败时怎么处理？': '方案 A' }));
   doc.querySelectorAll('.pa-askf .perm-opt')[2].click();
   check('选「其他」要填内容才算答完', submit().disabled === true && !doc.querySelector('.perm-opt-custom').classList.contains('hidden'));
   ev("agentSelectItem('blocked:shard')");
-  check('阻塞：展示卡点原因和 worker 的说明，决定为空时不能提交', /全量迁移超出变更窗口/.test(doc.querySelector('.pa-ab').textContent) && /全量迁移预计 3 小时 40 分/.test(doc.querySelector('.pa-say').textContent) && submit().disabled === true);
+  check('阻塞：展示卡点原因和 worker 的说明，决定为空时不能提交', /全量同步超出变更窗口/.test(doc.querySelector('.pa-ab').textContent) && /全量同步预计 3 小时 40 分/.test(doc.querySelector('.pa-say').textContent) && submit().disabled === true);
   ev("agentSelectItem('review:login')");
   check('同一张卡上有多个待办（提问 + 待验收）时出现切换 chip', doc.querySelectorAll('.pa-fchips .pa-fc').length === 2 && doc.querySelectorAll('.pa-fchips .pa-fc.on').length === 1);
   check('待验收：打回重做 / 通过验收', J([...doc.querySelectorAll('.pa-af button')].map((b) => b.textContent)) === J(['打回重做', '通过验收']));
@@ -75,12 +75,12 @@ async function main() {
   check('选中有 worker 的卡：两段常驻、默认主 Agent 选中、worker 段可用',
     !!recipientRow() && recipientChoices().length === 2
     && recipientChoices()[0].classList.contains('on') && !recipientChoices()[0].classList.contains('direct')
-    && /w·数据迁移/.test(recipientChoices()[1].textContent) && recipientChoices()[1].disabled === false);
+    && /w·数据同步/.test(recipientChoices()[1].textContent) && recipientChoices()[1].disabled === false);
   recipientChoices()[1].click();
   check('单击 worker 段即直投，占位文案切换为「直接给 worker 留言」',
     recipientChoices()[1].classList.contains('on') && recipientChoices()[1].classList.contains('direct')
-    && /直接给 w·数据迁移 留言/.test(doc.querySelector('#pa-cnote').placeholder));
-  w.__api['/api/agent-board/tasks/shard/messages'] = () => ({ ok: true, delivered_to: { id: 's-mig', name: 'w·数据迁移' } });
+    && /直接给 w·数据同步 留言/.test(doc.querySelector('#pa-cnote').placeholder));
+  w.__api['/api/agent-board/tasks/shard/messages'] = () => ({ ok: true, delivered_to: { id: 's-mig', name: 'w·数据同步' } });
   const noteBox = doc.querySelector('#pa-cnote');
   noteBox.value = '看看迁移进度';
   noteBox.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -91,7 +91,7 @@ async function main() {
     directCalls.length === 1 && directCalls[0].body.source_session === 's-main' && directCalls[0].body.body === '看看迁移进度');
   check('直投不再发主 Agent 会话消息，状态显示已发送给 worker',
     !w.__calls.some((c) => c.path === '/api/sessions/s-main/messages')
-    && /已发送给 w·数据迁移/.test(doc.querySelector('#pa-acmp .pa-cstatus').textContent));
+    && /已发送给 w·数据同步/.test(doc.querySelector('#pa-acmp .pa-cstatus').textContent));
 
   // worker 会话暂时不在列表（归档/重连窗口）：轮询同步后右段置灰、收件人复位；
   // 恢复后同一拍即可重新点选，不需要整页刷新。
@@ -200,7 +200,7 @@ async function main() {
   check('确认后照改', e3.w.__calls.filter((c) => c.method === 'PATCH').length === 1 && nm() === '换个名');
 
   console.log('看板只绑主 Agent');
-  const e4 = mk({ name: 'Soar.AI' });
+  const e4 = mk({ name: '示例助理' });
   e4.ev("document.querySelector('#agent-aside').classList.remove('hidden'); pa.asideOpen = true; pa.view = 'queue'; pa.ui.card = 'refund'; pa.ui.sel = ''; agentRenderAside(true)");
   const asideHidden = () => e4.doc.querySelector('#agent-aside').classList.contains('hidden');
   const handleHidden = () => e4.doc.querySelector('#pa-aside-handle').classList.contains('hidden');
@@ -217,12 +217,12 @@ async function main() {
   check('在 worker 会话里点别的 worker 头像 / 卡片：回到队列这一侧再开卡', e4.ev('pa.view') === 'queue' && !asideHidden() && e4.ev('pa.ui.card') === 'shard');
 
   console.log('动态 = 看板抽屉的任务流');
-  const e5 = mk({ name: 'Soar.AI' });
+  const e5 = mk({ name: '示例助理' });
   e5.ev(`state.agentBoard.tasks.find(t => t.id === 'refund').timeline = ${J([
     { at: '2026-11-13 09:00:00', kind: '建卡', text: '任务创建' },
     { at: '2026-11-13 09:10:00', kind: '评论', text: '回调幂等键已加' },
-    { at: '2026-11-13 09:20:00', kind: '用户消息', text: '先别动退款' },
-    { at: '2026-11-13 09:21:00', kind: '主 Agent 回复', text: '收到，退款链路先暂停', data: { turn_id: 't1' } },
+    { at: '2026-11-13 09:20:00', kind: '用户消息', text: '先别动同步' },
+    { at: '2026-11-13 09:21:00', kind: '主 Agent 回复', text: '收到，数据同步先暂停', data: { turn_id: 't1' } },
     { at: '2026-11-13 09:30:00', kind: '评论', text: '单测 18/18 通过' },
   ])}`);
   e5.ev("document.querySelector('#agent-aside').classList.remove('hidden'); pa.asideOpen = true; pa.view = 'queue'; agentOpenCard('refund'); pa.ui.tab = 'feed'; agentRenderAside(true)");
@@ -242,7 +242,7 @@ async function main() {
 
 
   console.log('展开态的折叠把手');
-  const e6 = mk({ name: 'Soar.AI' });
+  const e6 = mk({ name: '示例助理' });
   e6.ev("pa.asideOpen = true; pa.view = 'queue'; document.querySelector('#agent-aside').classList.remove('hidden'); paSyncAside()");
   const h = e6.doc.querySelector('#pa-aside-handle');
   check('展开：把手可见、切到面板左缘（collapse）、图标朝右收起', !h.classList.contains('hidden') && h.classList.contains('collapse') && h.title === '收起右栏');

@@ -61,7 +61,7 @@ function grabLine(needle) {
 }
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>',
-  { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://ccview.xpsl.soarx.cn/' });
+  { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://ccview.example.com/' });
 const w = dom.window;
 w.eval(fs.readFileSync(path.join(WEB, 'vendor', 'marked.min.js'), 'utf8'));
 w.eval(fs.readFileSync(path.join(WEB, 'vendor', 'purify.min.js'), 'utf8'));
@@ -92,9 +92,9 @@ const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
 test('绝对 http(s) 同源卡片深链被标记为“当前页开卡”，不新标签打开', () => {
-  const a = renderLink('回执\n- 卡片：[打开任务卡](https://ccview.xpsl.soarx.cn/?view=board&task=T-1)');
+  const a = renderLink('回执\n- 卡片：[打开任务卡](https://ccview.example.com/?view=board&task=T-1)');
   assert.ok(a, '应有链接');
-  assert.strictEqual(a.getAttribute('href'), 'https://ccview.xpsl.soarx.cn/?view=board&task=T-1');
+  assert.strictEqual(a.getAttribute('href'), 'https://ccview.example.com/?view=board&task=T-1');
   assert.strictEqual(a.dataset.boardTask, 'T-1', '要打上 data-board-task 交给委托拦截');
   assert.strictEqual(a.hasAttribute('target'), false, '不能再新标签打开整页看板');
   assert.strictEqual(a.hasAttribute('data-file-path'), false, '不能被当成工作区文件');

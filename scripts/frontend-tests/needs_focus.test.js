@@ -24,8 +24,8 @@ function board() {
 function items(now) {
   const base = sampleNeeds(now);
   return { items: [
-    { id: 'blocked:b-old', kind: 'blocked', state: 'open', session_id: 's-mig', session_name: 'w·数据迁移', task_id: 'b-old', task_title: '任务 b-old', task_status: '待人工', title: '任务 b-old', summary: '全量迁移超窗口', created_at: now - 3600000 },
-    { id: 'review:rev', kind: 'review', state: 'open', session_id: 's-login', session_name: 'w·登录改版', task_id: 'rev', task_title: '任务 rev', task_status: '待验收', title: '任务 rev', created_at: now - 600000 },
+    { id: 'blocked:b-old', kind: 'blocked', state: 'open', session_id: 's-mig', session_name: 'w·数据同步', task_id: 'b-old', task_title: '任务 b-old', task_status: '待人工', title: '任务 b-old', summary: '全量同步超窗口', created_at: now - 3600000 },
+    { id: 'review:rev', kind: 'review', state: 'open', session_id: 's-login', session_name: 'w·界面改版', task_id: 'rev', task_title: '任务 rev', task_status: '待验收', title: '任务 rev', created_at: now - 600000 },
   ], counts: { all: 2, perm: 0, ask: 0, blocked: 1, review: 1 }, server_time: now, window_ms: 55000, board: { ok: true } };
 }
 
@@ -66,7 +66,7 @@ function main() {
 
   console.log('当前卡离开待人工');
   // 给下一张待人工卡挂一条待办，验证回退时队列选中也跟着走
-  ev(`pa.needs.items.push(${J({ id: 'blocked:b-new', kind: 'blocked', state: 'open', session_id: 's-pay', session_name: 'w·支付重构', task_id: 'b-new', task_title: '任务 b-new', task_status: '待人工', title: '任务 b-new', summary: '等你拍板', created_at: Date.now() - 300000 })}); pa.needs.counts.all++; pa.needs.counts.blocked++`);
+  ev(`pa.needs.items.push(${J({ id: 'blocked:b-new', kind: 'blocked', state: 'open', session_id: 's-pay', session_name: 'w·同步重构', task_id: 'b-new', task_title: '任务 b-new', task_status: '待人工', title: '任务 b-new', summary: '等你拍板', created_at: Date.now() - 300000 })}); pa.needs.counts.all++; pa.needs.counts.blocked++`);
   ev("agentOpenCard('b-newer')");
   s = JSON.parse(show());
   check('点看板卡 / 头像：跟随，并记住它是待人工卡', s.card === 'b-newer' && s.explicit === true && s.blocked === true, JSON.stringify(s));

@@ -328,12 +328,12 @@ func TestWorkspaceOpenRejectsBadPaths(t *testing.T) {
 // 而且输入完整相对路径时不能一条都匹配不上。
 func TestWorkspaceSearchFindsDeepFilesByPath(t *testing.T) {
 	s, ws := wsTestServer(t)
-	deep := filepath.Join(ws, "work", "projects", "risk-identification", "deliverables",
-		"riskminer-skills", "riskminer-tool-20261026.zip")
+	deep := filepath.Join(ws, "work", "projects", "sample-project", "deliverables",
+		"sample-tools", "sample-tool-20261026.zip")
 	writeFile(t, deep, []byte("zip"))
 
-	want := "work/projects/risk-identification/deliverables/riskminer-skills/riskminer-tool-20261026.zip"
-	for _, q := range []string{"riskminer-tool-20261026", "work/projects/risk-identification"} {
+	want := "work/projects/sample-project/deliverables/sample-tools/sample-tool-20261026.zip"
+	for _, q := range []string{"sample-tool-20261026", "work/projects/sample-project"} {
 		w := wsCall(t, s.handleWorkspaceSearch, "/api/sessions/s1/workspace/search?q="+q, "s1")
 		if w.Code != http.StatusOK {
 			t.Fatalf("q=%s: status = %d, body=%s", q, w.Code, w.Body.String())

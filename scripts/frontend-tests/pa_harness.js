@@ -170,10 +170,10 @@ function makeEnv(opts = {}) {
 function sampleNeeds(now) {
   const base = { server_time: now, window_ms: 55000, board: { ok: true } };
   const items = [
-    { id: 'perm:p1', kind: 'perm', state: 'live', pending_id: 'p1', tool: 'Bash', input: { command: 'git push --force-with-lease origin x', description: '覆盖远端分支' }, session_id: 's-pay', session_name: 'w·支付重构', task_id: 'refund', task_title: '支付网关：退款链路迁移', task_status: '进行中', title: 'Bash：git push --force-with-lease origin x', created_at: now - 20000, expires_at: now + 35000 },
-    { id: 'ask:a1', kind: 'ask', state: 'live', pending_id: 'a1', tool: 'AskUserQuestion', input: { questions: [{ header: '口径', question: '退款失败时怎么处理？', multiSelect: false, options: [{ label: '原路退回', description: '回到原渠道' }, { label: '退到余额' }] }] }, session_id: 's-login', session_name: 'w·登录改版', task_id: 'login', task_title: '登录页改版', task_status: '待验收', title: '退款失败时怎么处理？', created_at: now - 10000, expires_at: now + 45000 },
-    { id: 'blocked:shard', kind: 'blocked', state: 'open', session_id: 's-mig', session_name: 'w·数据迁移', task_id: 'shard', task_title: '订单库分表迁移', task_status: '待人工', title: '订单库分表迁移', summary: '全量迁移超出变更窗口', created_at: now - 3600000 },
-    { id: 'review:login', kind: 'review', state: 'open', session_id: 's-login', session_name: 'w·登录改版', task_id: 'login', task_title: '登录页改版', task_status: '待验收', title: '登录页改版', summary: '交付物已上传', created_at: now - 1500000 },
+    { id: 'perm:p1', kind: 'perm', state: 'live', pending_id: 'p1', tool: 'Bash', input: { command: 'git push --force-with-lease origin x', description: '覆盖远端分支' }, session_id: 's-pay', session_name: 'w·同步重构', task_id: 'refund', task_title: '示例项目：数据同步迁移', task_status: '进行中', title: 'Bash：git push --force-with-lease origin x', created_at: now - 20000, expires_at: now + 35000 },
+    { id: 'ask:a1', kind: 'ask', state: 'live', pending_id: 'a1', tool: 'AskUserQuestion', input: { questions: [{ header: '口径', question: '同步失败时怎么处理？', multiSelect: false, options: [{ label: '方案 A', description: '默认处理方式' }, { label: '方案 B' }] }] }, session_id: 's-login', session_name: 'w·界面改版', task_id: 'login', task_title: '界面改版', task_status: '待验收', title: '同步失败时怎么处理？', created_at: now - 10000, expires_at: now + 45000 },
+    { id: 'blocked:shard', kind: 'blocked', state: 'open', session_id: 's-mig', session_name: 'w·数据同步', task_id: 'shard', task_title: '示例数据分片迁移', task_status: '待人工', title: '示例数据分片迁移', summary: '全量同步超出变更窗口', created_at: now - 3600000 },
+    { id: 'review:login', kind: 'review', state: 'open', session_id: 's-login', session_name: 'w·界面改版', task_id: 'login', task_title: '界面改版', task_status: '待验收', title: '界面改版', summary: '交付物已上传', created_at: now - 1500000 },
     { id: 'review:nobind', kind: 'review', state: 'open', task_id: 'docs', task_title: '文档同步', task_status: '待验收', title: '文档同步', created_at: now - 600000 },
   ];
   return Object.assign({ items, counts: { all: 5, perm: 1, ask: 1, blocked: 1, review: 2 } }, base);
@@ -182,17 +182,17 @@ function sampleSessions() {
   const mk = (id, name, extra) => Object.assign({ id, name, peer_name: name, status: { running: false, queued: 0 }, cwd: '/w/' + id, engine: 'claude' }, extra);
   return [
     mk('s-main', 'mainAgent', { main_agent: true, resident: true }),
-    mk('s-pay', 'w·支付重构', { parent_id: 's-main', status: { running: true, queued: 0 } }),
-    mk('s-login', 'w·登录改版', { parent_id: 's-main' }),
-    mk('s-mig', 'w·数据迁移', { parent_id: 's-main' }),
+    mk('s-pay', 'w·同步重构', { parent_id: 's-main', status: { running: true, queued: 0 } }),
+    mk('s-login', 'w·界面改版', { parent_id: 's-main' }),
+    mk('s-mig', 'w·数据同步', { parent_id: 's-main' }),
   ];
 }
 function sampleBoard() {
   const task = (id, title, status, sid, extra) => Object.assign({ id, title, full_title: title, status, session: sid, worker: sid, updated_at: '2026-11-13 10:00:00', project: 'P', timeline: [], artifacts: [] }, extra);
   return { tasks: [
-    task('refund', '支付网关：退款链路迁移', '进行中', 's-pay', { timeline: [{ at: '2026-11-13 09:00:00', kind: '评论', text: '回调幂等键已加' }] }),
-    task('login', '登录页改版', '待验收', 's-login', { artifacts: [{ id: 'a1', title: 'v2.html', kind: 'html', round: 1 }] }),
-    task('shard', '订单库分表迁移', '待人工', 's-mig', { timeline: [{ at: '2026-11-13 09:30:00', kind: '受阻', text: '全量迁移预计 3 小时 40 分' }] }),
+    task('refund', '示例项目：数据同步迁移', '进行中', 's-pay', { timeline: [{ at: '2026-11-13 09:00:00', kind: '评论', text: '回调幂等键已加' }] }),
+    task('login', '界面改版', '待验收', 's-login', { artifacts: [{ id: 'a1', title: 'v2.html', kind: 'html', round: 1 }] }),
+    task('shard', '示例数据分片迁移', '待人工', 's-mig', { timeline: [{ at: '2026-11-13 09:30:00', kind: '受阻', text: '全量同步预计 3 小时 40 分' }] }),
   ] };
 }
 

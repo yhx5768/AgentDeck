@@ -92,10 +92,10 @@ type SessionMessage struct {
 
 // ResolveHome picks the codex home for a cli. Precedence:
 //
-//  1. an explicit `home:` in the cli config (ducx, whose wrapper keeps its
-//     state in ~/.baidu-cx and ignores CODEX_HOME);
+//  1. an explicit `home:` in the cli config (for wrappers that keep their
+//     state in a fixed directory and ignore CODEX_HOME);
 //  2. $CODEX_HOME from the process environment;
-//  3. ~/.baidu-cx for the Baidu wrapper binaries (ducx / baidu-codex);
+//  3. the wrapper's fixed default directory, when present;
 //  4. ~/.codex.
 func ResolveHome(cliHome, cliPath string) string {
 	if h := expandHome(strings.TrimSpace(cliHome)); h != "" {

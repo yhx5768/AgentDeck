@@ -152,7 +152,7 @@ type Server struct {
 	// ocDiscoverKick wakes the discovery loop early (config reload added or
 	// renamed an opencode cli); buffered so a kick never blocks the caller.
 	ocDiscoverKick chan struct{}
-	// codexCaches holds one incremental stats cache per codex home (ducx and
+	// codexCaches holds one incremental stats cache per codex home (wrapper and
 	// native codex keep separate rollout trees).
 	codexCaches map[string]*codexhist.StatsCache
 	// dshCaches holds one incremental stats cache per dsh home (cli.home /
@@ -820,8 +820,8 @@ func shellQuote(s string) string {
 // resumeCommand builds the shell command that resumes this session from a
 // terminal. claude engine: cli --resume <sid> --model <m> --effort <level>,
 // plus --settings only when the config carries env the terminal would not
-// otherwise have (endpoint/token) — a provider with no env at all, ducc-models,
-// gets its endpoint and per-model setup from the CLI itself, so pointing the
+// otherwise have (endpoint/token) — a provider with no env at all gets its
+// endpoint and per-model setup from the CLI itself, so pointing the
 // command at our materialized file would only add a path into this checkout's
 // data dir that breaks as soon as the command travels. opencode engine:
 // opencode -s <sid> (its own store/auth). qoder engine: same shape as claude
@@ -930,8 +930,8 @@ func (s *Server) resumeCommand(sess *store.Session) string {
 	cmd := base + shellQuote(cliPath) + " --resume " + sess.ClaudeSessionID
 	if model != "" {
 		// --model, not env: a launcher CLI resolves the flag into its own
-		// settings and canonicalizes the name (ducc turns "Claude Sonnet 5"
-		// into "Claude Sonnet 5[1m]" + that model's context window and auth),
+		// settings and canonicalizes the name (e.g. "Claude Sonnet 5"
+		// becomes "Claude Sonnet 5[1m]" + that model's context window and auth),
 		// while our settings file is merged last and would instead pin the
 		// raw config name. Providers whose env does name a model get both,
 		// exactly as the spawn does.

@@ -94,7 +94,7 @@ MCP 配置只注入 Claude/qoder 这一类支持 `--mcp-config` 的引擎；code
   - 并发第 3 个会话得到“浏览器并发已达上限”。
   - `file:///etc/passwd`、`169.254.169.254`、`100.100.100.200`、AgentDeck 自己的端口均被拒绝。
   - `browser_restart` 可用；密码字段 snapshot 显示 `[value masked]`，不泄露值。
-  - 修复后回归：SSE 打开时输入 `https://www.baidu.com/`，take/navigate 200，SSE 继续出帧；agent `browser_open` 在 SSE 打开时正常。
+  - 修复后回归：SSE 打开时输入 `https://example.com/`，take/navigate 200，SSE 继续出帧；agent `browser_open` 在 SSE 打开时正常。
 - Claude Code 2.1.226 真实会话实测：`browser_status` MCP 工具被调用并返回 `running=true` 等原文。
 
 ## 登录态与 profile（2026-11-02）
@@ -103,34 +103,34 @@ MCP 配置只注入 Claude/qoder 这一类支持 `--mcp-config` 的引擎；code
 
 设置页新增「跨会话共享浏览器登录态」开关，**默认关闭**：
 
-- 关闭：每个 session 独立 Chrome profile，各自登录态。18821 的 demo session 用 `profiles/4c97…`，可打开 CR `123088562`。
+- 关闭：每个 session 独立 Chrome profile，各自登录态。demo session 用 `profiles/4c97…`，可打开需要登录的示例页面。
 - 开启：所有 session 使用同一个 shared profile，名字取 `browser.profile_key`（默认 `user`），路径 `browser/profiles/shared-<key>`。所有 session 共用一个 Chrome 进程，但各自有独立的 target/window；cookie/localStorage 在同一 profile 内共享，最多 `browser.max_windows`（默认 4）个 session 窗口。关闭一个窗口不影响其他窗口，最后一个窗口关闭后才回收 Chrome。
 - 切换开关会关闭当前浏览器，**下次打开生效**，避免已打开浏览器还停在旧 profile；状态持久化在 `data/browser/settings.json` 的 `shared_profile`，默认 `false`。
 - `browser.profile_key` 只给 shared profile 命名，本身不启用共享；是否共享由设置开关决定。
 
 18821 验证：
 
-1. 默认关闭：demo 用 `profiles/4c97…` 打开 CR，登录态正常。
-2. 开启共享：demo 改用 `profiles/shared-user` 打开 CR，登录态正常。
+1. 默认关闭：demo 用 `profiles/4c97…` 打开需要登录的示例页面，登录态正常。
+2. 开启共享：demo 改用 `profiles/shared-user` 打开需要登录的示例页面，登录态正常。
 3. 两个会话同时开启共享 profile：各自独立 target/window，第二会话不再被 busy 拒绝；关闭第一会话只关它的窗口，第二会话继续可用，关闭最后一个才回收 Chrome。隔离实例 18829 已验证 cookie/localStorage 共享、SSE 双路出帧、按 target 接管、逐窗口关闭。
-4. 再关闭共享：第二会话改用 `profiles/<第二会话 id>` 打开 CR，跳到 UUAP 登录页，证明按 session 隔离恢复。
+4. 再关闭共享：第二会话改用 `profiles/<第二会话 id>` 打开需要登录的示例页面，跳到登录页，证明按 session 隔离恢复。
 5. 最终预览保持开关关闭；`shared-user` 登录态保留，用户需要跨会话复用时再打开开关即可。
 
 迁移旧登录态到 shared profile：先关闭浏览器/服务，把 `browser/profiles/<旧 session>` 复制到 `browser/profiles/shared-<key>`，开启设置开关后重启/重开浏览器。共享 profile 是登录态便利选项，不是多用户隔离。
 
 ## 崩溃修复（2026-11-02）
 
-用户反馈在浏览器面板输入网址后卡住。现场：`cc-webui-browser-poc.service` 仍 active、无 panic、Chrome 子进程仍在。
+用户反馈在浏览器面板输入网址后卡住。现场：`agentdeck-browser-poc.service` 仍 active、无 panic、Chrome 子进程仍在。
 
 根因：`Manager.Input` / `Manager.Execute` 在调用 `chromedp.Run` 时持有 `Session.mu`；`Session.onEvent` 处理 `Page.screencastFrame` 时同步获取同一把锁。CDP 动作在等响应，而 chromedp 的事件循环被 `onEvent` 的 `Mutex.Lock` 阻塞，形成死锁。SIGQUIT goroutine dump 显示 `Manager.Input.Navigate.responseAction` 停在 `chromedp.Run`，`Session.onEvent` 停在 `sync.Mutex.Lock`。
 
 修复：新增 `Session.actionMu` 串行化 CDP 动作；`Session.mu` 只保护短状态和订阅者；`updatePage` 只在写入字段时短暂加锁；导航/截图/点击等动作加 5–30 秒超时。这样 screencast 事件不再被动作锁挡住。
 
-回归：面板 SSE 打开时输入 `https://www.baidu.com/`，`take` + `navigate` 返回 200，SSE 持续出帧；agent 在 SSE 打开时执行 `browser_open` 也正常。修复提交见本轮回报。
+回归：面板 SSE 打开时输入 `https://example.com/`，`take` + `navigate` 返回 200，SSE 持续出帧；agent 在 SSE 打开时执行 `browser_open` 也正常。修复提交见本轮回报。
 
 ## SSE 订阅二次 close 修复（2026-11-02）
 
-用户用 `icode.baidu.com` 扫码登录后白屏，面板一直显示「浏览器连接断开，正在重连…」。服务仍 active，日志有 panic：
+用户用 `https://example.com/` 扫码登录后白屏，面板一直显示「浏览器连接断开，正在重连…」。服务仍 active，日志有 panic：
 
 ```text
 http: panic serving ...: close of closed channel
@@ -142,7 +142,7 @@ internal/server.(*Server).handleBrowserStream() browser.go:185
 
 修复提交 `ce0701f`：`unsub` 只在 channel 仍在 map 里时关闭（`close` 和 `unsub` 都持 `Session.mu`）；`Subscribe` 遇到已关闭 session 返回已关闭 channel，handler 立即退出。新增 3 个回归测试覆盖 close+unsub、unsub+close、subscribe-after-close。
 
-回归：打开 `https://icode.baidu.com/` 的 UUAP 扫码页并保持 SSE 面板，执行 5 轮 browser close/open + SSE 断开/重连，无 panic，服务 PID 不变；扫码本身需要用户账号，未在自动化里完成。
+回归：打开 `https://example.com/` 的扫码登录页并保持 SSE 面板，执行 5 轮 browser close/open + SSE 断开/重连，无 panic，服务 PID 不变；扫码本身需要用户账号，未在自动化里完成。
 
 ## 多引擎 MCP 接入（2026-11-02）
 

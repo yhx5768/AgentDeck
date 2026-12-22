@@ -448,7 +448,7 @@ func (m *Manager) procBootstrap(sessionID string, proc *residentProc) {
 	}
 	// Poll for the registry entry (written at process start, may lag init by
 	// a slow model/auth warmup). Look up by pid first, then by session id:
-	// launcher CLIs (ducc) fork the real claude as a child, so the file is
+	// launcher-style CLIs fork the real claude as a child, so the file is
 	// named after the child's pid, not ours.
 	sess := m.st.Get(sessionID)
 	found := false
@@ -472,7 +472,7 @@ func (m *Manager) procBootstrap(sessionID string, proc *residentProc) {
 
 // lookupRegistry finds the CLI's registry entry: first by the pid we spawned
 // (real binaries write <pid>.json), then by claude session id (launcher CLIs
-// like ducc fork the real claude as a child, so the file carries the child's
+// like launcher-style CLIs fork the real claude as a child, so the file carries the child's
 // pid but the same sessionId).
 func (m *Manager) lookupRegistry(proc *residentProc, sess *store.Session) *claudehist.RegistryEntry {
 	if e := claudehist.ReadRegistryEntry(proc.pid); e != nil {

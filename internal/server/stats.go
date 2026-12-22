@@ -57,8 +57,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if s.hasMcodeCLI() {
 		fas = append(fas, mcodeStatsCache.Refresh(fresh)...)
 	}
-	// codex 的 home 可以按 cli 不同（ducx 在 ~/.baidu-cx，原生 codex 在
-	// ~/.codex），所以按 cli 声明的 home 去重后各扫一份。
+	// codex 的 home 可以按 cli 不同（wrapper 与原生 codex 各有目录），所以
+	// 按 cli 声明的 home 去重后各扫一份。
 	for _, home := range s.codexStatsHomes() {
 		fas = append(fas, s.codexStatsCache(home).Refresh(fresh)...)
 	}

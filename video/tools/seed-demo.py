@@ -113,7 +113,7 @@ def rewind(detail):
 
 # ---------------------------------------------------------------- hero session
 
-HERO_CLI, HERO_PROV = "claude", "ducc-models"
+HERO_CLI, HERO_PROV = "claude", "demo-models"
 HERO_MODEL = "deepseek-v4.1-flash"
 
 HERO = [
@@ -305,9 +305,9 @@ SESSIONS = [
             ),
             tool_result(
                 "toolu_oc_bash_1",
-                '[\n  {"id":"ses_0f31","title":"重构导出层","directory":"/home/soar/Projects/agentdeck"},\n'
-                '  {"id":"ses_7a02","title":"openapi 对齐","directory":"/home/soar/Projects/gateway"},\n'
-                '  {"id":"ses_bb19","title":"前端渲染契约","directory":"/home/soar/Projects/agentdeck"}\n]\n\n30 rows · 0.94s',
+                '[\n  {"id":"ses_0f31","title":"重构导出层","directory":"/home/you/Projects/agentdeck"},\n'
+                '  {"id":"ses_7a02","title":"openapi 对齐","directory":"/home/you/Projects/gateway"},\n'
+                '  {"id":"ses_bb19","title":"前端渲染契约","directory":"/home/you/Projects/agentdeck"}\n]\n\n30 rows · 0.94s',
             ),
             asst(
                 text("拿到了，30 个会话一次全回来，1 秒。db 查询失败时退回按桶 `session list` 扫，两条路按 session id 去重。"),
@@ -549,7 +549,7 @@ SESSIONS = [
         "cli": HERO_CLI,
         "provider": HERO_PROV,
         "model_override": "deepseek-v4.1-flash",
-        "cwd": "/home/soar/Projects/agentdeck-demo",
+        "cwd": "/home/you/Projects/agentdeck-demo",
         "events": [
             user("路由现在按注册顺序首个匹配，/v1/chat/stream 会被 /v1/chat 抢走。改成最长前缀匹配。"),
             status("turn_start"),

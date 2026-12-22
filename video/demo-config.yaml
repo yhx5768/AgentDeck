@@ -55,12 +55,12 @@ clis:
   - name: "codex-cli"
     kind: "codex"
     path: "/nonexistent/agentdeck-demo/codex"
-    model_provider: "oneapi"
+    model_provider: "demo-provider"
     args: []
     env: {}
 
 providers:
-  - name: "ducc-models"
+  - name: "demo-models"
     kind: "claude"
     models:
       - name: "deepseek-v4.1-flash"

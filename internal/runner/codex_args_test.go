@@ -11,8 +11,8 @@ import (
 func codexTestProfile(t *testing.T) (*config.CLI, *config.Provider) {
 	t.Helper()
 	cli := &config.CLI{
-		Name: "ducx", Kind: config.KindCodex, Path: "ducx",
-		PermissionMode: "bypassPermissions", ModelProvider: "oneapi",
+		Name: "codex-wrapper", Kind: config.KindCodex, Path: "codex-wrapper",
+		PermissionMode: "bypassPermissions", ModelProvider: "custom-provider",
 	}
 	prov := &config.Provider{
 		Name: "codex", Kind: config.KindCodex,
@@ -39,7 +39,7 @@ func TestBuildCodexArgsNewSession(t *testing.T) {
 		"exec --json --skip-git-repo-check",
 		"--dangerously-bypass-approvals-and-sandbox",
 		"-m gpt-6.1-sol",
-		"-c model_provider=oneapi",
+		"-c model_provider=custom-provider",
 		"-c model_reasoning_effort=high",
 		"-i /uploads/a.png",
 	} {
@@ -102,9 +102,9 @@ func TestBuildCodexArgsHTMLHint(t *testing.T) {
 		if !strings.Contains(got, "-c "+codexInstructions(true, "")) {
 			t.Errorf("resume=%v: missing instructions override: %s", sess.ClaudeSessionID != "", got)
 		}
-		// Our -c makes ducx stop injecting its own provider, so the configured
+		// Our -c makes some wrappers stop injecting their own provider, so the configured
 		// id must ride along even when there is no effort override.
-		if !strings.Contains(got, "-c model_provider=oneapi") {
+		if !strings.Contains(got, "-c model_provider=custom-provider") {
 			t.Errorf("resume=%v: missing provider pin: %s", sess.ClaudeSessionID != "", got)
 		}
 	}

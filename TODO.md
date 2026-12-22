@@ -101,7 +101,7 @@
 
 ### 2.6 Slash command 按钮（来自 `init.slash_commands`）
 
-- `system/init` 事件带 `slash_commands` 列表（用户在 .claude/skills/、bundled skills、built-in commands 等暴露出来的命令），本机实测：`baidu-search`、`icode`、`-calendar`、`-im`、`ku-doc-manage`、`deep-research`、`code-review`、`/init`、`/compact`、`/clear` 等几十个。
+- `system/init` 事件带 `slash_commands` 列表（用户在 .claude/skills/、bundled skills、built-in commands 等暴露出来的命令），本机实测：`deep-research`、`code-review`、`/init`、`/compact`、`/clear` 等几十个。
 - 前端：composer 顶部展示一张快捷按钮条（按使用频次排序或分组），点击填入 `/<name> [args]` 发送。
 - 价值：把 claude 已经支持的技能/命令暴露成 web 按钮，减少记忆负担。
 - 预计工作量：前端半天。`init.slash_commands` 已经在流里了，只需要解析 + 渲染。

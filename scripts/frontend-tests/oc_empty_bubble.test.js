@@ -36,7 +36,7 @@ function grabConst(name) {
 }
 // 按大括号配对原样摘出一个顶层函数——执行的是真代码，不是抄的副本。
 // 扫描时跳过行注释 / 块注释 / 字符串（renderEvent 的英文注释里有撇号，如
-// "ducc's …"，不跳注释会把引号状态带偏）；从函数起点开始扫，所以文件里别处
+// "wrapper's …"，不跳注释会把引号状态带偏）；从函数起点开始扫，所以文件里别处
 // 的正则字面量不影响。renderEvent 自身不含正则字面量，故无需识别正则。
 function grabFn(name) {
   let s = src.indexOf('function ' + name + '(');

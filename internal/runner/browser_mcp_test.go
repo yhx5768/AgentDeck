@@ -122,12 +122,12 @@ func TestOpencodeBrowserMCPConfig(t *testing.T) {
 
 func TestBuildCodexArgsAddsBrowserMCP(t *testing.T) {
 	m := browserTestManager(t)
-	sess := &store.Session{ID: "s1", CLI: "ducx", Provider: "codex", PermissionMode: "bypassPermissions"}
-	cli := &config.CLI{Name: "ducx", Kind: config.KindCodex, Path: "ducx", ModelProvider: "oneapi", PermissionMode: "bypassPermissions"}
+	sess := &store.Session{ID: "s1", CLI: "codex-wrapper", Provider: "codex", PermissionMode: "bypassPermissions"}
+	cli := &config.CLI{Name: "codex-wrapper", Kind: config.KindCodex, Path: "codex-wrapper", ModelProvider: "custom-provider", PermissionMode: "bypassPermissions"}
 	prov := &config.Provider{Name: "codex", Kind: config.KindCodex}
 	args := m.buildCodexArgs(Message{}, sess, cli, prov)
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "mcp_servers.browser.command=") || !strings.Contains(joined, "model_provider=oneapi") {
+	if !strings.Contains(joined, "mcp_servers.browser.command=") || !strings.Contains(joined, "model_provider=custom-provider") {
 		t.Fatalf("browser/model provider not injected: %s", joined)
 	}
 	// agentdeck rides the same -c overrides whenever it is enabled.
@@ -160,8 +160,8 @@ func codexGateManager(t *testing.T, browser, agentdeck bool) *Manager {
 
 func codexGateArgs(t *testing.T, m *Manager) string {
 	t.Helper()
-	sess := &store.Session{ID: "s1", CLI: "ducx", Provider: "codex", PermissionMode: "bypassPermissions"}
-	cli := &config.CLI{Name: "ducx", Kind: config.KindCodex, Path: "ducx", ModelProvider: "oneapi", PermissionMode: "bypassPermissions"}
+	sess := &store.Session{ID: "s1", CLI: "codex-wrapper", Provider: "codex", PermissionMode: "bypassPermissions"}
+	cli := &config.CLI{Name: "codex-wrapper", Kind: config.KindCodex, Path: "codex-wrapper", ModelProvider: "custom-provider", PermissionMode: "bypassPermissions"}
 	prov := &config.Provider{Name: "codex", Kind: config.KindCodex}
 	return strings.Join(m.buildCodexArgs(Message{}, sess, cli, prov), " ")
 }
@@ -173,7 +173,7 @@ func TestBuildCodexArgsAgentdeckMCPWithoutBrowser(t *testing.T) {
 	for _, want := range []string{
 		"mcp_servers.agentdeck.command=",
 		"mcp_servers.agentdeck.args=[]",
-		"model_provider=oneapi", // any -c override needs the provider repeated
+		"model_provider=custom-provider", // any -c override needs the provider repeated
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("missing %q in %s", want, joined)

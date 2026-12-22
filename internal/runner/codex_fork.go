@@ -106,7 +106,7 @@ func (m *Manager) ForkCodex(sess *store.Session) (string, error) {
 // buildCodexArgs' permission spelling: fork has no --sandbox flag, so the
 // sandbox rides on `-c sandbox_mode=...` (bypassPermissions keeps its
 // dedicated flag), and any -c override also pins cli.model_provider because
-// the ducx wrapper drops its injected provider as soon as -c appears.
+// some launcher wrappers drop their injected provider as soon as -c appears.
 func (m *Manager) buildCodexForkArgs(sess *store.Session, cli *config.CLI, prov *config.Provider) []string {
 	args := []string{"exec", "fork", "--json", "--skip-git-repo-check"}
 	mode := sess.PermissionMode

@@ -220,8 +220,6 @@ go build -o agentdeck .
 
 # Config
 cp config.example.yaml config.yaml
-# Or the trimmed example (Claude Code / Codex only; the CLI supplies the models):
-#   cp du_int.config.example.yaml config.yaml
 
 # Run
 ./agentdeck
@@ -347,7 +345,7 @@ providers:
 
 </details>
 
-Full fields: `config.example.yaml` (the trimmed Claude Code / Codex variant is `du_int.config.example.yaml`). `html_render_hint: false` turns off the per-turn report / visualization convention injected into the model.
+Full fields: `config.example.yaml`. `html_render_hint: false` turns off the per-turn report / visualization convention injected into the model.
 
 ### Per-CLI proxy
 

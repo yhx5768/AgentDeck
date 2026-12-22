@@ -50,20 +50,20 @@ async function main() {
   ev("state.current = state.sessions.find(s => s.main_agent)");
   const b = build(doc);
   b.user('开始');
-  b.peer('w·支付重构', '【进度】回调幂等键已加', T0 + 1000);
+  b.peer('w·同步重构', '【进度】回调幂等键已加', T0 + 1000);
   // 单条发送：也折进独立的 A2A 发送组，默认展开一层
-  const solo = b.asst(b.sendHtml('w·支付重构', '【派工】跟进退款卡剩余事项', 'solo-refund'), '10:00:01');
-  b.text('已安排支付重构跟进。', '10:00:02');
+  const solo = b.asst(b.sendHtml('w·同步重构', '【派工】跟进同步卡剩余事项', 'solo-refund'), '10:00:01');
+  b.text('已安排同步重构跟进。', '10:00:02');
   // 两条连续 send-only：并进同一个 A2A 发送组（第二条投递失败）
-  const s1 = b.asst(b.sendHtml('w·支付重构', '【派工】退款失败口径确认', 'dispatch-refund'), '10:05:01');
-  const s2 = b.asst(b.sendHtml('w·登录改版', '【派工】风控文案继续推进', 'dispatch-login', true), '10:05:02');
+  const s1 = b.asst(b.sendHtml('w·同步重构', '【派工】同步失败口径确认', 'dispatch-refund'), '10:05:01');
+  const s2 = b.asst(b.sendHtml('w·界面改版', '【派工】提示文案继续推进', 'dispatch-login', true), '10:05:02');
   b.text('已安排 worker。', '10:05:03');
   // 一条消息里两张发件卡：仍然算 2 条发送，一个组、一行
-  const two = b.asst(b.sendHtml('w·数据迁移', '【催办】演练方案进度', 'nudge-mig') + b.sendHtml('w·监控告警', '【催办】分级清单进度', 'nudge-alert'), '10:08:00');
+  const two = b.asst(b.sendHtml('w·数据同步', '【催办】演练方案进度', 'nudge-mig') + b.sendHtml('w·状态巡检', '【催办】分级清单进度', 'nudge-alert'), '10:08:00');
   b.text('已经催过了。', '10:08:01');
   // 混合步骤：正文 + 发件卡 + 其它工具（发件卡单独折进 A2A 组，正文留在原处，其它工具折到下面）
-  const mixed = b.asst('<p>顺手记一下。</p>' + b.sendHtml('w·登录改版', '【同步】灰度先按现在的来', 'sync-login') + b.bash(), '10:10:00');
-  b.peer('w·登录改版', '【完成】已收到同步', T0 + 20 * 60000);
+  const mixed = b.asst('<p>顺手记一下。</p>' + b.sendHtml('w·界面改版', '【同步】灰度先按现在的来', 'sync-login') + b.bash(), '10:10:00');
+  b.peer('w·界面改版', '【完成】已收到同步', T0 + 20 * 60000);
   ev('agentFoldNow()');
 
   const a2a = () => [...doc.querySelectorAll('#messages > .pa-fold.a2a')];
@@ -78,7 +78,7 @@ async function main() {
     && a2a()[0].querySelector('.pa-fold-h').getAttribute('aria-expanded') === 'true');
   const soloHead = a2a()[0].querySelector('.pa-fold-h').textContent.replace(/\s+/g, ' ');
   check('单条组头部：1 条 A2A 发送 + 收件人 chip + 任务 id + 预览', /^1 条 A2A 发送/.test(soloHead)
-    && /支付重构/.test(soloHead) && /solo-refund/.test(soloHead) && /跟进退款卡剩余事项/.test(soloHead)
+    && /同步重构/.test(soloHead) && /solo-refund/.test(soloHead) && /跟进同步卡剩余事项/.test(soloHead)
     && /已展开/.test(soloHead), soloHead);
   check('单条组默认展开时原始发件卡在组内，但摘要行仍收起', a2a()[0].querySelectorAll('.pa-rep.a2a-send').length === 1
     && /solo-refund/.test(a2a()[0].querySelector('.pa-rep.a2a-send').textContent)
@@ -94,12 +94,12 @@ async function main() {
   check('两条连续发送折成独立的「2 条 A2A 发送」组，默认展开', a2a().length === 4 && a2a()[1].classList.contains('open'));
   const h = a2a()[1].querySelector('.pa-fold-h').textContent.replace(/\s+/g, ' ');
   check('组头部：N 条 A2A 发送 + 收件人 chip + 任务 id + 预览 + 已展开', /^2 条 A2A 发送/.test(h)
-    && /支付重构/.test(h) && /登录改版/.test(h) && /dispatch-refund/.test(h) && /退款失败口径确认/.test(h)
+    && /同步重构/.test(h) && /界面改版/.test(h) && /dispatch-refund/.test(h) && /同步失败口径确认/.test(h)
     && /已展开/.test(h), h);
   check('组头标出投递失败', /失败 ×1/.test(h), h);
   check('组里每条一行：收件人 / id / 预览，点开才看原始发件卡', a2a()[1].querySelectorAll('.pa-rep.a2a-send').length === 2
     && /dispatch-login/.test(a2a()[1].querySelectorAll('.pa-rep.a2a-send')[1].textContent)
-    && /风控文案继续推进/.test(a2a()[1].querySelectorAll('.pa-rep.a2a-send')[1].textContent)
+    && /提示文案继续推进/.test(a2a()[1].querySelectorAll('.pa-rep.a2a-send')[1].textContent)
     && [...a2a()[1].querySelectorAll('.pa-rep.a2a-send')].every((r) => !r.classList.contains('open'))
     && a2a()[1].querySelectorAll('.pa-rep-b > .tool-peer-send').length === 2);
   a2a()[1].querySelectorAll('.pa-rep-h')[1].click();
@@ -119,7 +119,7 @@ async function main() {
   ev('agentFoldNow()');
   check('重复扫描幂等', b.box.innerHTML === snapshot);
   // load more：在已手动折叠的单条组前插一条更早的发送，合并后必须保持折叠
-  const early = b.asst(b.sendHtml('w·对账脚本', '【派工】对账脚本继续重跑', 'early-recon'), '09:59:00');
+  const early = b.asst(b.sendHtml('w·巡检脚本', '【派工】巡检脚本继续重跑', 'early-recon'), '09:59:00');
   const target = a2a()[0];
   target.before(early);
   ev('agentFoldNow()');
@@ -134,7 +134,7 @@ async function main() {
   check('手动展开合并后的组，状态记进 pa.foldOpen', after.classList.contains('open')
     && /已展开/.test(after.querySelector('.pa-fold-h').textContent)
     && ev(`pa.foldOpen[${J(expandedKey)}]`) === true);
-  const live = b.asst(b.sendHtml('w·对账脚本', '【催办】对账脚本最新进度', 'live-recon'), '10:25:00');
+  const live = b.asst(b.sendHtml('w·巡检脚本', '【催办】巡检脚本最新进度', 'live-recon'), '10:25:00');
   after.after(live);
   ev('agentFoldNow()');
   const afterLive = a2a()[0];

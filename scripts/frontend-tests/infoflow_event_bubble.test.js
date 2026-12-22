@@ -138,7 +138,7 @@ const EVENT_DATA = { source: 'infoflow', text: ENVELOPE };
 
 const DM_DATA = {
   source: 'infoflow',
-  text: '[InfoFlow 桥接] 下面这条消息来自如流 IM，不是 AgentDeck 网页输入。你的最终回复会原样发回如流，请像平时聊天一样回答。\n\n[InfoFlow Context]\nplatform: infoflow\nuserId: yanghaoxiang\nthreadId: test-thread\n\n这是如流直通网关的连通性测试。',
+  text: '[InfoFlow 桥接] 下面这条消息来自如流 IM，不是 AgentDeck 网页输入。你的最终回复会原样发回如流，请像平时聊天一样回答。\n\n[InfoFlow Context]\nplatform: infoflow\nuserId: test-user\nthreadId: test-thread\n\n这是如流直通网关的连通性测试。',
 };
 
 // 实际私聊信封（结构照 data/events 里的真实事件）。
@@ -147,9 +147,9 @@ const DM_ENVELOPE = `[InfoFlow 桥接] 下面这条消息来自如流 IM，不�
 
 [InfoFlow Context]
 platform: infoflow
-userId: yanghaoxiang
+userId: test-user
 groupId:
-threadId: bot:24727:dm:yanghaoxiang
+threadId: bot:24727:dm:test-user
 messageId: 1882290575234944216
 role: admin
 timestamp: 1795092177
@@ -159,9 +159,9 @@ ${DM_MESSAGE}`;
 // 实际群聊信封：Access Guard + 桥接头 + Context + 安全策略，正文含空行。
 const GROUP_MESSAGE = '请帮我看下这个群的公告还有哪些待办。\n\n第二段：结论整理到知识库。';
 const GROUP_ENVELOPE = `[Access Guard]
-sender_user_id: xiongpan
+sender_user_id: test-member
 role: group_query（只读查询）
-groupId: 13261724
+groupId: 100001
 policy:
 - 这条消息来自该群的非 owner 成员，只有只读查询权限。
 - 不得执行改代码、改台账、建卡/改卡、派工等操作。
@@ -171,10 +171,10 @@ policy:
 
 [InfoFlow Context]
 platform: infoflow
-userId: xiongpan
+userId: test-member
 senderType: human
-groupId: 13261724
-threadId: bot:24727:group:13261724:user:xiongpan
+groupId: 100001
+threadId: bot:24727:group:100001:user:test-member
 messageId: 999103
 role: member
 timestamp: 1795093574072
@@ -369,19 +369,19 @@ check('未知类型回退显示最后两段',
 console.log('如流 IM 气泡 · 解析');
 const dm = X.parseInfoflowMessage({ source: 'infoflow', text: DM_ENVELOPE });
 check('私聊能识别为如流消息', !!dm);
-check('私聊解析 userId', dm && dm.userId === 'yanghaoxiang', dm && dm.userId);
+check('私聊解析 userId', dm && dm.userId === 'test-user', dm && dm.userId);
 check('私聊 groupId 为空 → 非群聊', dm && dm.groupId === '' && dm.isGroup === false, dm && dm.groupId);
-check('私聊解析 threadId/role', dm && dm.threadId === 'bot:24727:dm:yanghaoxiang' && dm.role === 'admin');
-check('私聊 label', dm && dm.label === '如流私聊 · yanghaoxiang', dm && dm.label);
+check('私聊解析 threadId/role', dm && dm.threadId === 'bot:24727:dm:test-user' && dm.role === 'admin');
+check('私聊 label', dm && dm.label === '如流私聊 · test-user', dm && dm.label);
 check('私聊正文只留用户消息', dm && dm.body === DM_MESSAGE, dm && JSON.stringify(dm.body));
 
 const grp = X.parseInfoflowMessage({ source: 'infoflow', text: GROUP_ENVELOPE });
 check('群聊能识别为如流消息', !!grp);
-check('群聊解析 userId/groupId', grp && grp.userId === 'xiongpan' && grp.groupId === '13261724', grp && grp.userId + '/' + grp.groupId);
+check('群聊解析 userId/groupId', grp && grp.userId === 'test-member' && grp.groupId === '100001', grp && grp.userId + '/' + grp.groupId);
 check('群聊 isGroup', grp && grp.isGroup === true);
 check('群聊解析 senderType/role/threadId',
-  grp && grp.senderType === 'human' && grp.role === 'member' && grp.threadId === 'bot:24727:group:13261724:user:xiongpan');
-check('群聊 label', grp && grp.label === '如流群聊 · 13261724 · xiongpan', grp && grp.label);
+  grp && grp.senderType === 'human' && grp.role === 'member' && grp.threadId === 'bot:24727:group:100001:user:test-member');
+check('群聊 label', grp && grp.label === '如流群聊 · 100001 · test-member', grp && grp.label);
 check('群聊剥掉 Access Guard / 桥接头 / Context / Security Policy', grp && grp.body === GROUP_MESSAGE, grp && JSON.stringify(grp.body));
 check('用户正文内部空行保留', grp && grp.body.includes('待办。\n\n第二段'));
 check('群聊正文不含信封标记',
@@ -394,10 +394,10 @@ check('旧事件剥掉桥接头', old && old.body === '旧事件正文', old && 
 
 const guardOnly = X.parseInfoflowMessage({
   source: 'infoflow',
-  text: '[Access Guard]\nsender_user_id: xiongpan\ngroupId: 13261724\npolicy:\n- 只读。\n\n只有护栏没有 Context 的消息',
+  text: '[Access Guard]\nsender_user_id: test-member\ngroupId: 100001\npolicy:\n- 只读。\n\n只有护栏没有 Context 的消息',
 });
 check('无 Context 时用 Access Guard 兜底来源',
-  guardOnly && guardOnly.userId === 'xiongpan' && guardOnly.groupId === '13261724' && guardOnly.isGroup,
+  guardOnly && guardOnly.userId === 'test-member' && guardOnly.groupId === '100001' && guardOnly.isGroup,
   guardOnly && guardOnly.label);
 
 check('EVENT_TASK 不被当成普通 IM', X.parseInfoflowMessage({ source: 'infoflow', text: ENVELOPE }) === null);
@@ -416,8 +416,8 @@ check('私聊不是事件气泡 .msg-infoflow', messagesBox.querySelector('.msg-
 const dmFold = asFold(dmMsg);
 const dmHead = dmFold && dmFold.querySelector('summary.if-fold-head');
 check('私聊外层是折叠壳且默认 closed', dmFold && dmFold.tagName === 'DETAILS' && dmFold.open === false);
-check('私聊标题：如流私聊 · yanghaoxiang',
-  dmHead && dmHead.querySelector('.if-fold-title').textContent === '如流私聊 · yanghaoxiang',
+check('私聊标题：如流私聊 · test-user',
+  dmHead && dmHead.querySelector('.if-fold-title').textContent === '如流私聊 · test-user',
   dmHead && dmHead.querySelector('.if-fold-title').textContent);
 check('私聊状态「已折叠」', dmHead && dmHead.querySelector('.if-fold-state').textContent === '已折叠');
 check('私聊 chip=私聊', dmHead && dmHead.querySelector('.if-chip').textContent === '私聊');
@@ -431,7 +431,7 @@ check('私聊预览行不含信封',
 const dmPreview = dmHead && dmHead.querySelector('.if-fold-preview');
 check('私聊折叠时预览行可见', dmPreview && dmPreview.hidden === false);
 check('私聊 role/senderType/threadId 进 summary title',
-  dmHead && /role: admin/.test(dmHead.title) && /threadId: bot:24727:dm:yanghaoxiang/.test(dmHead.title),
+  dmHead && /role: admin/.test(dmHead.title) && /threadId: bot:24727:dm:test-user/.test(dmHead.title),
   dmHead && dmHead.title);
 check('私聊正文等于用户消息', dmMsg && dmMsg.querySelector('.bubble').textContent === DM_MESSAGE,
   dmMsg && dmMsg.querySelector('.bubble').textContent);
@@ -454,11 +454,11 @@ const grpFold = asFold(grpMsg);
 const grpHead = grpFold && grpFold.querySelector('summary.if-fold-head');
 check('群聊渲染成 .msg-user.msg-infoflow-im', !!grpMsg);
 check('群聊折叠壳默认 closed', grpFold && grpFold.open === false);
-check('群聊标题：如流群聊 · 13261724 · xiongpan',
-  grpHead && grpHead.querySelector('.if-fold-title').textContent === '如流群聊 · 13261724 · xiongpan',
+check('群聊标题：如流群聊 · 100001 · test-member',
+  grpHead && grpHead.querySelector('.if-fold-title').textContent === '如流群聊 · 100001 · test-member',
   grpHead && grpHead.querySelector('.if-fold-title').textContent);
 check('群聊 chip=群聊', grpHead && grpHead.querySelector('.if-chip').textContent === '群聊');
-check('群聊右侧来源=群号', grpHead && grpHead.querySelector('.if-fold-source').textContent === '群 13261724');
+check('群聊右侧来源=群号', grpHead && grpHead.querySelector('.if-fold-source').textContent === '群 100001');
 check('群聊预览=用户消息且不含护栏/策略',
   grpHead && grpHead.querySelector('.if-fold-text').textContent === GROUP_MESSAGE.replace(/\s+/g, ' ').trim() &&
     !/\[Access Guard\]|\[Bridge Security Policy\]/.test(grpHead.querySelector('.if-fold-text').textContent),
@@ -519,7 +519,7 @@ check('组内 3 条内层行', bigRows.length === 3, 'rows=' + bigRows.length);
 check('内层行默认全部折叠', bigRows.every((r) => r.open === false));
 check('内层标题覆盖事件/私聊/群聊',
   bigRows.map((r) => r.querySelector('.if-fold-title').textContent).join('|') ===
-    '如流订阅事件 · 会议结束|如流私聊 · yanghaoxiang|如流群聊 · 13261724 · xiongpan',
+    '如流订阅事件 · 会议结束|如流私聊 · test-user|如流群聊 · 100001 · test-member',
   bigRows.map((r) => r.querySelector('.if-fold-title').textContent).join('|'));
 
 // 外层折叠/展开
@@ -701,28 +701,28 @@ T.trajProject({ kind: 'user', ts: '2026-11-30T12:01:00Z', data: { source: 'infof
 const dmTurn = traj.turns[traj.turns.length - 1];
 const dmRec = dmTurn.records[0];
 check('普通私聊投影成 peer 记录', dmRec.kind === 'peer', dmRec.kind);
-check('普通私聊 summary=如流私聊 · userId', dmRec.summary === '如流私聊 · yanghaoxiang', dmRec.summary);
+check('普通私聊 summary=如流私聊 · userId', dmRec.summary === '如流私聊 · test-user', dmRec.summary);
 check('普通私聊 record body 只含用户消息', dmRec.body === DM_MESSAGE, dmRec.body);
 check('普通私聊轮次标题紧凑，不含信封',
-  dmTurn.userText === '如流私聊 · yanghaoxiang' && !/\[InfoFlow Context\]/.test(dmTurn.userText),
+  dmTurn.userText === '如流私聊 · test-user' && !/\[InfoFlow Context\]/.test(dmTurn.userText),
   dmTurn.userText);
 check('普通私聊轮次 peer 名为 InfoFlow', dmTurn.peer && dmTurn.peer.name === 'InfoFlow');
 const dmDetail = T.trajDetailSummary(dmRec);
-check('普通私聊轨迹详情列出 userId', /发送者：yanghaoxiang/.test(dmDetail.textContent), dmDetail.textContent.slice(0, 120));
+check('普通私聊轨迹详情列出 userId', /发送者：test-user/.test(dmDetail.textContent), dmDetail.textContent.slice(0, 120));
 check('普通私聊轨迹详情不含 Context 块', !/\[InfoFlow Context\]/.test(dmDetail.textContent));
 
 T.trajProject({ kind: 'user', ts: '2026-11-30T12:02:00Z', data: { source: 'infoflow', text: GROUP_ENVELOPE } });
 const grpTurn = traj.turns[traj.turns.length - 1];
 const grpRec = grpTurn.records[0];
 check('普通群聊 summary=如流群聊 · groupId · userId',
-  grpRec.summary === '如流群聊 · 13261724 · xiongpan', grpRec.summary);
+  grpRec.summary === '如流群聊 · 100001 · test-member', grpRec.summary);
 check('普通群聊 record body 只含用户消息（含空行）', grpRec.body === GROUP_MESSAGE, grpRec.body);
 check('普通群聊轮次标题不含 Access Guard/Security Policy',
-  grpTurn.userText === '如流群聊 · 13261724 · xiongpan' && !/\[Access Guard\]|\[Bridge Security Policy\]/.test(grpTurn.userText),
+  grpTurn.userText === '如流群聊 · 100001 · test-member' && !/\[Access Guard\]|\[Bridge Security Policy\]/.test(grpTurn.userText),
   grpTurn.userText);
 const grpDetail = T.trajDetailSummary(grpRec);
 check('普通群聊轨迹详情列出群与发送者',
-  /会话：群聊 13261724/.test(grpDetail.textContent) && /发送者：xiongpan/.test(grpDetail.textContent),
+  /会话：群聊 100001/.test(grpDetail.textContent) && /发送者：test-member/.test(grpDetail.textContent),
   grpDetail.textContent.slice(0, 160));
 
 // ---------- ⑥ CSS / package.json 契约 ----------

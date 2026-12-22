@@ -49,7 +49,7 @@ clis:
   - name: "codex-cli"
     kind: "codex"
     path: "/nonexistent/agentdeck-readme/codex"
-    model_provider: "oneapi"
+    model_provider: "demo-provider"
     args: []
     env: {}
 

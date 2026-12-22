@@ -12,7 +12,7 @@ import (
 // TestBuildCodexForkArgs: `codex exec fork` has no --sandbox flag, so the
 // sandbox rides on `-c sandbox_mode=...` (bypassPermissions keeps its dedicated
 // flag); the model rides on -m; effort on -c model_reasoning_effort; and any
-// -c override pins cli.model_provider (ducx drops its injected provider as soon
+// -c override pins cli.model_provider (some wrappers drop their injected provider as soon
 // as -c appears). The source thread id is the last argument.
 func TestBuildCodexForkArgs(t *testing.T) {
 	cli, prov := codexTestProfile(t)
@@ -26,7 +26,7 @@ func TestBuildCodexForkArgs(t *testing.T) {
 		"exec fork --json --skip-git-repo-check",
 		"-m gpt-6.1-sol",
 		"-c sandbox_mode=workspace-write",
-		"-c model_provider=oneapi",
+		"-c model_provider=custom-provider",
 		"-c model_reasoning_effort=high",
 	} {
 		if !strings.Contains(got, want) {
@@ -78,7 +78,7 @@ func TestForkCodexRunsCLI(t *testing.T) {
 	cfg := &config.Config{
 		DataDir: dir,
 		CLIs: []config.CLI{
-			{Name: "ducx", Kind: config.KindCodex, Path: cliPath, PermissionMode: "bypassPermissions", ModelProvider: "oneapi"},
+			{Name: "codex-wrapper", Kind: config.KindCodex, Path: cliPath, PermissionMode: "bypassPermissions", ModelProvider: "custom-provider"},
 		},
 		Providers: []config.Provider{
 			{Name: "codex", Kind: config.KindCodex, Models: []config.Model{{Name: "gpt-6.1-sol"}}},
@@ -87,7 +87,7 @@ func TestForkCodexRunsCLI(t *testing.T) {
 	m := NewManager(config.NewManager(dir+"/config.yaml", cfg), nil)
 	cwd := t.TempDir()
 	sess := &store.Session{
-		ID: "s1", CLI: "ducx", Provider: "codex", Cwd: cwd,
+		ID: "s1", CLI: "codex-wrapper", Provider: "codex", Cwd: cwd,
 		ModelOverride: "gpt-6.1-sol", ClaudeSessionID: "thread-src",
 	}
 	id, err := m.ForkCodex(sess)
@@ -118,13 +118,13 @@ func TestForkCodexErrors(t *testing.T) {
 	}
 	cfg := &config.Config{
 		DataDir: dir,
-		CLIs:    []config.CLI{{Name: "ducx", Kind: config.KindCodex, Path: cliPath}},
+		CLIs:    []config.CLI{{Name: "codex-wrapper", Kind: config.KindCodex, Path: cliPath}},
 		Providers: []config.Provider{
 			{Name: "codex", Kind: config.KindCodex, Models: []config.Model{{Name: "m"}}},
 		},
 	}
 	m := NewManager(config.NewManager(dir+"/config.yaml", cfg), nil)
-	sess := &store.Session{ID: "s1", CLI: "ducx", Provider: "codex", Cwd: t.TempDir(), ClaudeSessionID: "thread-src"}
+	sess := &store.Session{ID: "s1", CLI: "codex-wrapper", Provider: "codex", Cwd: t.TempDir(), ClaudeSessionID: "thread-src"}
 	if _, err := m.ForkCodex(sess); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Fatalf("want stderr surfaced, got %v", err)
 	}

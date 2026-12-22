@@ -29,11 +29,11 @@ func codexForkServer(t *testing.T) (*Server, *store.Store, string) {
 	cfg := &config.Config{
 		DataDir: dir,
 		CLIs: []config.CLI{
-			{Name: "ducx", Kind: config.KindCodex, Path: cliPath, PermissionMode: "bypassPermissions", ModelProvider: "oneapi"},
+			{Name: "codex-wrapper", Kind: config.KindCodex, Path: cliPath, PermissionMode: "bypassPermissions", ModelProvider: "custom-provider"},
 			{Name: "oc", Kind: config.KindOpenCode, Path: "opencode"},
 		},
 		Providers: []config.Provider{
-			{Name: "codex-ducx", Kind: config.KindCodex, Models: []config.Model{{Name: "gpt-6.3-astra"}}},
+			{Name: "codex-wrapper-provider", Kind: config.KindCodex, Models: []config.Model{{Name: "gpt-6.3-astra"}}},
 			{Name: "oc-p", Kind: config.KindOpenCode, Models: []config.Model{{Name: "kimi-k3"}}},
 		},
 	}
@@ -53,7 +53,7 @@ func TestForkCodexSession(t *testing.T) {
 	s, st, logPath := codexForkServer(t)
 	cwd := t.TempDir()
 	src := &store.Session{
-		ID: "src-codex", Name: "codex worker", CLI: "ducx", Provider: "codex-ducx",
+		ID: "src-codex", Name: "codex worker", CLI: "codex-wrapper", Provider: "codex-wrapper-provider",
 		ModelOverride: "gpt-6.3-astra", EffortOverride: "xhigh", PermissionMode: "bypassPermissions",
 		RolePrompt: "routing rules", MainAgent: true, ParentID: "parent-1",
 		Cwd: cwd, ClaudeSessionID: "source-thread-id",
@@ -115,7 +115,7 @@ func TestForkCodexSession(t *testing.T) {
 // thread id — fork must 400 like the claude/qoder path.
 func TestForkCodexWithoutThreadID(t *testing.T) {
 	s, st, _ := codexForkServer(t)
-	src := &store.Session{ID: "src-codex", Name: "fresh", CLI: "ducx", Provider: "codex-ducx", Cwd: t.TempDir()}
+	src := &store.Session{ID: "src-codex", Name: "fresh", CLI: "codex-wrapper", Provider: "codex-wrapper-provider", Cwd: t.TempDir()}
 	if err := st.Upsert(src, nil); err != nil {
 		t.Fatal(err)
 	}

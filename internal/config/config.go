@@ -22,7 +22,7 @@ import (
 // Claude Code fork that speaks the same stream-json protocol and writes the
 // same transcript layout under ~/.qoder-cn; kind "codex" is the Codex CLI
 // (codex exec --json stdout + $CODEX_HOME/sessions rollout files), which also
-// covers wrappers such as Baidu's ducx; kind "dsh" is DeepSeek Harness
+// covers compatible wrapper binaries; kind "dsh" is DeepSeek Harness
 // (`dsh --profile headless --json` stdout + $DSH_HOME/sessions/*.jsonl.zstd).
 const (
 	KindClaude   = "claude"
@@ -45,22 +45,22 @@ type CLI struct {
 	// recent Claude Code builds; compatible CLIs may not recognize the flag.
 	PartialMessages bool `yaml:"partial_messages" json:"partial_messages"`
 	// Home relocates a per-installation CLI home for engines that read their own
-	// transcript from a fixed directory. Codex uses it as CODEX_HOME (Baidu's
-	// ducx wrapper writes to ~/.baidu-cx and ignores the env var, so it must be
-	// declared here); dsh uses it as DSH_HOME (default ~/.dsh). Other engines
-	// ignore it.
+	// transcript from a fixed directory. Codex uses it as CODEX_HOME (some
+	// wrapper binaries write to a fixed directory and ignore the env var, so it
+	// must be declared here); dsh uses it as DSH_HOME (default ~/.dsh). Other
+	// engines ignore it.
 	Home string `yaml:"home" json:"home,omitempty"`
 	// ModelProvider is the codex `model_provider` id to pin when a config
 	// override is passed. It matters for launcher wrappers: any `-c` flag makes
-	// ducx drop the provider it would otherwise inject, so the id has to be
-	// repeated. Standard codex with its own config.toml can leave it empty.
+	// some wrappers drop the provider they would otherwise inject, so the id has
+	// to be repeated. Standard codex with its own config.toml can leave it empty.
 	ModelProvider string `yaml:"model_provider" json:"model_provider,omitempty"`
 	// ModelsCommand, when set, makes the client's model list come from running
-	// the CLI with these arguments instead of the static provider list. Both
-	// Baidu launchers print "Available Models:" followed by a comma list
-	// (`ducc models`, `ducx models`); the gateway catalogue changes with the
-	// account and CLI build, so a static list goes stale (ducc recently
-	// stopped recognizing the [1m] aliases it used to accept).
+	// the CLI with these arguments instead of the static provider list. Some
+	// launcher CLIs print "Available Models:" followed by a comma list
+	// (`<cli> models`); the gateway catalogue changes with the account and CLI
+	// build, so a static list goes stale (older model aliases may stop being
+	// accepted).
 	ModelsCommand []string `yaml:"models_command" json:"models_command,omitempty"`
 	// OpenCodeAPI forces which opencode protocol generation this binary speaks
 	// ("auto" / "v1" / "v2"). Empty means auto-detect by running
@@ -156,9 +156,10 @@ func (p *Provider) DefaultModelName() string {
 // The model itself is NOT injected here, however empty the result: a model name
 // only reaches the endpoint through vars the config declares. Filling in
 // ANTHROPIC_MODEL from the session's model looks tidy but breaks the launcher
-// CLIs — ducc canonicalizes the --model flag into its own settings ("Claude
-// Sonnet 5" -> "Claude Sonnet 5[1m]", plus that model's context window and
-// auth), and our settings file is merged last, so an env-pinned name would win
+// CLIs — some launcher CLIs canonicalize the --model flag into their own
+// settings ("Claude Sonnet 5" -> "Claude Sonnet 5[1m]", plus that model's
+// context window and auth), and our settings file is merged last, so an
+// env-pinned name would win
 // with the raw, uncanonicalized string (verified: env-pinned model with no
 // --model stalls, --model works). Providers whose endpoint serves one model
 // declare these vars per model in config.yaml; that is the supported way.
@@ -228,7 +229,7 @@ type Config struct {
 	DataDir      string `yaml:"data_dir"`
 	DefaultCwd   string `yaml:"default_cwd"`
 	// PublicBaseURL is the externally reachable base URL of this server
-	// (e.g. "https://ccview.xpsl.soarx.cc"), used to mint shareable board
+	// (e.g. "https://ccview.example.com"), used to mint shareable board
 	// artifact URLs. When empty, the server falls back to
 	// browser.trusted_origins[0] (if configured), then the request scheme/host
 	// (same-origin/LAN browser access), and finally the listen address.

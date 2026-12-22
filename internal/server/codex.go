@@ -1,9 +1,9 @@
 // Codex CLI HTTP surface: model catalog, session import source and preview.
 //
 // Codex keeps its sessions as rollout JSONL files under $CODEX_HOME/sessions
-// (see codexhist). Baidu's ducx wrapper is the same protocol but keeps its home
-// in ~/.baidu-cx and ignores CODEX_HOME, so the home is resolved per cli
-// (cli.home, then the wrapper's known directory, then ~/.codex).
+// (see codexhist). Some launcher wrappers use the same protocol but keep their
+// home in a fixed directory and ignore CODEX_HOME, so the home is resolved per
+// cli (cli.home, then the wrapper's known directory, then ~/.codex).
 package server
 
 import (

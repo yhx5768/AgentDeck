@@ -473,7 +473,7 @@ func TestMoveSessionRefusesExistingDestination(t *testing.T) {
 }
 
 func TestReadRegistryForSessionFindsLauncherChild(t *testing.T) {
-	// Launcher-style CLI (ducc): the real claude is a child process, so the
+	// Launcher-style CLI: the real claude is a child process, so the
 	// registry file carries the child pid, not the pid the host spawned.
 	root := t.TempDir()
 	t.Setenv("HOME", root)

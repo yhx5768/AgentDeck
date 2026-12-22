@@ -26,13 +26,13 @@ const opts = (sel) => [...sel.options].map((o) => ({ value: o.value, text: o.tex
 
 async function main() {
   const clis = [
-    { name: 'ducc', kind: 'claude' },
-    { name: 'ducx', kind: 'codex' },
+    { name: 'claude-cli', kind: 'claude' },
+    { name: 'codex-cli', kind: 'codex' },
     { name: 'oc', kind: 'opencode' },
   ];
   const providers = [
-    { name: 'ducc-models', kind: 'claude', models: [{ name: 'm1' }, { name: 'm2' }] },
-    { name: 'codex-ducx', kind: 'codex', models: [{ name: 'cx1' }] },
+    { name: 'claude-models', kind: 'claude', models: [{ name: 'm1' }, { name: 'm2' }] },
+    { name: 'codex-provider', kind: 'codex', models: [{ name: 'cx1' }] },
     { name: 'oc-p', kind: 'opencode', models: [{ name: 'kimi' }] },
   ];
   const env = setupEnv({ clis, providers });
@@ -42,12 +42,12 @@ async function main() {
     && /创建主 Agent/.test(q('#needs-view .pa-setup').textContent)
     && /还没有主 Agent/.test(q('#needs-view .pa-setup').textContent));
   check('CLI 下拉列出所有 CLI，并显示 name + engine kind', J(opts(q('#pa-setup-cli'))) === J([
-    { value: 'ducc', text: 'ducc · claude' },
-    { value: 'ducx', text: 'ducx · codex' },
+    { value: 'claude-cli', text: 'claude-cli · claude' },
+    { value: 'codex-cli', text: 'codex-cli · codex' },
     { value: 'oc', text: 'oc · opencode' },
   ]), J(opts(q('#pa-setup-cli'))));
   check('默认选中第一个 CLI/provider，cwd 用 default_cwd，显示名默认主 Agent',
-    q('#pa-setup-cli').value === 'ducc' && q('#pa-setup-provider').value === 'ducc-models'
+    q('#pa-setup-cli').value === 'claude-cli' && q('#pa-setup-provider').value === 'claude-models'
     && q('#pa-setup-cwd').value === '/workspace' && q('#pa-setup-name').value === '主 Agent');
   check('模型下拉复用现有 picker：保留空值 = CLI 默认，并列出 provider 模型',
     q('#pa-setup-model').value === ''
@@ -55,11 +55,11 @@ async function main() {
     && /默认 \(CLI 默认\)/.test(q('#pa-setup-model').options[0].textContent), q('#pa-setup-model').innerHTML);
 
   // 切 CLI：provider 只留同 kind，model 重新加载。
-  q('#pa-setup-cli').value = 'ducx';
+  q('#pa-setup-cli').value = 'codex-cli';
   q('#pa-setup-cli').dispatchEvent(new w.Event('change', { bubbles: true }));
   await tick(20);
-  check('切到 codex CLI：provider 只剩 codex provider', J(opts(q('#pa-setup-provider')).map((o) => o.value)) === J(['codex-ducx'])
-    && q('#pa-setup-provider').value === 'codex-ducx');
+  check('切到 codex CLI：provider 只剩 codex provider', J(opts(q('#pa-setup-provider')).map((o) => o.value)) === J(['codex-provider'])
+    && q('#pa-setup-provider').value === 'codex-provider');
   check('切 CLI 后模型下拉跟着换', J(opts(q('#pa-setup-model')).map((o) => o.value)) === J(['', 'cx1']), q('#pa-setup-model').innerHTML);
 
   q('#pa-setup-cli').value = 'oc';
@@ -69,7 +69,7 @@ async function main() {
     && J(opts(q('#pa-setup-model')).map((o) => o.value)) === J(['', 'kimi']), q('#pa-setup-model').innerHTML);
 
   // 回到 claude，填完整 payload 并提交。
-  q('#pa-setup-cli').value = 'ducc';
+  q('#pa-setup-cli').value = 'claude-cli';
   q('#pa-setup-cli').dispatchEvent(new w.Event('change', { bubbles: true }));
   await tick(20);
   q('#pa-setup-model').value = 'm2';
@@ -79,12 +79,12 @@ async function main() {
   q('#pa-setup-name').value = '我的主 Agent';
   q('#pa-setup-name').dispatchEvent(new w.Event('input', { bubbles: true }));
   w.__api['POST /api/sessions'] = (body) => ({ id: 'new-main', name: body.name, main_agent: true });
-  ev("loadSessions = async () => { state.sessions.push({ id: 'new-main', name: '我的主 Agent', main_agent: true, cli: 'ducc', provider: 'ducc-models', cwd: '/work/agent', status: { running: false, queued: 0 } }); }");
+  ev("loadSessions = async () => { state.sessions.push({ id: 'new-main', name: '我的主 Agent', main_agent: true, cli: 'claude-cli', provider: 'claude-models', cwd: '/work/agent', status: { running: false, queued: 0 } }); }");
   q('#needs-view .pa-setup-foot .primary-btn').click();
   await tick(30);
   const post = w.__calls.filter((c) => c.method === 'POST' && c.path === '/api/sessions').pop();
   check('提交 payload：cli/provider/model/cwd/name/main_agent/peer_name/role_prompt/resident 正确',
-    !!post && post.body.cli === 'ducc' && post.body.provider === 'ducc-models'
+    !!post && post.body.cli === 'claude-cli' && post.body.provider === 'claude-models'
     && post.body.model === 'm2' && post.body.cwd === '/work/agent'
     && post.body.name === '我的主 Agent' && post.body.main_agent === true
     && post.body.peer_name === 'mainAgent' && post.body.role_prompt === 'test main prompt'

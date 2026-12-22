@@ -134,7 +134,7 @@
   "id": "pending id 或 board 派生 id",
   "kind": "perm" | "ask" | "review" | "blocked",   // blocked = 看板「待人工」
   "state": "live" | "expired-awaiting" | "expired-review",
-  "session_id": "…", "session_name": "w · 支付重构",
+  "session_id": "…", "session_name": "w · 同步重构",
   "task_id": "看板卡 id（有绑定才有）",
   "question": "…", "options": ["…"],
   "created_at": 0, "expires_at": 0,     // 权限/提问的 55s 截止

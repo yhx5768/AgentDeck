@@ -170,21 +170,21 @@ claude / qoder 还能把当前 transcript 复制成新会话，codex 则走它�
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="docs/screenshots/readme-ask-banner.png"><img src="docs/screenshots/readme-ask-banner.png" alt="跨会话的提问强提示"></a><br>
+      <a href="docs/images/readme/en/readme-ask-banner.png"><img src="docs/images/readme/en/readme-ask-banner.png" alt="跨会话的提问强提示"></a><br>
       <sub><b>提问提示</b> · 顶部横幅、侧栏脉动与倒计时，跨会话也不漏</sub>
     </td>
     <td width="50%" align="center">
-      <a href="docs/screenshots/readme-workspace.png"><img src="docs/screenshots/readme-workspace.png" alt="工作区面板的文件树与预览"></a><br>
+      <a href="docs/images/readme/en/readme-workspace.png"><img src="docs/images/readme/en/readme-workspace.png" alt="工作区面板的文件树与预览"></a><br>
       <sub><b>工作区</b> · 文件树、服务端整树搜索、diff 与预览</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="docs/screenshots/readme-stats.png"><img src="docs/screenshots/readme-stats.png" alt="六引擎合并的使用统计"></a><br>
+      <a href="docs/images/readme/en/readme-stats.png"><img src="docs/images/readme/en/readme-stats.png" alt="六引擎合并的使用统计"></a><br>
       <sub><b>统计</b> · 六引擎合并计数，按日按模型看 tokens</sub>
     </td>
     <td width="50%" align="center">
-      <a href="docs/screenshots/readme-trajectory.png"><img src="docs/screenshots/readme-trajectory.png" alt="轨迹视图按轮分组的台账"></a><br>
+      <a href="docs/images/readme/en/readme-trajectory.png"><img src="docs/images/readme/en/readme-trajectory.png" alt="轨迹视图按轮分组的台账"></a><br>
       <sub><b>轨迹</b> · 同一份事件流的另一种审阅视角</sub>
     </td>
   </tr>
@@ -220,8 +220,6 @@ go build -o agentdeck .
 
 # 配置
 cp config.example.yaml config.yaml
-# 或者用精简示例（只配 Claude Code / Codex，模型清单由 CLI 自己给）：
-#   cp du_int.config.example.yaml config.yaml
 
 # 运行
 ./agentdeck
@@ -369,7 +367,7 @@ providers:
 
 </details>
 
-完整字段见 `config.example.yaml`（只保留 Claude Code / Codex 的精简版见 `du_int.config.example.yaml`）。`html_render_hint: false` 可关掉每轮向模型注入的报告 / 可视化输出约定。
+完整字段见 `config.example.yaml`。`html_render_hint: false` 可关掉每轮向模型注入的报告 / 可视化输出约定。
 
 ### 给 CLI 配代理
 

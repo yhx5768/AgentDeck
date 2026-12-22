@@ -19,7 +19,7 @@ npm install            # 只装 playwright（浏览器用本机 Chrome）
 `build.sh` 依次做六件事，全部本地、不联网（连模型都不跑，见下面那节）：
 
 1. `tools/mk-demo-project.sh` — 造一个**仓库外**的演示项目
-   （默认 `/home/soar/Projects/agentdeck-demo`），带真实的未提交改动，
+   （默认 `/home/you/Projects/agentdeck-demo`），带真实的未提交改动，
    给「工作区面板」那一镜当素材。放在仓库外是因为面板要渲染 `git diff`，
    在 cc-webui 自己的 worktree 里造脏文件会污染最后的合并。
 2. `go build` + `tools/seed-demo.py` — 生成演示数据集。

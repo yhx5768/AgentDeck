@@ -62,7 +62,7 @@ async function main() {
   check('看板 tab 打开', ev('pa.view') === 'board' && boardTabActive(doc), ev('pa.view'));
   check('卡片成为右栏显式焦点', ev('pa.ui.card') === 'refund' && ev('pa.ui.explicit') === true, J({ card: ev('pa.ui.card'), explicit: ev('pa.ui.explicit') }));
   check('看板选中同一张卡', ev('state.boardSelectedId') === 'refund', ev('state.boardSelectedId'));
-  check('右栏可见并渲染这张卡', !!aside && !aside.classList.contains('hidden') && /支付网关：退款链路迁移/.test(aside.textContent));
+  check('右栏可见并渲染这张卡', !!aside && !aside.classList.contains('hidden') && /示例项目：数据同步迁移/.test(aside.textContent));
 
   console.log('普通对话模式：深链同样可用（看板 tab + 抽屉）');
   env = setup('http://localhost/?view=board&task=login', 1440, 'chat');

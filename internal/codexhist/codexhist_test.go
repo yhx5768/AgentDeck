@@ -90,7 +90,7 @@ func TestParseRolloutReplayAndStats(t *testing.T) {
 	}
 	id := "11111111-2222-3333-4444-555555555555"
 	lines := []string{
-		`{"timestamp":"2026-10-20T08:00:00.000Z","type":"session_meta","payload":{"session_id":"` + id + `","id":"` + id + `","timestamp":"2026-10-20T08:00:00.000Z","cwd":"/tmp/x","model_provider":"oneapi"}}`,
+		`{"timestamp":"2026-10-20T08:00:00.000Z","type":"session_meta","payload":{"session_id":"` + id + `","id":"` + id + `","timestamp":"2026-10-20T08:00:00.000Z","cwd":"/tmp/x","model_provider":"custom-provider"}}`,
 		`{"timestamp":"2026-10-20T08:00:01.000Z","type":"turn_context","payload":{"model":"gpt-6-sol","cwd":"/tmp/x"}}`,
 		`{"timestamp":"2026-10-20T08:00:02.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>noise</environment_context>"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["environments.environment_context"]}}}`,
 		`{"timestamp":"2026-10-20T08:00:03.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello codex"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
@@ -125,7 +125,7 @@ func TestParseRolloutReplayAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sess.ModelID != "gpt-6-sol" || sess.Provider != "oneapi" {
+	if sess.ModelID != "gpt-6-sol" || sess.Provider != "custom-provider" {
 		t.Fatalf("model/provider = %q/%q", sess.ModelID, sess.Provider)
 	}
 	evs := sess.ToEvents()
@@ -176,7 +176,7 @@ func TestParseRolloutReplayAndStats(t *testing.T) {
 	if fa.ToolUsage["exec_command"] != 1 {
 		t.Fatalf("tool usage = %v", fa.ToolUsage)
 	}
-	mu := fa.ModelUsage["oneapi/gpt-6-sol"]
+	mu := fa.ModelUsage["custom-provider/gpt-6-sol"]
 	if mu.InputTokens != 10 || mu.OutputTokens != 2 || mu.ReasoningTokens != 1 || mu.CacheReadTokens != 3 {
 		t.Fatalf("model usage = %+v", mu)
 	}
@@ -221,10 +221,10 @@ func TestLoadCatalogPrefersWrapperCatalog(t *testing.T) {
 	  {"slug":"DeepSeek-V4-Pro","display_name":"DeepSeek-V4-Pro","visibility":"list","supported_in_api":true,
 	   "supported_reasoning_levels":[{"effort":"medium"}],"input_modalities":["text"]}
 	]}`
-	if err := os.WriteFile(filepath.Join(dir, "oneapi-models.json"), []byte(raw), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "custom-provider-models.json"), []byte(raw), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cat, err := LoadCatalogFor("ducx", home, "oneapi", true)
+	cat, err := LoadCatalogFor("codex-wrapper", home, "custom-provider", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestParseRolloutStitchesHistoryBase(t *testing.T) {
 	forkID := "bbbbbbbb-1111-2222-3333-444444444444"
 
 	srcLines := []string{
-		`{"timestamp":"2026-12-16T10:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + srcID + `","id":"` + srcID + `","timestamp":"2026-12-16T10:00:00.000Z","cwd":"/tmp/x","model_provider":"oneapi"}}`,
+		`{"timestamp":"2026-12-16T10:00:00.000Z","ordinal":0,"type":"session_meta","payload":{"session_id":"` + srcID + `","id":"` + srcID + `","timestamp":"2026-12-16T10:00:00.000Z","cwd":"/tmp/x","model_provider":"custom-provider"}}`,
 		`{"timestamp":"2026-12-16T10:00:01.000Z","ordinal":1,"type":"turn_context","payload":{"model":"gpt-6-sol","cwd":"/tmp/x"}}`,
 		`{"timestamp":"2026-12-16T10:00:02.000Z","ordinal":2,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"source question"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
 		`{"timestamp":"2026-12-16T10:00:03.000Z","ordinal":3,"type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_src","content":[{"type":"output_text","text":"source answer"}]}}`,
@@ -367,7 +367,7 @@ func TestParseRolloutStitchesHistoryBase(t *testing.T) {
 	// Boundary at ordinal 5 / end of line 4.
 	cutBytes := int64(len(srcLines[0] + "\n" + srcLines[1] + "\n" + srcLines[2] + "\n" + srcLines[3] + "\n" + srcLines[4] + "\n"))
 	forkLines := []string{
-		`{"timestamp":"2026-12-16T10:01:00.000Z","ordinal":5,"type":"session_meta","payload":{"session_id":"` + forkID + `","id":"` + forkID + `","forked_from_id":"` + srcID + `","forked_from_ordinal_exclusive":5,"timestamp":"2026-12-16T10:01:00.000Z","cwd":"/tmp/x","model_provider":"oneapi","history_base":{"thread_id":"` + srcID + `","end_ordinal_exclusive":5,"end_byte_offset":` + jsonNum(cutBytes) + `}}}`,
+		`{"timestamp":"2026-12-16T10:01:00.000Z","ordinal":5,"type":"session_meta","payload":{"session_id":"` + forkID + `","id":"` + forkID + `","forked_from_id":"` + srcID + `","forked_from_ordinal_exclusive":5,"timestamp":"2026-12-16T10:01:00.000Z","cwd":"/tmp/x","model_provider":"custom-provider","history_base":{"thread_id":"` + srcID + `","end_ordinal_exclusive":5,"end_byte_offset":` + jsonNum(cutBytes) + `}}}`,
 		`{"timestamp":"2026-12-16T10:01:01.000Z","ordinal":6,"type":"turn_context","payload":{"model":"gpt-6-sol","cwd":"/tmp/x"}}`,
 		`{"timestamp":"2026-12-16T10:01:02.000Z","ordinal":7,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fork question"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}}`,
 		`{"timestamp":"2026-12-16T10:01:03.000Z","ordinal":8,"type":"response_item","payload":{"type":"message","role":"assistant","id":"msg_fork","content":[{"type":"output_text","text":"fork answer"}]}}`,
@@ -414,7 +414,7 @@ func TestParseRolloutStitchesHistoryBase(t *testing.T) {
 	if fa.Counted != 2 {
 		t.Fatalf("fork counted = %d, want 2 (own turns only)", fa.Counted)
 	}
-	if mu := fa.ModelUsage["oneapi/gpt-6-sol"]; mu.InputTokens != 4 || mu.OutputTokens != 1 {
+	if mu := fa.ModelUsage["custom-provider/gpt-6-sol"]; mu.InputTokens != 4 || mu.OutputTokens != 1 {
 		t.Fatalf("fork model usage = %+v, want only its own usage", mu)
 	}
 

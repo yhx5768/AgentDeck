@@ -58,13 +58,13 @@ async function main() {
   ev("state.current = state.sessions.find(s => s.main_agent)");
   const b = build(doc);
   b.user('开始吧');
-  b.peer('w·支付重构', '【进度】回调幂等键已加', T0 + 1000);
+  b.peer('w·同步重构', '【进度】回调幂等键已加', T0 + 1000);
   b.quiet();
-  b.peer('w·登录改版', '【完成】v2.html 已上传', T0 + 2000);
-  b.peer('runtime', '【卡住】w·数据迁移 超过 10 分钟没有输出', T0 + 3000);
-  b.peer('w·支付重构', '【进度】回调幂等键已加', T0 + 4000);
+  b.peer('w·界面改版', '【完成】v2.html 已上传', T0 + 2000);
+  b.peer('runtime', '【卡住】w·数据同步 超过 10 分钟没有输出', T0 + 3000);
+  b.peer('w·同步重构', '【进度】回调幂等键已加', T0 + 4000);
   b.text('收到，我来汇总。');
-  b.peer('w·支付重构', '【进度】第二轮', T0 + 60 * 60000);
+  b.peer('w·同步重构', '【进度】第二轮', T0 + 60 * 60000);
   ev('agentFoldNow()');
   const repFolds = () => [...doc.querySelectorAll('#messages > .pa-fold:not(.silent):not(.a2a)')];
   const silentFolds = () => [...doc.querySelectorAll('#messages > .pa-fold.silent')];
@@ -92,11 +92,11 @@ async function main() {
   const repSnap = b.box.innerHTML;
   ev('agentFoldNow()');
   check('重复扫描不改动结构（幂等），也不强制打开', b.box.innerHTML === repSnap && !repFolds()[0].classList.contains('open'));
-  b.peer('w·数据迁移', '【受阻】全量迁移超窗口', T0 - 5000);
+  b.peer('w·数据同步', '【受阻】全量同步超窗口', T0 - 5000);
   b.box.insertBefore(b.box.lastElementChild, b.box.querySelector('.msg-user').nextSibling);
   ev('agentFoldNow()');
   check('「加载更多」前插更早的回报并进已有组，仍保持手动折叠', repFolds().length === 2 && repFolds()[0].querySelectorAll('.pa-rep').length === 5 && !repFolds()[0].classList.contains('open'));
-  const freshPeer = b.peer('w·监控告警', '【进度】新到一条回报', T0 + 5000);
+  const freshPeer = b.peer('w·状态巡检', '【进度】新到一条回报', T0 + 5000);
   b.box.insertBefore(freshPeer, repFolds()[0].nextSibling);
   ev('agentFoldNow()');
   check('新回报到达并进折叠组，也不强制打开', repFolds()[0].querySelectorAll('.pa-rep').length === 6 && !repFolds()[0].classList.contains('open'));
@@ -116,11 +116,11 @@ async function main() {
   ev2("state.current = state.sessions.find(s => s.main_agent)");
   const b2 = build(d2);
   const asst = asstMaker(d2, b2.box);
-  b2.user('看一眼支付重构在干什么，顺手记到退款卡上');
-  b2.peer('w·支付重构', '【进度】回调幂等键已加', T0 + 1000);
+  b2.user('看一眼同步重构在干什么，顺手记到同步卡上');
+  b2.peer('w·同步重构', '【进度】回调幂等键已加', T0 + 1000);
   asst(toolHtml('mcp__agentdeck__board_comment', '{"id":"refund"}', '{"id":"refund","text":"回调幂等键已加"}')
     + toolHtml('mcp__agentdeck__board_update', '{"id":"refund"}', '{"id":"refund","status":"进行中"}'), '10:00:01');
-  asst(toolHtml('mcp__agentdeck__get_session', 'session=支付重构', '{"session":"s-pay"}')
+  asst(toolHtml('mcp__agentdeck__get_session', 'session=同步重构', '{"session":"s-pay"}')
     + toolHtml('mcp__agentdeck__read_session_messages', 'before=…', '{"session":"s-pay"}')
     + toolHtml('Bash', 'git status --short', 'git status')
     + toolHtml('Read', '/tmp/refund.md', '{}'), '10:00:02');
@@ -128,9 +128,9 @@ async function main() {
   const withText = asst(thinkHtml('顺手确认一下没有未提交的改动。')
     + toolHtml('Bash', 'git log -1 --oneline', 'git log') + '<p>查完了，正在汇总。</p>', '10:00:04');
   b2.text('查完了，正在汇总。');
-  asst(toolHtml('Bash', 'agentdeck board comment --task "$AGENTDECK_TASK_ID" --text "已核对退款进度"', 'agentdeck board comment …'), '10:05:00');
-  asst(toolHtml('mcp__agentdeck__board_comment', '{"id":"refund"}', '{"id":"refund","text":"已核对退款进度"}'), '10:05:01');
-  b2.peer('w·登录改版', '【完成】v2.html 已上传', T0 + 10 * 60000);
+  asst(toolHtml('Bash', 'agentdeck board comment --task "$AGENTDECK_TASK_ID" --text "已核对同步进度"', 'agentdeck board comment …'), '10:05:00');
+  asst(toolHtml('mcp__agentdeck__board_comment', '{"id":"refund"}', '{"id":"refund","text":"已核对同步进度"}'), '10:05:01');
+  b2.peer('w·界面改版', '【完成】v2.html 已上传', T0 + 10 * 60000);
   ev2('agentFoldNow()');
   const sf = () => [...d2.querySelectorAll('#messages > .pa-fold.silent')];
   const rf = () => [...d2.querySelectorAll('#messages > .pa-fold:not(.silent)')];
@@ -140,7 +140,7 @@ async function main() {
   check('头部：N 个工具调用 · M 步操作，默认折叠', /^6 个工具调用 · 3 步操作已折叠/.test(headA) && !a.classList.contains('open'), headA);
   check('类型小计：看板 / 读取会话 / Bash / 其他', J([...a.querySelectorAll('.ws .pa-pill')].map((p) => p.textContent)) === J(['看板 ×2', '读取会话 ×2', 'Bash', '其他']), J([...a.querySelectorAll('.ws .pa-pill')].map((p) => p.textContent)));
   check('每步一行：看板步给动作和卡点，混合步给工具名与摘要，thinking 步标「思考」', a.querySelectorAll('.pa-rep.step').length === 3
-    && /支付网关：退款链路迁移/.test(a.querySelectorAll('.pa-rep')[0].textContent) && /回调幂等键已加/.test(a.querySelectorAll('.pa-rep')[0].textContent)
+    && /示例项目：数据同步迁移/.test(a.querySelectorAll('.pa-rep')[0].textContent) && /回调幂等键已加/.test(a.querySelectorAll('.pa-rep')[0].textContent)
     && /get_session/.test(a.querySelectorAll('.pa-rep')[1].textContent) && /git status/.test(a.querySelectorAll('.pa-rep')[1].textContent)
     && /思考/.test(a.querySelectorAll('.pa-rep')[2].textContent) && /先看看 worker/.test(a.querySelectorAll('.pa-rep')[2].textContent));
   check('thinking 收在组里，不留在对话流', a.querySelectorAll('.thinking-block').length === 1 && !b2.box.querySelector(':scope > .msg-assistant > .bubble > .thinking-block'));
@@ -162,7 +162,7 @@ async function main() {
   const snapA = b2.box.innerHTML;
   ev2('agentFoldNow()');
   check('重复扫描不改结构（幂等）', b2.box.innerHTML === snapA && a.classList.contains('open'));
-  const early = asst(toolHtml('mcp__agentdeck__get_session', 'session=支付重构', '{"session":"s-pay"}'), '09:59:00');
+  const early = asst(toolHtml('mcp__agentdeck__get_session', 'session=同步重构', '{"session":"s-pay"}'), '09:59:00');
   a.before(early); // 「加载更多」：更早的步骤前插到组旁边
   ev2('agentFoldNow()');
   const aAfter = sf()[0];
@@ -217,7 +217,7 @@ async function main() {
   const b5 = build(d5);
   b5.user('开始');
   b5.quiet();
-  b5.peer('w·支付重构', '【完成】回调幂等键已上线', T0 + 1000);
+  b5.peer('w·同步重构', '【完成】回调幂等键已上线', T0 + 1000);
   b5.text('收到。');
   ev5('agentFoldNow()');
   const f5 = () => d5.querySelector('#messages > .pa-fold.a2a-in');
@@ -225,7 +225,7 @@ async function main() {
   check('普通/已完成 worker 回报组：is-ok 绿色，工具组不带状态色', !!f5() && f5().classList.contains('is-ok')
     && !f5().classList.contains('is-warn') && f5().dataset.state === 'ok'
     && !!tool5() && tool5().classList.contains('silent') && !tool5().classList.contains('is-ok') && !tool5().classList.contains('is-warn'));
-  ev5(`pa.needs.items = [{ id: 'blocked:t', kind: 'blocked', state: 'open', session_id: 's-pay', session_name: 'w·支付重构', title: '等待拍板', created_at: ${Date.now()} }]; pa.needs.counts = { all: 1, perm: 0, ask: 0, blocked: 1, review: 0 }`);
+  ev5(`pa.needs.items = [{ id: 'blocked:t', kind: 'blocked', state: 'open', session_id: 's-pay', session_name: 'w·同步重构', title: '等待拍板', created_at: ${Date.now()} }]; pa.needs.counts = { all: 1, perm: 0, ask: 0, blocked: 1, review: 0 }`);
   ev5('agentFoldRefresh()');
   check('有待人工/需要你：is-warn 黄色，组头显示 1 项已入需要你', f5().classList.contains('is-warn')
     && !f5().classList.contains('is-ok') && f5().dataset.state === 'warn'
@@ -261,8 +261,8 @@ async function main() {
   ev6("state.current = state.sessions.find(s => s.main_agent)");
   const b6 = build(d6);
   b6.user('开始');
-  b6.peer('w·支付重构', '【进度】回调幂等键已加', T0 + 1000);
-  b6.peer('w·登录改版', '【完成】v2.html 已上传', T0 + 2000);
+  b6.peer('w·同步重构', '【进度】回调幂等键已加', T0 + 1000);
+  b6.peer('w·界面改版', '【完成】v2.html 已上传', T0 + 2000);
   // 记录视图切换 / 开卡 / 队列定位的调用，同时保留真实实现（开卡要真的拉起右栏）。
   ev6(`window.__showViews = []; window.__openCards = []; window.__focusItems = [];
 agentShowView = (function (orig) { return function (v) { window.__showViews.push(v); return orig.apply(this, arguments); }; })(agentShowView);
@@ -278,7 +278,7 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   check('主对话保持：中栏仍是主 Agent 会话，右栏打开这张卡', ev6('pa.view') === 'chat'
     && ev6('pa.ui.card') === 'refund' && ev6("document.querySelector('#agent-aside').classList.contains('hidden')") === false);
   links6()[1].click();
-  check('多卡取对应 worker 的第一条（登录改版 → ask:a1 / login）', J(ev6('__openCards')[1]) === J(['login', 'ask:a1']), J(ev6('__openCards')));
+  check('多卡取对应 worker 的第一条（界面改版 → ask:a1 / login）', J(ev6('__openCards')[1]) === J(['login', 'ask:a1']), J(ev6('__openCards')));
   f6().querySelector('.pa-fold-h .pa-pill.lk').click();
   check('点组头「N 项已入需要你」：开第一张卡，不跳队列', J(ev6('__openCards')[2]) === J(['refund', 'perm:p1'])
     && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0, J([ev6('__openCards'), ev6('__showViews'), ev6('__focusItems')]));
@@ -299,7 +299,7 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
     J(ev6('__openCards')) === J([['refund', ''], ['refund', '']])
       && ev6('__showViews.length') === 0 && ev6('__focusItems.length') === 0,
     J([ev6('__openCards'), ev6('__focusItems')]));
-  ev6(`pa.needs.items = [{ id: 'review:login', kind: 'review', state: 'open', session_id: 's-login', task_id: 'login', task_title: '登录页改版', task_status: '待验收', title: '登录页改版', created_at: ${Date.now()} }]`);
+  ev6(`pa.needs.items = [{ id: 'review:login', kind: 'review', state: 'open', session_id: 's-login', task_id: 'login', task_title: '界面改版', task_status: '待验收', title: '界面改版', created_at: ${Date.now()} }]`);
   ev6('agentFoldRefresh(); window.__openCards = []; window.__focusItems = []; window.__showViews = [];');
   links6()[0].click();
   check('待验收条目也直接开对应卡（不跳队列）', J(ev6('__openCards')) === J([['login', 'review:login']])
@@ -310,8 +310,8 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   console.log('回报正文 task_id 优先于 worker 维度的旧卡绑定');
   const staleBoard = sampleBoard();
   staleBoard.tasks.unshift(
-    { id: 'refund-new', title: '15.88 全量 94 case 三模型分类', full_title: '15.88 全量 94 case 三模型分类', status: '进行中', session: 's-pay', worker: 'w·支付重构', updated_at: '2026-11-13 12:00:00', project: 'P', timeline: [], artifacts: [] },
-    { id: 'refund-old', title: 'Case 快照脚本 + 20 个漏出问题分类报告', full_title: 'Case 快照脚本 + 20 个漏出问题分类报告', status: '已完成', session: 's-pay', worker: 'w·支付重构', updated_at: '2026-11-13 10:00:00', project: 'P', timeline: [], artifacts: [] }
+    { id: 'refund-new', title: '15.88 全量 94 case 三模型分类', full_title: '15.88 全量 94 case 三模型分类', status: '进行中', session: 's-pay', worker: 'w·同步重构', updated_at: '2026-11-13 12:00:00', project: 'P', timeline: [], artifacts: [] },
+    { id: 'refund-old', title: 'Case 快照脚本 + 20 个漏出问题分类报告', full_title: 'Case 快照脚本 + 20 个漏出问题分类报告', status: '已完成', session: 's-pay', worker: 'w·同步重构', updated_at: '2026-11-13 10:00:00', project: 'P', timeline: [], artifacts: [] }
   );
   const staleItems = [
     { id: 'review:refund-old', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'refund-old', task_title: 'Case 快照脚本 + 20 个漏出问题分类报告', task_status: '待验收', title: '旧卡', created_at: Date.now() - 10000 },
@@ -333,7 +333,7 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   const e7 = starEnv();
   const b7 = build(e7.doc);
   b7.user('开始');
-  b7.peer('w·支付重构', '【进度】新任务已开工 task_id=refund-new', T0 + 1000);
+  b7.peer('w·同步重构', '【进度】新任务已开工 task_id=refund-new', T0 + 1000);
   e7.ev('agentFoldNow()');
   const f7 = () => e7.doc.querySelector('#messages > .pa-fold.a2a-in');
   f7().querySelector('.pa-rep .lk').click();
@@ -357,7 +357,7 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   const e8 = starEnv();
   const b8 = build(e8.doc);
   b8.user('开始');
-  b8.peer('w·支付重构', '【进度】刚跑完一批', T0 + 1000);
+  b8.peer('w·同步重构', '【进度】刚跑完一批', T0 + 1000);
   e8.ev('agentFoldNow()');
   e8.doc.querySelector('#messages > .pa-fold.a2a-in .pa-rep .lk').click();
   check('正文没有 task_id：回退当前进行中的卡（refund-new），不选已完成旧卡',
@@ -368,7 +368,7 @@ agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   e9.ev("state.agentBoard = { tasks: [] }; pa.needs.items = " + J([staleItems[0]]));
   const b9 = build(e9.doc);
   b9.user('开始');
-  b9.peer('w·支付重构', '【进度】没有绑定卡的回报', T0 + 1000);
+  b9.peer('w·同步重构', '【进度】没有绑定卡的回报', T0 + 1000);
   e9.ev('agentFoldNow()');
   e9.doc.querySelector('#messages > .pa-fold.a2a-in .pa-rep .lk').click();
   check('消息和 worker 都没有卡时才回退 agentFocusItem',
@@ -387,7 +387,7 @@ agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.p
 agentFocusItem = function (i) { window.__focusItems.push(i); return true; };`);
   const b10 = build(e10.doc);
   b10.user('开始');
-  b10.peer('w·支付重构', '【进度】回调幂等键已加 task_id=refund', T0 + 1000);
+  b10.peer('w·同步重构', '【进度】回调幂等键已加 task_id=refund', T0 + 1000);
   e10.ev('agentFoldNow()');
   const f10 = () => e10.doc.querySelector('#messages > .pa-fold.a2a-in');
   check('不在 needs 队列：没有「已入需要你」chip，但有「查看卡片 →」',
@@ -450,11 +450,11 @@ agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.p
   e11.ev("state.current = state.sessions.find(s => s.main_agent)");
   const b11 = build(e11.doc);
   b11.user('开始');
-  b11.peer('w·支付重构', '【进度】任务做完了', T0 + 1000);
+  b11.peer('w·同步重构', '【进度】任务做完了', T0 + 1000);
   e11.ev('agentFoldNow()');
   const f11 = () => e11.doc.querySelector('#messages > .pa-fold.a2a-in');
   check('刷新前：没有「已入需要你」', !f11().querySelector('.pa-pill.lk') && !f11().querySelector('.pa-rep .lk'));
-  needsHolder.value = { items: [{ id: 'review:refund', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'refund', task_title: '退款链路', task_status: '待验收', title: '退款链路', created_at: Date.now() }], counts: { all: 1 } };
+  needsHolder.value = { items: [{ id: 'review:refund', kind: 'review', state: 'open', session_id: 's-pay', task_id: 'refund', task_title: '数据同步', task_status: '待验收', title: '数据同步', created_at: Date.now() }], counts: { all: 1 } };
   await e11.ev('agentRefreshNeeds()');
   e11.ev('agentFoldRefresh()');
   check('刷新后 chip 出现，行链接可开卡',
@@ -471,27 +471,27 @@ agentOpenCard = (function (orig) { return function (t, i) { window.__openCards.p
   b12.user('开始');
   b12.peer('runtime', [
     '用户从看板抽屉直投了一条消息给 worker（系统回执，无需回复）',
-    '- 任务：进化 loop 试点：iOS+bdpflowvideo 100 张集成卡（20261214-evolution-pilot-100-cases）',
+    '- 任务：示例试点：集成卡批量验证（20261214-demo-pilot-100-cases）',
     '- worker：牛马号-UI',
-    '- 用户原话：这个图里怎么还在用 routing-table.md',
+    '- 用户原话：这个图里怎么还在用 routing-guide.md',
     '- 时间：2026-12-01 10:00:00',
     '- 卡片：[打开任务卡](https://ccview.example/?view=board&task=T-1)',
   ].join('\n'), T0 + 1000);
   b12.peer('runtime', [
     'worker 回复了用户从看板直投的消息（系统回执，无需回复）',
-    '- 任务：进化 loop 试点：iOS+bdpflowvideo 100 张集成卡（20261214-evolution-pilot-100-cases）',
+    '- 任务：示例试点：集成卡批量验证（20261214-demo-pilot-100-cases）',
     '- worker：牛马号-UI',
     '- 回复摘要：100 张卡已全部跑完，失败 3 张已重试',
-    '- 用户原话：这个图里怎么还在用 routing-table.md',
+    '- 用户原话：这个图里怎么还在用 routing-guide.md',
     '- 时间：2026-12-01 10:05:00',
     '- 卡片：[打开任务卡](https://ccview.example/?view=board&task=T-1)',
   ].join('\n'), T0 + 2000);
   e12.ev('agentFoldNow()');
   const tx12 = [...e12.doc.querySelectorAll('#messages .pa-rep .pa-rep-h .tx')].map((n) => n.textContent);
   check('旧形态「用户直投」回执：折叠行带卡片标题与用户原话',
-    tx12.some((t) => /进化 loop 试点/.test(t) && /这个图里怎么还在用/.test(t)), J(tx12));
+    tx12.some((t) => /示例试点/.test(t) && /这个图里怎么还在用/.test(t)), J(tx12));
   check('旧形态「worker 回复」回执：折叠行带卡片标题、回复摘要与用户原话',
-    tx12.some((t) => /进化 loop 试点/.test(t) && /100 张卡已全部跑完/.test(t) && /这个图里怎么还在用/.test(t)), J(tx12));
+    tx12.some((t) => /示例试点/.test(t) && /100 张卡已全部跑完/.test(t) && /这个图里怎么还在用/.test(t)), J(tx12));
   check('不再只显示通用句', tx12.every((t) => !/^用户从看板抽屉直投了一条消息给 worker/.test(t.trim())
     && !/^worker 回复了用户从看板直投的消息/.test(t.trim())), J(tx12));
 

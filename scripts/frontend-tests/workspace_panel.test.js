@@ -91,7 +91,7 @@ const TREE_DOCS = [
 ];
 // 整树搜索的假结果：一个从未展开过的深层文件（回归：懒加载树搜不到）。
 const SEARCH_HITS = [
-  { name: 'riskminer-tool-20261026.zip', path: 'work/projects/risk-identification/deliverables/riskminer-skills/riskminer-tool-20261026.zip', dir: false, size: 1, mtime: 1, ignored: false },
+  { name: 'sample-tool-20261026.zip', path: 'work/projects/sample-project/deliverables/sample-tools/sample-tool-20261026.zip', dir: false, size: 1, mtime: 1, ignored: false },
   { name: 'secret.env', path: 'secret.env', dir: false, size: 1, mtime: 1, ignored: true },
 ];
 
@@ -281,18 +281,18 @@ test('点目录会建节点、发请求并展开出子行（回归：点目录�
 
 test('筛选走整树搜索：没展开过的深层文件按文件名也能找到', async () => {
   wsState.dirs = { '': { entries: TREE_ROOT, loaded: true, expanded: true } };
-  wsState.filter = 'riskminer-tool';
-  await wsSearchNow('riskminer-tool');
+  wsState.filter = 'sample-tool';
+  await wsSearchNow('sample-tool');
   assert.deepStrictEqual(rows(),
-    ['work/projects/risk-identification/deliverables/riskminer-skills/riskminer-tool-20261026.zip']);
+    ['work/projects/sample-project/deliverables/sample-tools/sample-tool-20261026.zip']);
   wsState.filter = '';
   wsRenderTree();
 });
 
 test('筛选支持完整相对路径，并显示 git 忽略标记', async () => {
-  wsState.filter = 'work/projects/risk-identification';
+  wsState.filter = 'work/projects/sample-project';
   await wsSearchNow(wsState.filter);
-  assert.ok(rows().includes('work/projects/risk-identification/deliverables/riskminer-skills/riskminer-tool-20261026.zip'),
+  assert.ok(rows().includes('work/projects/sample-project/deliverables/sample-tools/sample-tool-20261026.zip'),
     '输入完整相对路径也要能命中：' + JSON.stringify(rows()));
   wsState.filter = '';
   wsRenderTree();

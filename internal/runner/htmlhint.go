@@ -24,7 +24,7 @@ import (
 //
 //	claude / qoder  --append-system-prompt <text>
 //	mcode           --append-system-prompt <text>
-//	codex / ducx    -c instructions=<text>（见 codexInstructions）
+//	codex / wrapper -c instructions=<text>（见 codexInstructions）
 //	opencode        没有 append 语义（v1 prompt body 的 system 字段是**覆盖**
 //	                agent 自己的 system prompt，见 opencodeapi.PromptInput），
 //	                改走隔离配置目录的 instructions（HTML_RENDER_HINT.md，

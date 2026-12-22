@@ -67,7 +67,7 @@ func TestNeedsYouEmpty(t *testing.T) {
 func TestNeedsYouOrderingAndBinding(t *testing.T) {
 	s, st := boardMCPServer(t)
 	for _, sess := range []*store.Session{
-		{ID: "w2", Name: "w·登录改版", PeerName: "w-login", Cwd: t.TempDir(), CLI: "claude", Provider: "gw"},
+		{ID: "w2", Name: "w·界面改版", PeerName: "w-login", Cwd: t.TempDir(), CLI: "claude", Provider: "gw"},
 		{ID: "arch", Name: "归档会话", Cwd: t.TempDir(), CLI: "claude", Provider: "gw", Archived: true},
 		{ID: "shadow", Name: "群影子", Cwd: t.TempDir(), CLI: "claude", Provider: "gw", GroupID: "g1"},
 	} {
@@ -77,8 +77,8 @@ func TestNeedsYouOrderingAndBinding(t *testing.T) {
 	}
 	// 注册表里按创建时间排：ask(w2) → perm(worker) → perm(w2)；创建间隔拉开，避免同毫秒。
 	askInput := map[string]any{"questions": []any{map[string]any{
-		"header": "口径", "question": "退款失败：原路退回还是退到余额？",
-		"options": []any{map[string]any{"label": "原路退回"}, map[string]any{"label": "退到余额"}},
+		"header": "口径", "question": "同步失败：方案 A 还是方案 B？",
+		"options": []any{map[string]any{"label": "方案 A"}, map[string]any{"label": "方案 B"}},
 	}}}
 	s.mgr.PermissionRequest("w2", "ask1", askToolName, askInput, "tu-ask")
 	time.Sleep(8 * time.Millisecond)
@@ -100,8 +100,8 @@ func TestNeedsYouOrderingAndBinding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	mk("T-blk", "订单库分表迁移", "待人工", "worker")
-	mk("T-rev", "登录页改版", "待验收", "w2")
+	mk("T-blk", "示例数据分片迁移", "待人工", "worker")
+	mk("T-rev", "界面改版", "待验收", "w2")
 	mk("T-run", "进行中的卡", "进行中", "")
 	mk("T-done", "已完成的卡", "已完成", "")
 	mk("T-arch", "归档的卡", "待人工", "")
@@ -147,7 +147,7 @@ func TestNeedsYouOrderingAndBinding(t *testing.T) {
 		t.Fatalf("perm1 should bind to T-blk: %+v", p1)
 	}
 	a1 := byID["ask:ask1"]
-	if a1.Title != "退款失败：原路退回还是退到余额？" || a1.PeerName != "w-login" || a1.TaskID != "T-rev" {
+	if a1.Title != "同步失败：方案 A 还是方案 B？" || a1.PeerName != "w-login" || a1.TaskID != "T-rev" {
 		t.Fatalf("ask1 = %+v", a1)
 	}
 	if qs, ok := a1.Input["questions"].([]any); !ok || len(qs) != 1 {

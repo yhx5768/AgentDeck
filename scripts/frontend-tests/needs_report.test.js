@@ -9,12 +9,12 @@ function check(name, cond, extra) {
 const J = (x) => JSON.stringify(x);
 
 const LONG = [
-  '**登录页改版 · 验收前回报**',
+  '**界面改版 · 验收前回报**',
   '',
   '- [x] 短信验证码主链路：`send-code` / `verify-code` 已联调',
   '- [x] v2 原型与验收清单已上传',
-  '- [ ] 深色模式下风控提示条对比度 4.1:1（目标 4.5:1），已定位到 `--risk-fg`',
-  '- [ ] 风控文案等你拍板（见「需要你」）',
+  '- [ ] 深色模式下提示条对比度 4.1:1（目标 4.5:1），已定位到 `--risk-fg`',
+  '- [ ] 提示文案等你拍板（见「需要你」）',
   '',
   '参考：[验收清单](https://example.com/login-checklist)',
   '',
@@ -47,9 +47,9 @@ function main() {
   const sayW = doc.querySelector('#agent-aside .pa-say-w');
   const block = sayW && sayW.querySelector('.pa-say');
   check('标签仍是「worker 的回报」，引用条还在', !!sayW && /worker 的回报/.test(sayW.querySelector('h4').textContent) && !!block && block.classList.contains('pa-say') && block.classList.contains('md'));
-  check('用最新一条回报（不是更早的那条）', /登录页改版 · 验收前回报/.test(block.textContent) && /灰度提到 50%/.test(block.textContent) && !/旧的短回报/.test(block.textContent));
+  check('用最新一条回报（不是更早的那条）', /界面改版 · 验收前回报/.test(block.textContent) && /灰度提到 50%/.test(block.textContent) && !/旧的短回报/.test(block.textContent));
   check('walk md()：粗体 / 行内 code / 链接 / 列表 / 换行都渲染出来', !!block.querySelector('strong') && !!block.querySelector('code') && !!block.querySelector('a') && block.querySelectorAll('li').length >= 3 && !!block.querySelector('br'));
-  check('md 调用带 {artifacts:false}（不是自己拼 HTML）', w.__mdCalls.some((c) => /登录页改版 · 验收前回报/.test(c.text) && c.opts && c.opts.artifacts === false));
+  check('md 调用带 {artifacts:false}（不是自己拼 HTML）', w.__mdCalls.some((c) => /界面改版 · 验收前回报/.test(c.text) && c.opts && c.opts.artifacts === false));
   check('原始 HTML 没有直接进 DOM（测试桩按 md 管线转义）', !block.querySelector('img') && !block.querySelector('script'));
   check('长回报默认折起：有 clip、没有 open', block.classList.contains('clip') && !block.classList.contains('open'));
   const more = sayW.querySelector('.pa-say-more');

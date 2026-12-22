@@ -1,11 +1,11 @@
 // Dynamic model lists for launcher CLIs.
 //
-// Some wrappers own the model catalogue for their gateway: `ducc models` and
-// `ducx models` print "Available Models:" followed by a comma-separated list.
-// Keeping that list in config.yaml is wrong on both ends — a model added to the
-// account needs a config edit, and a removed/renamed one keeps showing up
-// (ducc no longer accepts the [1m] aliases its old config listed). A cli can opt
-// in with `models_command: ["models"]`; this file runs it, parses the ids and
+// Some wrappers own the model catalogue for their gateway: `<cli> models`
+// prints "Available Models:" followed by a comma-separated list. Keeping that
+// list in config.yaml is wrong on both ends — a model added to the account
+// needs a config edit, and a removed/renamed one keeps showing up (older model
+// aliases may stop being accepted). A cli can opt in with
+// `models_command: ["models"]`; this file runs it, parses the ids and
 // merges the input modalities declared in the provider's static list as hints.
 package server
 

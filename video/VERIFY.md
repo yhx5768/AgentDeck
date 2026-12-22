@@ -165,7 +165,7 @@ $ curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8321/
 302                                                     # 登录跳转，正常
 
 $ pgrep -af "Projects/cc-webui/cc-webui"
-1363397 /home/soar/Projects/cc-webui/cc-webui            # 全程未重启
+1363397 /home/you/Projects/cc-webui/cc-webui            # 全程未重启
 
 $ grep -nE "^(listen|data_dir)" video/demo-config.yaml
 listen: "127.0.0.1:8323"

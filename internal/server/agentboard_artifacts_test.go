@@ -289,12 +289,12 @@ func TestAgentBoardArtifactPublicBaseURLAndURLKind(t *testing.T) {
 	// Browser.Enabled stays nil on purpose: the address is still readable and
 	// the browser security semantics are not involved.
 	s.cm.Get().PublicBaseURL = ""
-	s.cm.Get().Browser.TrustedOrigins = []string{"https://ccview.xpsl.soarx.cc/"}
+	s.cm.Get().Browser.TrustedOrigins = []string{"https://ccview.example.com/"}
 	artifact = publishHTML("http://ignored/api/agent-board/tasks/T-1/artifacts")
-	if !strings.HasPrefix(artifact["url"].(string), "https://ccview.xpsl.soarx.cc/api/agent-board/artifacts/") {
+	if !strings.HasPrefix(artifact["url"].(string), "https://ccview.example.com/api/agent-board/artifacts/") {
 		t.Fatalf("trusted_origins fallback not used: %+v", artifact)
 	}
-	if strings.Contains(artifact["url"].(string), "ccview.xpsl.soarx.cc//") {
+	if strings.Contains(artifact["url"].(string), "ccview.example.com//") {
 		t.Fatalf("trusted origin trailing slash not normalized: %+v", artifact)
 	}
 	if artifact["url_source"] != "trusted_origins" {
@@ -492,7 +492,7 @@ func TestAgentdeckArtifactPublishUsesTrustedOrigins(t *testing.T) {
 	createArtifactTestTask(t, s)
 	// Browser.Enabled stays nil: the address is usable even when the browser
 	// panel is off.
-	s.cm.Get().Browser.TrustedOrigins = []string{"https://ccview.xpsl.soarx.cc/"}
+	s.cm.Get().Browser.TrustedOrigins = []string{"https://ccview.example.com/"}
 
 	out, err := s.agentdeckToolCall("worker", "artifact_publish", map[string]any{
 		"task_id": "T-1", "kind": "html", "filename": "x.html", "content": "<h1>x</h1>",
@@ -500,7 +500,7 @@ func TestAgentdeckArtifactPublishUsesTrustedOrigins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "\"url\": \"https://ccview.xpsl.soarx.cc/api/agent-board/artifacts/") {
+	if !strings.Contains(out, "\"url\": \"https://ccview.example.com/api/agent-board/artifacts/") {
 		t.Fatalf("artifact_publish did not use trusted_origins: %s", out)
 	}
 	if !strings.Contains(out, "\"url_source\": \"trusted_origins\"") {

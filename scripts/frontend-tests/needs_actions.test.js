@@ -80,9 +80,9 @@ async function main() {
   doc.querySelectorAll('.pa-askf .perm-opt')[1].click();
   await ev("paAnswerAsk(paItemById('ask:a1'), false)");
   const ans = callsTo(w, /permissions\/a1/)[0].body;
-  check('回传 {问题原文: 选项 label}，behavior=allow', ans.behavior === 'allow' && J(ans.answers) === J({ '退款失败时怎么处理？': '退到余额' }));
+  check('回传 {问题原文: 选项 label}，behavior=allow', ans.behavior === 'allow' && J(ans.answers) === J({ '同步失败时怎么处理？': '方案 B' }));
   const rc = callsTo(w, /a2a\/send/)[0].body;
-  check('提问作答后给主 Agent 发 runtime 回执（带幂等键）', rc.from === 'runtime' && rc.to === 'mainAgent' && /退到余额/.test(rc.message) && /^needs-you:ask:a1:/.test(rc.send_id));
+  check('提问作答后给主 Agent 发 runtime 回执（带幂等键）', rc.from === 'runtime' && rc.to === 'mainAgent' && /方案 B/.test(rc.message) && /^needs-you:ask:a1:/.test(rc.send_id));
   check('回执顺序：先决议、再看板、最后回执', J(w.__calls.filter((c) => c.method === 'POST' && !/needs-you/.test(c.path)).map((c) => c.path.replace(/^\/api\//, '').split('/')[0] + (c.path.includes('a2a') ? '' : ''))) === J(['sessions', 'agent-board', 'a2a']), J(w.__calls.map((c) => c.method + ' ' + c.path)));
 
   env = fresh();
@@ -131,16 +131,16 @@ async function main() {
   const ta = () => doc.querySelector('#pa-cnote');
   check('选了卡片：提示会带上这张卡的上下文', /mainAgent/.test(ta().placeholder) && /这张卡/.test(ta().placeholder));
   check('空内容不发请求', (await ev('paSendNote()')) === undefined && w.__calls.filter((c) => c.method !== 'GET').length === 0);
-  ta().value = '先别动退款，等我确认口径';
+  ta().value = '先别动同步，等我确认口径';
   ta().dispatchEvent(new w.Event('input'));
   await ev('paSendNote()');
   const msg = callsTo(w, /POST \/api\/sessions\/s-main\/messages/)[0];
-  check('留言发给主 Agent，带结构化 board_task_id', !!msg && msg.body.board_task_id === 'refund' && /先别动退款/.test(msg.body.text));
-  check('消息正文带卡片上下文（task_id / 标题）', /task_id: refund/.test(msg.body.text) && /支付网关/.test(msg.body.text));
+  check('留言发给主 Agent，带结构化 board_task_id', !!msg && msg.body.board_task_id === 'refund' && /先别动同步/.test(msg.body.text));
+  check('消息正文带卡片上下文（task_id / 标题）', /task_id: refund/.test(msg.body.text) && /示例项目/.test(msg.body.text));
   check('同时往卡片时间线记一条用户消息', callsTo(w, /POST \/api\/agent-board\/tasks\/refund\/events/)[0].body.kind === '用户消息');
   check('发完清掉草稿，状态进入「回复中」并开始等回复', ta().value === '' && /回复中/.test(doc.querySelector('.pa-cstatus').textContent) && !!ev('pa.cmp.wait.refund'));
   check('回写之前不算已回复', (ev('paCheckReply()'), ev('!!pa.cmp.wait.refund')));
-  ev(`state.agentBoard.tasks.find(t => t.id === 'refund').timeline.push({ at: '2026-11-13 10:05:00', kind: '主 Agent 回复', text: '收到，退款链路先暂停', data: { turn_id: 't9' } })`);
+  ev(`state.agentBoard.tasks.find(t => t.id === 'refund').timeline.push({ at: '2026-11-13 10:05:00', kind: '主 Agent 回复', text: '收到，数据同步先暂停', data: { turn_id: 't9' } })`);
   ev('paCheckReply()');
   check('看板里出现新的主 Agent 回复 → 标已回复、切到「动态」并把这条回复闪一下（和抽屉一致）', !ev('pa.cmp.wait.refund') && /已回复/.test(doc.querySelector('.pa-cstatus').textContent) && ev('pa.ui.tab') === 'feed'
     && !!doc.querySelector('#agent-aside .board-drawer-event.board-event-fresh[data-kind="主 Agent 回复"]'));
@@ -155,7 +155,7 @@ async function main() {
     await ev('paSendNote()');
   };
   ev("agentSelectItem('perm:p1')"); // 卡 refund
-  await sendOn('退款先停一下');
+  await sendOn('同步先停一下');
   check('refund 留言后显示「回复中」', /回复中/.test(doc.querySelector('.pa-cstatus').textContent) && !!ev('pa.cmp.wait.refund'));
   ev("agentSelectItem('blocked:shard')"); // 卡 shard，没有等待
   check('切到没有等待的卡：不显示上一张卡的「回复中」', !doc.querySelector('.pa-cstatus'));

@@ -17,13 +17,13 @@ default_cwd: "~"
 #         → listen（仅本机/局域网，产物会标记 local_only）。
 # trusted_origins[0] 必须是纯 http(s) origin（不含 path/query）；非法值直接回退下一层。
 # 远端 worker / 别的机器要看产物时建议显式配置，例如：
-#   public_base_url: "https://ccview.xpsl.soarx.cc"
+#   public_base_url: "https://ccview.example.com"
 # 产物链接本身不带 token：浏览器用登录 cookie，脚本/外部访问可临时追加 ?token=。
-# public_base_url: "https://ccview.xpsl.soarx.cc"
+# public_base_url: "https://ccview.example.com"
 
 # 主 Agent 看板自动使用 <data_dir>/agent-board.db，无需配置。
 # 首次启动（DB 文件不存在）会尝试一次性导入 <data_dir>/agent-board.local.json
-# 和本机 routing-table；文件不存在则直接新建空库。
+# 和本机旧版看板数据；文件不存在则直接新建空库。
 
 # 浏览器 PoC（可选，默认关闭）。开启后 Claude 会话会拿到 browser_* MCP 工具，
 # Web UI 右上角出现浏览器面板。Chrome 必须是本机安装的 Chromium 系浏览器。
