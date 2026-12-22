@@ -706,6 +706,9 @@ const state = {
   // the full merged sequence, histRenderedFrom the index within historyBuf of
   // the oldest rendered event. Remaining = histBase + histRenderedFrom.
   historyBuf: [],      // loaded events (oldest first)
+  hotStart: undefined, // 紧凑回放：热窗口首条绝对下标（轨迹页补齐到此处）
+  hotHints: [],        // 早于 histBase 的未读计数和任务折叠数据，不当作消息渲染
+  historyGeneration: 0, // 换会话 / 重连 / 回滚后丢弃旧的分页响应
   histBase: 0,         // absolute index of historyBuf[0] in the full sequence
   histRenderedFrom: 0, // index in historyBuf of the oldest rendered event
   loadingMore: false,  // a history page fetch is in flight
@@ -754,7 +757,7 @@ $('#btn-theme').onclick = () => {
 // Falls back to inner text if lucide isn't loaded.
 function renderIcons(root) {
   const scope = root || document;
-  if (!window.lucide || !window.lucide.createIcons) {
+  if (!window.lucide || !window.lucide.createElement) {
     console.warn('[lucide] not loaded yet');
     return;
   }
@@ -790,17 +793,25 @@ function renderIcons(root) {
   const toPascal = (s) =>
     s.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())
      .replace(/^[a-z]/, (c) => c.toUpperCase());
-  const icons = {};
-  for (const k of wanted) {
-    // lucide 把 "chevron-down" 转 "ChevronDown" 后查 icons map，map 必须用 PascalCase key
-    const pascal = toPascal(k);
-    if (all[pascal]) icons[pascal] = all[pascal];
+  // 内嵌的 lucide.createIcons 不认 scope，还会替换已生成的 svg[data-lucide]。
+  // 只转换本次插入的占位符（也支持离线片段），避免一个回滚按钮重画整页图标。
+  const templates = renderIcons.templates || (renderIcons.templates = new Map());
+  for (const node of scope.querySelectorAll('i[data-lucide]')) {
+    const name = node.dataset.lucide;
+    if (!wanted.includes(name)) continue;
+    if (!templates.has(name)) {
+      const icon = all[toPascal(name)];
+      if (!icon) continue;
+      const svg = window.lucide.createElement(icon);
+      svg.setAttribute('stroke-width', '1.75');
+      svg.setAttribute('data-lucide', name);
+      svg.classList.add('lucide', 'lucide-' + name);
+      templates.set(name, svg);
+    }
+    const svg = templates.get(name).cloneNode(true);
+    svg.classList.add(...node.classList);
+    node.replaceWith(svg);
   }
-  window.lucide.createIcons({
-    icons,
-    attrs: { 'stroke-width': 1.75 },
-    scope,
-  });
 }
 
 // ---------- API ----------
@@ -1365,6 +1376,7 @@ function askTip(asks) {
 function bindSessionItem(item, s, isArchived = false) {
   // 待回答提问：整行底色脉动（光靠状态点太弱，扫侧栏时几乎看不见）
   item.classList.toggle('has-ask', (s.pending_asks || []).length > 0);
+  item.dataset.updatedAt = s.updated_at;
   item.querySelector('.name-text').textContent = s.name;
   item.querySelector('.profile-tag').textContent = s.provider || s.cli;
   const tip = `${s.cli} / ${s.provider} · ${s.cwd}`;
@@ -1766,7 +1778,7 @@ function renderMainAgents() {
   const mobile = (window.innerWidth || 1024) <= 760;
   const itemWidth = mobile ? 48 : 56;
   const reserved = Math.max(0, list.length - 1) * (itemWidth + 16);
-  const width = Math.max(0, mainAgentInnerWidth(el) - reserved);
+  const width = workers.length ? Math.max(0, mainAgentInnerWidth(el) - reserved) : 0;
   const visible = workers.length ? Math.min(workers.length, mainAgentWorkerVisibleCount(width, mobile)) : 0;
   const sig = [
     state.current && state.current.id,
@@ -1858,9 +1870,27 @@ function nameInitial(name) {
   return [...n][0].toUpperCase();
 }
 
+// 5s 轮询和切会话都走这里。完整 lite 快照也覆盖菜单闭包里的字段；只切
+// 当前会话和相对时间变化不必销毁节点。折叠状态由分组头点击时直接更新。
+function reuseSessionRows(el, signature, activeID) {
+  const sig = JSON.stringify(signature);
+  const same = el._rowSig === sig && el.childElementCount;
+  el._rowSig = sig;
+  if (!same) return false;
+  for (const item of el.querySelectorAll('.session-item[data-session-id]')) {
+    item.classList.toggle('active', item.dataset.sessionId === activeID);
+    const time = item.querySelector('.time');
+    const label = timeAgo(item.dataset.updatedAt);
+    if (time && time.textContent !== label) time.textContent = label;
+  }
+  return true;
+}
+
 function renderSessionList() {
   renderMainAgents();
   const el = $('#session-list');
+  if (reuseSessionRows(el, [state.sessions, state.groups, state.currentGroup && state.currentGroup.id,
+      state.home, state.searchQuery, state.viewGroup, state.viewSort], state.current && state.current.id)) return;
   el.innerHTML = '';
 
   // search filter：匹配会话名 + 两类 session id。
@@ -2017,6 +2047,7 @@ function renderSessionList() {
 // ---------- archive list ----------
 function renderArchiveList() {
   const el = $('#archive-list');
+  if (reuseSessionRows(el, state.archived)) return;
   el.innerHTML = '';
   document.querySelector('.archive-count').textContent = state.archived.length;
   if (!state.archived.length) {
@@ -2874,7 +2905,10 @@ $('#modal-role-prompt').addEventListener('keydown', (e) => {
 
 // ---------- current session ----------
 async function openSession(id) {
+  const request = {};
+  state.openRequest = request;
   const s = await api(`/api/sessions/${id}`);
+  if (request !== state.openRequest) return;
   state.current = s;
   state.pendingSwitch = null;
   state.switchBackUsed = !!s.switch_back_used;
@@ -2884,6 +2918,7 @@ async function openSession(id) {
   // 待发送消息按会话留在 pendingBySid 里，切换不清空；下面随视图重建恢复显示。
   state.seenSeq = new Set();
   state.toolBlocks = {};
+  for (const t of Object.values(state.toolTimers || {})) clearInterval(t.timer);
   state.toolTimers = {};
   state.permCards = {};
   if (typeof permDock === 'function') {
@@ -2893,6 +2928,10 @@ async function openSession(id) {
   state.subagentCards = {};
   state.agentToolMeta = {};
   state.historyBuf = [];
+  state.historyGeneration++;
+  state.hotHints = [];
+  state.hotStart = undefined;
+  state.loadingMore = false;
   state.histBase = 0;
   state.histRenderedFrom = 0;
   state.replaying = true;
@@ -7436,21 +7475,26 @@ function rerenderProfileSelects() {
 
 function connectEvents(id) {
   if (state.es) state.es.close();
-  const es = new EventSource(`/api/sessions/${id}/events`);
+  const query = state.current && state.current.main_agent ? '?compact=1' : '';
+  const es = new EventSource(`/api/sessions/${id}/events` + query);
   state.es = es;
   // 服务端每条连接的 seq 都从 1 重新编号，而 seenSeq 跨重连保留：EventSource
   // 自动重连后（网络抖动/服务重启/切后台），新 live 事件的 seq 与旧的撞车会被
   // 当重复事件静默丢弃，流式就此"死掉"。重连时重置视图状态，让新的全量回放重建。
   let opened = false;
   es.onopen = () => {
+    if (state.es !== es) return;
     if (opened) resetChatForReplay();
     opened = true;
   };
   es.onmessage = (e) => {
+    if (state.es !== es) return;
     const ev = JSON.parse(e.data);
     if (state.seenSeq.has(ev.seq)) return;
     state.seenSeq.add(ev.seq);
     if (ev.kind === 'replay_end') {
+      state.hotHints = ev.data?.hot_hints || [];
+      state.hotStart = ev.data?.hot_start;
       applyReplayStats(ev.data && ev.data.stats);
       flushHistory(ev.data);
       trajOnEvent(); // 回放补齐轨迹投影（若轨迹页开着）
@@ -7546,6 +7590,10 @@ function resetChatForReplay() {
   state.subagentCards = {};
   state.agentToolMeta = {};
   state.historyBuf = [];
+  state.historyGeneration++;
+  state.hotHints = [];
+  state.hotStart = undefined;
+  state.loadingMore = false;
   state.histBase = 0;
   state.histRenderedFrom = 0;
   state.replaying = true;
@@ -7803,6 +7851,20 @@ function renderPrevHistoryPage() {
   if (typeof agentUnreadOnDomChanged === 'function') agentUnreadOnDomChanged();
 }
 
+// 轨迹、手工翻页和检索跳转可能同时返回。仅补当前缓冲左侧
+// 尚缺的连续区间，保持已渲染首条的绝对下标与滚动位置不变。
+function prependHistory(events, from) {
+  const count = state.histBase - from;
+  if (count <= 0 || count > events.length) return;
+  state.historyBuf = events.slice(0, count).concat(state.historyBuf);
+  state.histBase = from;
+  state.histRenderedFrom += count;
+  trajReset(true);
+  if (typeof trajActive === 'function' && trajActive()) trajOnEvent();
+  taskFoldAll();
+  syncTaskPanel();
+}
+
 // Load the next older page: render what is already buffered, or fetch it from
 // the server when the buffer's front is exhausted.
 async function loadMoreHistory() {
@@ -7814,27 +7876,22 @@ async function loadMoreHistory() {
   if (state.histBase <= 0 || state.loadingMore || !state.current) return;
   state.loadingMore = true;
   updateLoadMoreBtn(); // 显示「加载中…」并禁用
+  const sid = state.current.id, generation = state.historyGeneration, before = state.histBase;
+  const current = () => state.current && state.current.id === sid && generation === state.historyGeneration;
   try {
-    const res = await api(`/api/sessions/${state.current.id}/history?before=${state.histBase}&limit=${HISTORY_PAGE}`);
+    const res = await api(`/api/sessions/${sid}/history?before=${before}&limit=${HISTORY_PAGE}`);
+    if (!current()) return;
     const evs = (res && res.events) || [];
     if (evs.length) {
-      state.historyBuf = evs.concat(state.historyBuf);
-      state.histBase = (typeof res.from === 'number') ? res.from : Math.max(0, state.histBase - evs.length);
-      state.histRenderedFrom = evs.length;
-      // 前插打乱了按前缀增量投影的假设（traj.built / 任务面板的折叠顺序），
-      // 从新缓冲全量重投影；轨迹页此刻没开着（「加载更多」在聊天视图里），
-      // 所以重建不会打断用户正在看的轨迹筛选。
-      trajReset();
-      trajSync();
-      taskFoldAll();
-      syncTaskPanel();
-    } else {
-      state.histBase = 0; // nothing older server-side
+      prependHistory(evs, typeof res.from === 'number' ? res.from : Math.max(0, before - evs.length));
+    } else if (before === state.histBase) {
+      state.histBase = 0;
     }
   } catch (e) {
+    if (!current()) return;
     setErrorBanner('加载更早的历史失败：' + (e && e.message ? e.message : e), { warning: true });
   } finally {
-    state.loadingMore = false;
+    if (current()) state.loadingMore = false;
   }
   if (state.histRenderedFrom > 0) renderPrevHistoryPage();
   else updateLoadMoreBtn();
@@ -7987,14 +8044,14 @@ async function historyWaitReplay(sid, timeoutMs) {
 // /history?before= 接口，只在检索跳转时按需调用，不影响默认冷热分层。
 async function historyLoadUntil(targetIndex) {
   if (!state.current || typeof targetIndex !== 'number') return false;
-  const sid = state.current.id;
+  const sid = state.current.id, generation = state.historyGeneration;
   let guard = 0;
   // Each fetch pulls 500 events (the server's per-page cap) while rendering
   // still walks one 50-event page at a time. The guard is deliberately
   // generous: a main-agent hit can be thousands of events behind the hot
   // window, and a jump to it must survive the full walk.
   while (guard++ < 600) {
-    if (!state.current || state.current.id !== sid) return false;
+    if (!state.current || state.current.id !== sid || generation !== state.historyGeneration) return false;
     const renderedStart = state.histBase + state.histRenderedFrom;
     if (renderedStart <= targetIndex) return true;
     if (state.histRenderedFrom > 0) {
@@ -8007,16 +8064,15 @@ async function historyLoadUntil(targetIndex) {
       continue;
     }
     if (state.histBase <= 0) return false;
-    const res = await api(`/api/sessions/${sid}/history?before=${state.histBase}&limit=500`);
+    const before = state.histBase;
+    const res = await api(`/api/sessions/${sid}/history?before=${before}&limit=500`);
+    if (!state.current || state.current.id !== sid || generation !== state.historyGeneration) return false;
     const evs = (res && res.events) || [];
-    if (!evs.length) { state.histBase = 0; return false; }
-    state.historyBuf = evs.concat(state.historyBuf);
-    state.histBase = typeof res.from === 'number' ? res.from : Math.max(0, state.histBase - evs.length);
-    state.histRenderedFrom = evs.length;
-    trajReset();
-    trajSync();
-    taskFoldAll();
-    syncTaskPanel();
+    if (!evs.length) {
+      if (state.histBase === before) state.histBase = 0;
+      return false;
+    }
+    prependHistory(evs, typeof res.from === 'number' ? res.from : Math.max(0, before - evs.length));
     renderPrevHistoryPage();
   }
   return false;
@@ -8433,6 +8489,8 @@ function applyRewindInUI(ev, refill) {
     if (refill && d.draft_text) setDraftText(d.draft_text);
     return;
   }
+  state.historyGeneration++;
+  state.loadingMore = false;
   // DOM: remove the target user message and all following siblings.
   const target = box.querySelector(`.msg-user[data-checkpoint="${checkpoint}"]`);
   if (target) {
@@ -11310,6 +11368,8 @@ function renderEvent(ev, box) {
       box.appendChild(meta);
     }
   } else if (ev.kind === 'status') {
+    // 翻旧页不能覆盖正在运行的会话状态。初次回放仍按尾页最新状态对齐。
+    if (state.renderingHistory && box !== $('#messages')) return;
     if (d.state === 'turn_start') {
       updateStatusUI({ running: true, queued: 0 });
     } else if (d.state === 'goal_round' || d.state === 'goal_end') {
@@ -11356,7 +11416,7 @@ function renderEvent(ev, box) {
         // Don't auto-flush on hard error — leave the pending bubble visible so the
         // user can cancel or wait and resend after the failure is resolved.
         setErrorBanner(d.error || 'unknown error');
-        refreshCurrentStatus();
+        if (!state.renderingHistory) refreshCurrentStatus();
       }
     }
   }
@@ -11422,7 +11482,9 @@ function renderSubagentEvent(d, box, ts) {
 async function refreshCurrentStatus() {
   if (!state.current) return;
   try {
-    const s = await api(`/api/sessions/${state.current.id}`);
+    const sid = state.current.id;
+    const s = await api(`/api/sessions/${sid}`);
+    if (state.current?.id !== sid) return;
     state.current = s;
     updateStatusUI(s.status);
     updateResidentUI();
@@ -12250,6 +12312,9 @@ function taskFoldReset() {
 // 全量重折：回放 flush / rewind 截断后调用（缓冲区的增删使增量状态失效）
 function taskFoldAll() {
   taskFoldReset();
+  for (const hint of state.hotHints || []) {
+    if (hint.index < state.histBase && hint.task) taskFoldEvent(hint.task);
+  }
   for (const ev of state.historyBuf) taskFoldEvent(ev);
 }
 
@@ -14795,11 +14860,13 @@ if ('serviceWorker' in navigator) {
 // （成员是真实会话，点名字直接打开，回放/工具卡全量）。审批卡经群 SSE 转发，
 // 挂同一个 dock，决议 POST 到成员影子会话。
 async function loadGroups() {
+  const previous = state.groups;
   try {
     state.groups = await api('/api/groups') || [];
   } catch (_) {
     state.groups = [];
   }
+  if (JSON.stringify(previous) === JSON.stringify(state.groups)) return;
   renderSessionList(); // 群与单聊合并渲染（按工作区分组，群挂群聊小标签）
   renderWsActivity(); // 群也可能有待回答提问（成员卡只在群视图里），徽标得跟着刷
 }

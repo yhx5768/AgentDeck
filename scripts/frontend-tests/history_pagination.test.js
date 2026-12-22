@@ -73,12 +73,13 @@ function mkEvents(from, n) { const a = []; for (let i = 0; i < n; i++) a.push({ 
 ${grabFn('initialHistoryRenderStart')}
 ${grabFn('flushHistory')}
 ${grabFn('renderPrevHistoryPage')}
+${grabFn('prependHistory')}
 ${grabFn('loadMoreHistory')}
 ${grabFn('updateLoadMoreBtn')}
 ${grabFn('freshStats')}
 ${grabFn('applyReplayStats')}
 window.__x = {
-  state, rendered, errors, requests,
+  state, rendered, errors, requests, prependHistory,
   initialHistoryRenderStart, flushHistory, renderPrevHistoryPage, loadMoreHistory, updateLoadMoreBtn,
   freshStats, applyReplayStats,
   setPage(before, events, from) { pages[before] = { events, from }; },
@@ -206,6 +207,35 @@ test('请求失败提示错误且不清空缓冲', async () => {
   assert.strictEqual(x.state.historyBuf.length, 30);
   assert.strictEqual(x.errors.length, 1);
   assert.ok(/加载更早的历史失败/.test(x.errors[0]));
+});
+
+test('切会话/同会话重连时丢弃在途的旧页', async () => {
+  x.reset();
+  x.state.histBase = 100;
+  x.state.historyGeneration = 1;
+  x.setPage(100, x.mkEvents(50, 50), 50);
+  const pending = x.loadMoreHistory();
+  x.state.historyGeneration++;
+  x.state.histBase = 200;
+  x.state.historyBuf = x.mkEvents(200, 5);
+  await pending;
+  assert.strictEqual(x.state.histBase, 200);
+  assert.strictEqual(x.state.historyBuf.length, 5);
+  assert.strictEqual(x.rendered.length, 0);
+});
+
+test('轨迹补齐与翻页重叠只前插缺口，不移动已渲染边界', () => {
+  x.reset();
+  x.state.histBase = 100;
+  x.state.historyBuf = x.mkEvents(100, 20);
+  x.state.histRenderedFrom = 10;
+  x.prependHistory(x.mkEvents(50, 50), 50);
+  x.prependHistory(x.mkEvents(0, 100), 0);
+  x.prependHistory(x.mkEvents(50, 50), 50);
+  assert.strictEqual(x.state.histBase, 0);
+  assert.strictEqual(x.state.histRenderedFrom, 110);
+  assert.strictEqual(x.state.historyBuf.length, 120);
+  assert.ok(x.state.historyBuf.every((e, i) => e.id === i));
 });
 
 test('applyReplayStats 把窗口前的统计并进 state.stats', () => {

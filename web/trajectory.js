@@ -746,23 +746,25 @@ function trajSync() {
   return true;
 }
 
-function trajReset() {
+function trajReset(keepFilters = false) {
   traj.built = 0;
   traj.turns = [];
   traj.turnCount = 0;
   traj.byMsgId = {};
   traj.byCallId = {};
   traj.rc = 0;
-  traj.query = '';
   traj.collapsed = new Set();
-  traj.expandAll = true;
-  traj.kindFilter = new Set(['user', 'assistant', 'a2a', 'tool']);
+  if (!keepFilters) {
+    traj.query = '';
+    traj.expandAll = true;
+    traj.kindFilter = new Set(['user', 'assistant', 'a2a', 'tool']);
+  }
   traj.selectedId = null;
   traj.detailTab = 'summary';
   const list = $('#traj-list');
   if (list) list.innerHTML = '';
   const inp = $('#traj-search-input');
-  if (inp) inp.value = '';
+  if (inp) inp.value = traj.query;
   // 筛选按钮的 active 态跟随重置后的 kindFilter（切会话时不会留下上个会话的筛选）
   document.querySelectorAll('.traj-filter-btn').forEach((btn) => {
     btn.classList.toggle('active', traj.kindFilter.has(btn.dataset.kind));
@@ -1193,6 +1195,7 @@ function trajUpdateStats() {
     }
     text += ` · 命中 ${hit}`;
   }
+  if (state.histBase > state.hotStart && traj.loading === state.historyGeneration) text += ' · 正在补齐轨迹…';
   el.textContent = text;
 }
 
@@ -1234,14 +1237,44 @@ function trajActive() {
 
 // 新事件到达（live）：投影；若轨迹页可见则渲染。
 function trajOnEvent() {
-  if (!trajSync()) return;
-  if (trajActive()) trajRender();
+  // 聊天页只维护 historyBuf；首次进轨迹时由 trajShow 补算。
+  if (!trajActive()) return;
+  if (trajSync()) trajRender();
+  trajLoadHotWindow();
 }
 
 // 切到轨迹 tab 时调用：补齐投影并全量渲染。
 function trajShow() {
   trajSync();
   trajRender();
+  trajLoadHotWindow();
+}
+
+// 聊天页不下载整个 100 轮窗口。打开轨迹时补全一次，切走就停；与手工
+// 翻页复用同一绝对游标，完成后一次前插，避免每 500 条重绘整份轨迹。
+async function trajLoadHotWindow() {
+  const generation = state.historyGeneration;
+  if (!(state.histBase > state.hotStart) || traj.loading === generation) return;
+  const sid = state.current.id;
+  const current = () => state.current && state.current.id === sid && state.historyGeneration === generation && trajActive();
+  traj.loading = generation;
+  trajUpdateStats();
+  const pages = [];
+  let before = state.histBase;
+  try {
+    while (before > state.hotStart && current()) {
+      const limit = Math.min(500, before - state.hotStart);
+      const page = await api(`/api/sessions/${sid}/history?before=${before}&limit=${limit}`);
+      if (!current() || !page.events || !page.events.length || page.from !== before - page.events.length) return;
+      pages.push(page.events);
+      before = page.from;
+    }
+    if (current()) prependHistory(pages.reverse().flat(), before);
+  } catch (e) {
+    if (current()) setErrorBanner('加载轨迹历史失败：' + e.message, { warning: true });
+  } finally {
+    if (traj.loading === generation) { traj.loading = null; trajUpdateStats(); }
+  }
 }
 
 // 工具栏事件（加载时执行：不能用 app.js 的 $，它随 app.js 后加载才定义）

@@ -241,6 +241,15 @@ async function main() {
   check('分隔线插在第一条未读（旧页消息）之前，文案 2 条', !!d2 && !!oldMsg && d2.nextElementSibling === oldMsg && /未读消息 · 2 条/.test(d2.textContent));
   check('加载后清未读并推进已读位置', ev('pa.unseen') === 0 && readMap(w)['s-main'] === T0 + 3000, J(readMap(w)));
 
+  console.log('紧凑热窗口：未拉正文的未读用绝对下标；已拉过的部分不能重复计');
+  env = setup();
+  ({ w, doc, ev } = env);
+  ev(`state.histBase = 1000; state.histRenderedFrom = 1; state.hotHints = [
+    { index: 900, unread: 2, ts: ${T0 + 500} }, { index: 1000, unread: 1, ts: ${T0 + 1000} }
+  ]; state.historyBuf = ${J([{ kind:'user', ts:new Date(T0+1000).toISOString(), data:{text:'未读'} }])}`);
+  check('摘要和完整页只计一次', ev('paUnreadBuffered("s-main", ' + T0 + ').count') === 3);
+  check('第一条未读在正文以外时仍能定位', ev('paUnreadBuffered("s-main", ' + T0 + ').firstIndex') === 900);
+
   console.log('app.js 挂点与旧折叠计数移除');
   const appSrc = fs.readFileSync(path.resolve(__dirname, '../../web/app.js'), 'utf8');
   for (const hook of ['agentUnreadOnSessionOpened', 'agentUnreadOnTabSwitch', 'agentUnreadOnLiveEvent',

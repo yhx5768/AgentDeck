@@ -75,6 +75,7 @@ ${fn('shortenPath')}
 ${fn('sessionItemHTML')}
 ${fn('buildSessionRow')}
 ${fn('bindSessionItem')}
+${fn('reuseSessionRows')}
 ${fn('renderSessionList')}
 window.__x = { renderSessionList };
 `;
@@ -144,6 +145,18 @@ w.__migrate = null;
 groupOf('/repo/a').querySelector('.group-migrate-btn').onclick({ stopPropagation() {}, currentTarget: groupOf('/repo/a').querySelector('.group-migrate-btn') });
 check('迁移按自己的 cwd 收集（含子会话，不含异目录的）',
   (w.__migrate || []).join(',') === 'w1,free', (w.__migrate || []).join(','));
+
+console.log('轮询 / 切会话复用行，真实数据变化仍刷新');
+state.sessions = JSON.parse(JSON.stringify(state.sessions));
+state.current = { id: 'free' };
+X.renderSessionList();
+check('同值新快照保留原节点并切 active', freeRow.isConnected && freeRow.classList.contains('active'));
+state.current = { id: 'w1' };
+X.renderSessionList();
+check('只切会话不重绘', w1row.isConnected && w1row.classList.contains('active') && !freeRow.classList.contains('active'));
+state.sessions.find((s) => s.id === 'free').name = '新名字';
+X.renderSessionList();
+check('改名仍刷新', !freeRow.isConnected && $('#session-list').textContent.includes('新名字'));
 
 console.log('群聊仍在同一工作区分组，但不进迁移集合');
 state.groups = [{ id: 'g1', name: '讨论组', cwd: '/repo/a', updated_at: '2026-01-06T00:00:00Z' }];

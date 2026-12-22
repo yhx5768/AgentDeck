@@ -786,13 +786,22 @@ function paUnreadBuffered(sid, readTs) {
   const c = pa.unread.bufCache;
   if (c && c.buf === buf && c.from === from && c.sid === sid && c.readTs === readTs) return c;
   let count = 0, firstTs = 0, firstIndex = -1, latestTs = 0;
+  // 尚未拉正文的热窗口：用绝对下标定位未读，翻页后与缓冲按 histBase 分界。
+  const base = Number(state.histBase) || 0;
+  for (const hint of state.hotHints || []) {
+    if (hint.index >= base || !hint.unread) continue;
+    latestTs = Math.max(latestTs, hint.ts);
+    if (!(hint.ts > readTs)) continue;
+    count += hint.unread;
+    if (firstIndex < 0 || hint.ts < firstTs) { firstTs = hint.ts; firstIndex = hint.index; }
+  }
   for (let i = 0; i < from; i++) {
     const info = paUnreadEventInfo(buf[i]);
     if (!info) continue;
     if (info.ts > latestTs) latestTs = info.ts;
     if (!(info.ts > readTs)) continue;
     count += info.count;
-    if (firstIndex < 0 || info.ts < firstTs) { firstTs = info.ts; firstIndex = i; }
+    if (firstIndex < 0 || info.ts < firstTs) { firstTs = info.ts; firstIndex = base + i; }
   }
   const out = { count, firstTs, firstIndex, latestTs, buf, from, sid, readTs };
   pa.unread.bufCache = out;
@@ -942,7 +951,7 @@ async function paUnreadJump() {
   // historyLoadUntil 的 targetIndex 是全局事件下标（histBase + historyBuf 内下标）。
   const buffered = paUnreadBuffered(sid, readTs);
   if (buffered.firstIndex >= 0 && typeof historyLoadUntil === 'function') {
-    const targetIndex = (Number(state.histBase) || 0) + buffered.firstIndex;
+    const targetIndex = buffered.firstIndex;
     try { await historyLoadUntil(targetIndex); } catch (_) { /* 加载失败就退回已渲染范围里找 */ }
     if (!state.current || state.current.id !== sid) return;
     box = $('#messages');
@@ -1095,7 +1104,7 @@ function agentRenderCluster() {
   const c = pa.needs.counts.all || 0;
   const hot = paHasLivePerm();
   const run = !!(main.status && main.status.running);
-  const max = paClusterMax(el);
+  const max = workers.length ? paClusterMax(el) : 0;
   const name = paMainName(main);
   const focusCard = typeof paFocusCardId === 'function' ? paFocusCardId() : '';
   const sig = [main.id, main.name, main.peer_name, run, c, hot, pa.view, max, focusCard, pa.asideShown, pa.renameErr,

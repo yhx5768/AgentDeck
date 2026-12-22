@@ -1093,7 +1093,7 @@ function paRenderComposer() {
     composer.box,
     paEl('div', { class: 'pa-cmeta' }, paEl('span', { text: 'Enter 发送 · Shift+Enter 换行' }), paEl('span', { class: 'pa-sp' }),
       paEl('button', { type: 'button', class: 'pa-link', text: '在对话查看 ↗', onclick: () => paGoChat() })));
-  grow();
+  if (ta.value) grow();
   if (foc) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
 }
 

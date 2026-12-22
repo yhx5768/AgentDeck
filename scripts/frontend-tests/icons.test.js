@@ -67,5 +67,19 @@ const usesRaw = !!fsIcon && !fsIcon[1].includes('data-lucide');
 console.log(`  ${usesRaw ? '✓' : '✗'} ${fsIcon ? fsIcon[1] : '(找不到 fs.innerHTML)'}`);
 if (!usesRaw) bad++;
 
+// 用真实内嵌 lucide 验证：局部更新只转换调用范围内的新占位符。
+const { JSDOM } = require('jsdom');
+const dom = new JSDOM('<div id="a"><i data-lucide="folder" class="dir-icon"></i></div><div id="b"><i data-lucide="folder"></i></div>', { runScripts: 'outside-only' });
+const w = dom.window;
+w.eval(lucideSrc);
+w.eval(app.slice(app.indexOf('function renderIcons('), app.indexOf('async function api(')) + ';window.paint = renderIcons;');
+const a = w.document.querySelector('#a'), b = w.document.querySelector('#b');
+w.paint(a);
+const first = a.querySelector('svg.dir-icon');
+if (!first || b.querySelector('svg')) bad++;
+w.paint();
+if (first !== a.querySelector('svg') || !b.querySelector('svg') || b.querySelector('svg.dir-icon')) bad++;
+dom.window.close();
+
 console.log(bad ? `\nicons: ${bad} 处问题` : '\nicons: 全部通过');
 process.exit(bad ? 1 : 0);

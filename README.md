@@ -444,7 +444,7 @@ flowchart LR
   A2A <--> PA
 ```
 
-| 引擎 | 实况通道 | 会话 id | 历史回放来源 |
+| 引擎 | 实况通道 | 会话 id | 原生历史来源 |
 |---|---|---|---|
 | `claude` | 每条消息一个 `claude -p --output-format stream-json --verbose [--resume <sid>] [--model <m>]` 进程，prompt 走 stdin | uuid | `~/.claude/projects/**/<sid>.jsonl` |
 | `opencode` | 共享长驻 `opencode serve`：HTTP 建会话 / 发 prompt，`/event` SSE 取事件（**不是** `opencode run`） | `ses_…` | `opencode export <sid>` |
@@ -454,7 +454,8 @@ flowchart LR
 
 各引擎的事件格式各不相同，但都经各自的适配层转成同一套 canonical 事件再渲染，所以工具卡片、轨迹视图、回放与实时的一致性在前端是共用一套逻辑。`qoder` 是 Claude Code 的 fork，事件格式与 transcript 布局都与 `claude` 同构（历史放在 `~/.qoder-cn` 下），因此两者共用适配层。`pi` 的 `pi --mode json` 事件流与 `~/.pi/agent/sessions` JSONL 由 `internal/pihist` 统一适配，MCP 通过每轮生成的 Pi 扩展注册。
 
-- **持久化边界**：AgentDeck 自己只落盘 `user`、`status`、`rewind` 三类事件；assistant / tool / thinking 等 stream 事件不落盘，每次 SSE 连接时从各引擎自己的 transcript 现场解析后合并回放。历史只有一份权威副本（在 CLI 那边），服务重启不丢，也不会出现两份互相打架的记录。回放只发尾部窗口，更早的事件按页拉；主 Agent 会话默认再按「最近 N 轮」冷热分层（只影响展示，不删历史）。claude/qoder 的 transcript 由服务端**按字节 offset 增量解析**：每轮只追加时只读新增字节，文件变小/轮转/重写时全量回退，进程重启后第一次打开走全量回退——所以日常刷新不再每次重扫几百 MB 的 transcript。
+- **回放来源**：会话完成历史转换后，AgentDeck 将控制事件（用户输入、状态、回滚等）与 `canonical-events.db` 中的对话事件合并回放。流式增量只实时广播。引擎自己的 transcript 仍用于续接、旧历史导入及无可用转换结果时的回退。
+- **主 Agent 长会话**：最近 `main_agent.history_rounds` 轮（默认 100）是热窗口。窗口很大时，聊天页先取最新一页（包含最近一次用户输入）和少量预读页，其余部分只取统计、未读和任务面板所需信息。点「加载更多」或进入「轨迹」再补齐正文。首次打开会构建内存索引，后续追加只索引新增行，回滚后重建；不截断历史，不改变模型上下文。
 - **续接**：claude / qoder 首轮从 `system/init` 捕获 session id，之后 `--resume`；opencode 建会话时拿到 `ses_…`，每轮在 prompt body 里带上当前 model / variant；mcode 用 `--session`；codex 用 `exec resume`。
 - **停止**：claude / qoder / mcode / codex 杀掉当前进程组（启动时 `Setpgid`，杀整棵树）；opencode 调 serve 的 `interrupt` 接口。
 - **轮次边界**：前四者以子进程结束或 `result` / `turn.completed` 为准；opencode 是共享长驻进程，靠 `/event` 的 `session.status`（busy → idle）关闭轮次，并有定时回查兜底。
