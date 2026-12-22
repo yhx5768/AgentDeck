@@ -6996,28 +6996,12 @@ html.pa-mode-pending body { visibility: hidden; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.wc-back { flex: none; }
-.wc-detail-head { padding: 0 8px; gap: 6px; }
-.wc-body.pa-ab { padding: var(--sp-4) var(--sp-4) var(--sp-6); }
-.wc-detail-tabs { padding: 0 2px; }
-/* 详情页底部：回复主 Agent + 验收通过。外框 / 留言框 / 状态行都复用共享
-   卡片面板样式（.pa-acmp / .pa-cbox / .pa-cmeta），这里只调窄面板的内边距和
-   验收按钮。 */
-.wc-detail-footer { padding: 10px 12px calc(env(safe-area-inset-bottom, 0px) + 12px); }
-.wc-accept-btn {
-  border: 1px solid color-mix(in srgb, var(--green) 45%, var(--border));
-  border-radius: var(--r-md);
-  background: color-mix(in srgb, var(--green) 8%, var(--bg));
-  color: var(--green);
-  font: inherit;
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  padding: 4px 10px;
-  cursor: pointer;
-}
-.wc-accept-btn:hover { background: color-mix(in srgb, var(--green) 16%, var(--bg)); }
-.wc-accept-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.wc-accept-btn:disabled { opacity: .55; cursor: default; }
+.wc-back { flex: none; margin-left: -8px; }
+/* 详情页头部 / 标签页 / 正文 / 动作条 / 留言框全部复用 card-panel.css 的
+   看板卡片样式（.pa-ah / .pa-ctabs / .pa-ab / .pa-af / .pa-acmp），这里只留
+   窄面板特有的收尾。 */
+.wc-detail-footer { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); }
+.wc-detail-actions { padding: 10px 16px; }
 
 .wc-empty {
   padding: var(--sp-7) var(--sp-4);

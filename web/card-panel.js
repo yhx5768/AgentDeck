@@ -688,6 +688,42 @@
     return { box: box, attach: attach, input: input, send: send };
   }
 
+  // 看板时间戳统一是服务器本地时间 "YYYY-MM-DD HH:MM:SS"；与 PA 右栏的
+  // paRel() 用同一套中文相对时间文案，避免底部状态行因绝对时间换行。
+  function relativeTime(value, now) {
+    var s = String(value == null ? '' : value).trim();
+    if (!s) return '';
+    var m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(s);
+    var t = m
+      ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime()
+      : Date.parse(s);
+    if (!Number.isFinite(t)) return s;
+    var diff = Math.max(0, Math.round(((now || Date.now()) - t) / 1000));
+    if (diff < 10) return '刚刚';
+    if (diff < 60) return diff + ' 秒前';
+    var mins = Math.floor(diff / 60);
+    if (mins < 60) return mins + ' 分钟前';
+    var hr = Math.floor(mins / 60);
+    if (hr < 48) return hr + ' 小时' + (mins % 60 ? ' ' + (mins % 60) + ' 分' : '') + '前';
+    return Math.floor(hr / 24) + ' 天前';
+  }
+
+  // 卡片概览：与看板右栏（PA aside）同一套区块顺序 —— 标题 / 提供方行 /
+  // 产物 / 最近动态 / 卡片档案。看板右栏另有「等你处理」动作区时插在标题后；
+  // worker 卡片详情与产物查看壳直接用这一份。
+  // opts: {providerNodes, updatedText, artifactOpts, emptyText, md, freshKey,
+  //        onShowFeed, profileRows}
+  function cardOverview(task, opts) {
+    var o = opts || {};
+    var frag = document.createDocumentFragment();
+    frag.append(titleBlock(task, { providerNodes: o.providerNodes, updatedText: o.updatedText }));
+    frag.append(artifactsSection(task, { artifactOpts: o.artifactOpts, emptyText: o.emptyText }));
+    var recent = recentSection(task, { md: o.md, freshKey: o.freshKey, onShowFeed: o.onShowFeed });
+    if (recent) frag.append(recent);
+    frag.append(profileSection(task, { rows: o.profileRows }));
+    return frag;
+  }
+
   window.CardPanel = {
     el: el,
     escapeHtml: escapeHtml,
@@ -720,6 +756,8 @@
     tagsRow: tagsRow,
     recentSection: recentSection,
     profileSection: profileSection,
+    cardOverview: cardOverview,
+    relativeTime: relativeTime,
     titleBlock: titleBlock,
     tabs: tabs,
     recipientRow: recipientRow,

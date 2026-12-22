@@ -55,7 +55,8 @@
 .pa-src summary::-webkit-details-marker { display: none; }
 .pa-src summary::before { content: ""; width: 5px; height: 5px; margin: 0 2px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(-45deg); transition: transform var(--t-fast); }
 .pa-src[open] summary::before { transform: rotate(45deg); }
-.pa-src summary b { color: var(--fg); font-weight: 600; }
+.pa-src summary b { color: var(--fg); font-weight: 600; flex: none; }
+.pa-src summary .pa-ell { flex: 1; }
 .pa-kv { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 12px; margin: 12px 0 0 14px; font-size: var(--fs-sm); }
 .pa-kv dt { color: var(--dim); }
 .pa-kv dd { margin: 0; word-break: break-all; }

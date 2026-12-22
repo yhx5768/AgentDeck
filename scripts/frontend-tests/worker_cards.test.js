@@ -165,6 +165,8 @@ ${grabFn('wcRail')}
 ${grabFn('wcCollapseButton')}
 ${grabFn('wcHead')}
 ${grabFn('wcDetailHead')}
+${grabFn('wcDetailTabs')}
+${grabFn('wcDetailAction')}
 ${grabFn('wcEmpty')}
 ${grabFn('boardArtifactSize')}
 ${grabFn('boardArtifactKindLabel')}
@@ -175,6 +177,8 @@ ${grabFn('boardReplyKind')}
 ${grabFn('boardReplyEvents')}
 ${grabFn('boardReplyKey')}
 ${grabFn('boardReplyKeys')}
+${grabFn('boardTaskWorker')}
+${grabFn('boardRecipientRow')}
 ${grabFn('boardTaskContext')}
 ${grabConst('ALLOWED_MIME')}
 ${grabConst('MAX_IMAGES')}
@@ -336,14 +340,17 @@ async function main() {
     && !!panel().querySelector('.wc-detail-head .pa-id-copy')
     && panel().querySelector('.wc-detail-head').classList.contains('pa-ah'));
   let body = detailBody();
-  check('详情复用看板卡片概览：概览 / 动态标签页',
-    [...body.querySelectorAll('.pa-ctabs button')].map((b) => b.textContent.replace(/\s+/g, '')).join(',') === '概览,动态2');
-  check('详情显示标题', body.querySelector('.pa-dt').textContent === '补测试');
-  check('详情显示状态说明', body.querySelector('.board-callout').textContent.includes('等待你验收'));
-  check('详情显示基础信息',
-    body.textContent.includes('T-2') && body.textContent.includes('30%') && body.textContent.includes('等待确认'));
-  check('详情显示标签',
-    [...body.querySelectorAll('.card-tags .board-tag')].map((t) => t.textContent).join(',') === '测试');
+  check('详情复用看板卡片布局：固定标签页（概览 / 动态）+ 滚动正文',
+    [...panel().querySelectorAll('.wc-detail-tabs button')].map((b) => b.textContent.replace(/\s+/g, '')).join(',') === '概览,动态2'
+    && panel().querySelector('.wc-detail-tabs').nextElementSibling.classList.contains('wc-detail-body'));
+  check('详情显示标题与 worker 状态行', body.querySelector('.pa-dt').textContent === '补测试' && !!body.querySelector('.pa-prov'));
+  check('详情显示基础信息（右侧卡片档案）',
+    body.querySelector('.pa-kv').textContent.includes('T-2') && body.querySelector('.pa-kv').textContent.includes('30%')
+    && body.querySelector('.pa-kv').textContent.includes('等待确认'));
+  check('详情显示标签', body.querySelector('.pa-kv').textContent.includes('测试'));
+  check('概览区块顺序与看板右栏一致：产物 → 最近动态',
+    [...body.querySelectorAll('.pa-sec > h3')].map((h) => h.textContent.replace(/\d+$/, '')).join('|').startsWith('产物|最近动态')
+    && !!body.querySelector('.pa-src'));
   check('概览最近动态用看板时间线行', body.querySelectorAll('.pa-recent .board-drawer-event').length === 2);
 
   // ---- 产物：与看板抽屉同一份 board-artifact 渲染（打开 / 预览 / 下载 / 分享） ----
@@ -390,7 +397,7 @@ async function main() {
     legacyArt && legacyArt.querySelector('.board-artifact-note').textContent.includes('未托管'));
 
   // ---- 动态标签页：与看板抽屉同一份 board-drawer-timeline（最新在前 + 筛选） ----
-  body.querySelectorAll('.pa-ctabs button')[1].click();
+  panel().querySelectorAll('.wc-detail-tabs button')[1].click();
   body = detailBody();
   const feedRows = [...body.querySelectorAll('.board-drawer-timeline .board-drawer-event')]
     .filter((row) => !row.closest('.pa-recent'));
@@ -402,7 +409,7 @@ async function main() {
   check('任务流带筛选 chip（与看板抽屉一致）',
     [...body.querySelectorAll('.board-drawer-filters .board-filter-chip')].map((c) => c.textContent).join(',')
     === '全部 2,主 Agent 回复 1,用户消息 1');
-  body.querySelectorAll('.pa-ctabs button')[0].click();
+  panel().querySelectorAll('.wc-detail-tabs button')[0].click();
   body = detailBody();
 
   // ---- 返回按钮回到三卡列表 ----
@@ -443,9 +450,11 @@ async function main() {
   check('看板留言框 paRenderComposer 也走 noteComposerBox', paBody.includes('noteComposerBox({'));
   check('占位文案与看板留言框一致',
     replyInput.placeholder === '给 mainAgent 留言（带上这张卡的上下文）', replyInput.placeholder);
-  check('验收通过按钮在 composer 外（meta 行）',
-    !!panel().querySelector('.pa-cmeta .wc-accept-btn') &&
+  check('通过验收按钮在看板同款 .pa-af 动作条（composer 外）',
+    !!panel().querySelector('.pa-af .wc-accept-btn') &&
     !replyPill.contains(panel().querySelector('.wc-accept-btn')));
+  check('留言框上方共用看板「发往」收件人切换',
+    !!panel().querySelector('.board-recipient-row .board-recipient .br-choice'));
 
   replyInput.value = '请看下产物';
   replyInput.dispatchEvent(new w.Event('input'));

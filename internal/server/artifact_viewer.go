@@ -316,7 +316,6 @@ a.av-task:hover { color: var(--accent); border-color: var(--accent); }
 body.av-card-open { padding-right: min(460px, 100vw); box-sizing: border-box; }
 .av-card *, .av-card *::before, .av-card *::after { box-sizing: border-box; }
 .av-card button, .av-card textarea { font-family: inherit; }
-.av-card-tabs { padding: 0; margin-top: 14px; }
 .av-card-lead { font-size: 11.5px; color: var(--dim); }
 .av-head-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .av-btn {
@@ -420,20 +419,12 @@ body.av-card-open { padding-right: min(460px, 100vw); box-sizing: border-box; }
     <a class="av-btn" id="avc-open-board" href="{{.TaskHref}}">在看板打开</a>
     <button class="av-btn" type="button" id="avc-close" title="收起卡片">收起</button>
   </header>
+  <div class="pa-ctabs av-card-tabs" id="avc-tabs" role="tablist">
+    <button type="button" class="on" data-av-tab="overview" role="tab" aria-selected="true">概览</button>
+    <button type="button" data-av-tab="feed" role="tab" aria-selected="false">动态 <em id="avc-tab-count"></em></button>
+  </div>
   <div class="pa-ab av-card-body" id="avc-body">
-    <h2 class="pa-dt" id="avc-title">{{.TaskTitle}}</h2>
-    <div class="pa-prov" id="avc-prov"></div>
-    <div class="pa-ctabs av-card-tabs" id="avc-tabs" role="tablist">
-      <button type="button" class="on" data-av-tab="overview" role="tab" aria-selected="true">概览</button>
-      <button type="button" data-av-tab="feed" role="tab" aria-selected="false">动态 <em id="avc-tab-count"></em></button>
-    </div>
-    <div id="avc-overview" class="av-card-pane">
-      <div id="avc-callout"></div>
-      <div id="avc-tags"></div>
-      <div id="avc-artifacts"></div>
-      <div id="avc-recent"></div>
-      <div id="avc-profile"></div>
-    </div>
+    <div id="avc-overview" class="av-card-pane"></div>
     <div id="avc-feed" class="av-card-pane hidden">
       <div id="avc-filters" class="board-drawer-filters"></div>
       <div id="avc-timeline" class="board-drawer-timeline"></div>
@@ -759,17 +750,10 @@ const artifactViewerCardScript = `(function () {
 
   var statusEl = document.getElementById('avc-status');
   var idEl = document.getElementById('avc-id');
-  var titleEl = document.getElementById('avc-title');
-  var provEl = document.getElementById('avc-prov');
   var tabsEl = document.getElementById('avc-tabs');
   var countEl = document.getElementById('avc-tab-count');
   var overviewEl = document.getElementById('avc-overview');
   var feedEl = document.getElementById('avc-feed');
-  var calloutEl = document.getElementById('avc-callout');
-  var tagsEl = document.getElementById('avc-tags');
-  var artifactsEl = document.getElementById('avc-artifacts');
-  var recentEl = document.getElementById('avc-recent');
-  var profileEl = document.getElementById('avc-profile');
   var filtersEl = document.getElementById('avc-filters');
   var timelineEl = document.getElementById('avc-timeline');
   var closeBtn = document.getElementById('avc-close');
@@ -905,46 +889,41 @@ const artifactViewerCardScript = `(function () {
     renderTab();
   }
 
-  function renderOverview(task, events) {
-    if (calloutEl) {
-      calloutEl.textContent = '';
-      calloutEl.appendChild(CP.calloutNode(task));
+  function renderOverview(task) {
+    if (!overviewEl) return;
+    overviewEl.textContent = '';
+    var w = state.worker;
+    var providerNodes = [];
+    if (w) {
+      providerNodes.push(CP.el('b', '', workerName(w)));
+    } else {
+      providerNodes.push(CP.el('b', '', task.worker || '未派工'));
     }
-    if (tagsEl) {
-      tagsEl.textContent = '';
-      var tags = CP.tagsRow(task);
-      if (tags) tagsEl.appendChild(tags);
+    if (task.project) {
+      providerNodes.push(CP.el('i', '', '·'));
+      providerNodes.push(CP.el('span', '', task.project));
     }
-    if (artifactsEl) {
-      artifactsEl.textContent = '';
-      if (task.artifacts_omitted && !Array.isArray(task.artifacts)) {
-        artifactsEl.appendChild(make('p', 'pa-none', '读取产物…'));
-      } else {
-        artifactsEl.appendChild(CP.artifactsSection(task, { artifactOpts: { urlFor: artifactUrlFor } }));
-      }
-    }
-    if (recentEl) {
-      recentEl.textContent = '';
-      var recent = CP.recentSection(task, { md: viewerMd, onShowFeed: function () { setTab('feed'); } });
-      if (recent) recentEl.appendChild(recent);
-    }
-    if (profileEl) {
-      profileEl.textContent = '';
-      var rows = [];
-      var row = function (k, v, mono) { if (v) rows.push([k, v, !!mono]); };
-      var w = state.worker;
-      row('任务 ID', task.id, true);
-      row('worker', w ? workerName(w) : task.worker);
-      if (w) row('引擎', [w.engine || w.cli, w.provider, w.model_override, w.effort_override].filter(Boolean).join(' · '));
-      row('会话', task.session, true);
-      row('工作区', task.cwd, true);
-      row('项目', task.project);
-      row('状态', task.status);
-      row('更新时间', task.updated_at);
-      row('最近事件', task.last_event);
-      row('说明', task.status_reason || task.progress);
-      profileEl.appendChild(CP.profileSection(task, { rows: rows }));
-    }
+    var rows = [];
+    var row = function (k, v, mono) { if (v) rows.push([k, v, !!mono]); };
+    row('任务 ID', task.id, true);
+    row('worker', w ? workerName(w) : task.worker);
+    if (w) row('引擎', [w.engine || w.cli, w.provider, w.model_override, w.effort_override].filter(Boolean).join(' · '));
+    row('会话', task.session, true);
+    row('工作区', task.cwd, true);
+    row('项目', task.project);
+    row('状态', task.status);
+    row('更新时间', task.updated_at);
+    row('最近事件', task.last_event);
+    if (Array.isArray(task.tags) && task.tags.length) row('标签', task.tags.join(' / '));
+    row('说明', task.status_reason || task.progress);
+    overviewEl.appendChild(CP.cardOverview(task, {
+      providerNodes: providerNodes,
+      updatedText: task.updated_at ? '更新于 ' + CP.relativeTime(task.updated_at) : '',
+      artifactOpts: { urlFor: artifactUrlFor },
+      md: viewerMd,
+      onShowFeed: function () { setTab('feed'); },
+      profileRows: rows
+    }));
   }
 
   function renderFeed(task) {
@@ -968,25 +947,11 @@ const artifactViewerCardScript = `(function () {
       statusEl.textContent = task.status || '卡片';
     }
     if (idEl) idEl.textContent = task.id || taskId;
-    if (titleEl) titleEl.textContent = task.full_title || task.title || task.id || taskId;
     state.worker = pickWorker(task, state.sessions);
     if (state.recipient === 'worker' && !state.worker) state.recipient = 'main';
-    if (provEl) {
-      provEl.textContent = '';
-      var w = state.worker;
-      provEl.appendChild(make('b', '', w ? workerName(w) : (task.worker || '未派工')));
-      if (task.project) {
-        provEl.appendChild(make('i', '', '·'));
-        provEl.appendChild(make('span', '', task.project));
-      }
-      if (task.updated_at) {
-        provEl.appendChild(make('i', '', '·'));
-        provEl.appendChild(make('span', '', '更新于 ' + task.updated_at));
-      }
-    }
     if (countEl) countEl.textContent = String(events.length);
     renderTab();
-    renderOverview(task, events);
+    renderOverview(task);
     renderFeed(task);
     renderRecipient();
     if (state.wait) {

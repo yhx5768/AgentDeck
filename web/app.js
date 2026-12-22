@@ -3114,7 +3114,7 @@ function wcReplyReset() {
   // 只有真正发出去（wcReplySend）或手动移除时才清。
   const attachments = state.wcReply && state.wcReply.attachments
     && typeof state.wcReply.attachments === 'object' ? state.wcReply.attachments : {};
-  state.wcReply = { taskId: '', draft: '', notice: null, wait: null, freshKey: '', attachments };
+  state.wcReply = { taskId: '', draft: '', notice: null, wait: null, freshKey: '', directFor: '', attachments };
 }
 
 // 某张卡的待发附件列表（稳定引用，供缩略图移除和异步上传的“过期”判断）。
@@ -3226,9 +3226,11 @@ function wcHead(s, tasks) {
 // 详情页头部：左上角返回按钮 + 「卡片详情」+ 状态胶囊 + 收起按钮。
 // 详情页头部：与看板右栏 / 产物查看壳同一个 .pa-ah 头部（返回 + 状态胶囊 +
 // 卡号 + 复制 + 收起）。
+// 详情页头部：与看板右栏 / 产物查看壳同一个 .pa-ah 头部（返回 + 状态胶囊 +
+// 卡号 + 复制 + 收起），不再叠加 wc-head 的列表头 padding。
 function wcDetailHead(s, task) {
   const head = document.createElement('header');
-  head.className = 'pa-ah wc-head wc-detail-head';
+  head.className = 'pa-ah wc-detail-head';
   const back = document.createElement('button');
   back.type = 'button';
   back.className = 'icon-btn wc-back';
@@ -3343,10 +3345,9 @@ function wcWorkerStateText(w) {
 
 // 完整卡片详情：与看板右栏 / 产物查看壳共用 CardPanel 的区块渲染（状态说明、
 // 产物轮次、最近动态、卡片档案、动态时间线），这里只接 worker 侧的数据与交互。
-function wcTaskDetail(s, task) {
-  wcReplySync(task);
+// 详情的「概览 / 动态」标签页（与看板右栏 .pa-ctabs 同款，固定在滚动区上方）。
+function wcDetailTabs(s, task) {
   const tab = state.wcDetail.tab === 'feed' ? 'feed' : 'overview';
-  const frag = document.createDocumentFragment();
   const tabs = document.createElement('div');
   tabs.className = 'pa-ctabs wc-detail-tabs';
   tabs.setAttribute('role', 'tablist');
@@ -3370,7 +3371,16 @@ function wcTaskDetail(s, task) {
   };
   const pending = !!(task && task.timeline_omitted && !Array.isArray(task.timeline));
   tabs.append(mkTab('overview', '概览'), mkTab('feed', '动态', pending ? '…' : CardPanel.taskEvents(task).length));
-  frag.append(tabs);
+  return tabs;
+}
+
+// 完整卡片详情：与看板右栏 / 产物查看壳共用 CardPanel.cardOverview 的区块顺序
+// （标题 / worker 状态行 / 产物 / 最近动态 / 卡片档案）与时间线，只接 worker 侧
+// 的会话数据与回复 / 验收交互。
+function wcTaskDetail(s, task) {
+  wcReplySync(task);
+  const tab = state.wcDetail.tab === 'feed' ? 'feed' : 'overview';
+  const frag = document.createDocumentFragment();
 
   if (tab === 'feed') {
     const filters = document.createElement('div');
@@ -3389,45 +3399,12 @@ function wcTaskDetail(s, task) {
   }
 
   const w = wcWorkerOfTask(task);
-  const overview = document.createElement('div');
-  overview.className = 'wc-detail-overview';
   const provNodes = [];
   if (w) {
+    if (typeof statusDot === 'function') provNodes.push(CardPanel.el('span', statusDot(w)));
     provNodes.push(CardPanel.el('b', '', w.name || w.peer_name || w.id));
     provNodes.push(CardPanel.el('span', '', wcWorkerStateText(w)));
   }
-  overview.append(CardPanel.titleBlock(task, {
-    providerNodes: w ? provNodes : null,
-    updatedText: task.updated_at ? '更新于 ' + task.updated_at : '',
-  }));
-  overview.append(CardPanel.calloutNode(task));
-  const tags = CardPanel.tagsRow(task);
-  if (tags) overview.append(tags);
-  if (task.artifacts_omitted && !Array.isArray(task.artifacts)) {
-    const sec = document.createElement('section');
-    sec.className = 'pa-sec';
-    const h3 = document.createElement('h3');
-    h3.textContent = '产物';
-    const none = document.createElement('p');
-    none.className = 'pa-none';
-    none.textContent = '读取产物…';
-    sec.append(h3, none);
-    overview.append(sec);
-  } else {
-    overview.append(CardPanel.artifactsSection(task, {
-      artifactOpts: {
-        copyButton: (text, label) => boardCopyButton(text, label),
-        preview: typeof boardOpenArtifactPreview === 'function' ? boardOpenArtifactPreview : undefined,
-        share: typeof boardOpenShareDialog === 'function' ? boardOpenShareDialog : undefined,
-      },
-    }));
-  }
-  const recent = CardPanel.recentSection(task, {
-    md: md,
-    freshKey: state.wcReply.freshKey || '',
-    onShowFeed: () => { state.wcDetail.tab = 'feed'; wcRender(s); },
-  });
-  if (recent) overview.append(recent);
   const rows = [];
   const row = (k, v, mono) => { if (v) rows.push([k, v, !!mono]); };
   row('任务 ID', task.id, true);
@@ -3439,10 +3416,48 @@ function wcTaskDetail(s, task) {
   row('状态', task.status);
   row('更新时间', task.updated_at);
   row('最近事件', task.last_event);
+  if (Array.isArray(task.tags) && task.tags.length) row('标签', task.tags.join(' / '));
   row('说明', task.status_reason || task.progress);
-  overview.append(CardPanel.profileSection(task, { rows }));
+  const overview = document.createElement('div');
+  overview.className = 'wc-detail-overview';
+  overview.append(CardPanel.cardOverview(task, {
+    providerNodes: w ? provNodes : null,
+    updatedText: task.updated_at ? '更新于 ' + CardPanel.relativeTime(task.updated_at) : '',
+    md: md,
+    freshKey: state.wcReply.freshKey || '',
+    onShowFeed: () => { state.wcDetail.tab = 'feed'; wcRender(s); },
+    artifactOpts: {
+      copyButton: (text, label) => boardCopyButton(text, label),
+      preview: typeof boardOpenArtifactPreview === 'function' ? boardOpenArtifactPreview : undefined,
+      share: typeof boardOpenShareDialog === 'function' ? boardOpenShareDialog : undefined,
+    },
+    profileRows: rows,
+  }));
   frag.append(overview);
   return frag;
+}
+
+// 待验收卡片的固定动作条（与看板右栏 .pa-af 同款，位于滚动区与 composer 之间）。
+function wcDetailAction(s, task) {
+  if (!task || task.status !== '待验收') return null;
+  const main = wcMainAgentSession();
+  const canReply = !!main;
+  const footer = document.createElement('footer');
+  footer.className = 'pa-af wc-detail-actions';
+  const row = document.createElement('div');
+  row.className = 'pa-btns';
+  const sp = document.createElement('span');
+  sp.className = 'pa-sp';
+  const accept = document.createElement('button');
+  accept.type = 'button';
+  accept.className = 'perm-btn perm-allow wc-accept-btn';
+  accept.textContent = '通过验收';
+  accept.title = '把验收决定发给主 Agent（由主 Agent 更新卡片状态）';
+  accept.disabled = !canReply;
+  accept.onclick = () => wcAcceptTask(s, task, accept);
+  row.append(sp, accept);
+  footer.append(row);
+  return footer;
 }
 
 // 发送到主 Agent 会话：带 board_task_id（服务端只允许主 Agent 会话携带），
@@ -3602,10 +3617,42 @@ async function wcReplySend(s, task, btn) {
     .map((a) => ({ name: a.name, path: a.path }));
   // 任务流只记 Markdown 链接（指向主 Agent 会话上传目录），不塞 base64。
   const links = main ? boardAttachmentLinks(list, main.id) : [];
-  const ok = await wcSendToMain(task, text || '（见附件）', {
+  const body = text || '（见附件）';
+  const worker = (state.wcReply.directFor === taskId && typeof boardTaskWorker === 'function')
+    ? boardTaskWorker(task) : null;
+  let directFail = '';
+  if (worker && main && typeof boardPostToWorker === 'function') {
+    const baseline = boardReplyKeys(task);
+    const sent = await boardPostToWorker(task, {
+      text: boardTaskContext(task, '来自 worker 卡片详情') + '\n' + body,
+      body,
+      images,
+      files,
+    }, main.id);
+    if (sent.ok) {
+      delete state.wcReply.attachments[taskId];
+      if (state.wcReply.taskId === taskId) {
+        state.wcReply.draft = '';
+        if (input) { input.value = ''; input.style.height = 'auto'; }
+      }
+      state.wcReply.wait = { taskId, baseline };
+      state.wcReply.notice = {
+        taskId,
+        text: '已发送给 ' + boardWorkerName(worker) + ' · 等待回复…',
+        kind: 'queued',
+      };
+      wcDetailSetNotice(state.wcReply.notice.text, 'queued');
+      wcRender(s);
+      return;
+    }
+    state.wcReply.directFor = '';
+    directFail = sent.error || '';
+  }
+  const ok = await wcSendToMain(task, body, {
     eventText: boardEventText(text, links),
     images,
     files,
+    notice: directFail ? 'worker 直投失败，已转交主 Agent（' + directFail + '）' : undefined,
   });
   if (!ok) return; // 失败保留正文和附件，方便直接重试
   delete state.wcReply.attachments[taskId];
@@ -3635,12 +3682,16 @@ async function wcAcceptTask(s, task, btn) {
 
 // 详情页底部：回复主 Agent 输入框 + 验收通过。回复目标固定为主 Agent 会话，
 // 即使当前停在 worker 会话也不直接写卡片或发给 worker。
+// 详情页底部：与看板右栏同款的「发往」收件人切换 + 留言 composer。
+// 默认发给主 Agent 会话；也可以直接发给卡绑定的 worker（失败回退主 Agent）。
 function wcDetailFooter(s, task) {
   const footer = document.createElement('div');
   footer.className = 'pa-acmp wc-detail-footer';
   const main = wcMainAgentSession();
   const canReply = !!main;
-  const taskId = task.id || '';
+  const taskId = String(task.id || '');
+  const worker = typeof boardTaskWorker === 'function' ? boardTaskWorker(task) : null;
+  const direct = !!(worker && state.wcReply.directFor === taskId);
 
   // 状态条与看板右栏留言框共用 .pa-cstatus；composer 本体共用 noteComposerBox。
   const notice = document.createElement('div');
@@ -3664,11 +3715,23 @@ function wcDetailFooter(s, task) {
   attached.className = 'attached-images pa-catt';
   if (canReply) renderAttachmentThumbs(attached, wcReplyAttachList(taskId));
 
+  // 「发往」收件人 chip：与看板抽屉 / PA 右栏共用 boardRecipientRow。
+  const recipient = document.createElement('div');
+  recipient.className = 'board-recipient-row';
+  if (typeof boardRecipientRow === 'function' && (worker || canReply)) {
+    recipient.append(boardRecipientRow(task, direct, (isDirect) => {
+      state.wcReply.directFor = isDirect && worker ? taskId : '';
+      wcRender(s);
+    }, { mainName: main ? (main.peer_name || main.name || 'mainAgent') : '主 Agent' }));
+  }
+
   const composer = noteComposerBox({
     inputId: 'wc-reply-input',
-    placeholder: canReply
-      ? `给 ${main.peer_name || main.name || 'mainAgent'} 留言（带上这张卡的上下文）`
-      : '未找到主 Agent 会话',
+    placeholder: !canReply
+      ? '未找到主 Agent 会话'
+      : (direct && worker
+        ? `直接给 ${boardWorkerName(worker)} 留言（不经过主 Agent）`
+        : `给 ${main.peer_name || main.name || 'mainAgent'} 留言（带上这张卡的上下文）`),
     disabled: !canReply,
     value: state.wcReply.taskId === taskId ? (state.wcReply.draft || '') : '',
     ariaLabel: '回复主 Agent',
@@ -3721,7 +3784,6 @@ function wcDetailFooter(s, task) {
   });
   composer.attach.onclick = () => picker.click();
 
-  // 提示行与「验收通过」在 composer 外，与看板留言框的 meta 行同构。
   const meta = document.createElement('div');
   meta.className = 'pa-cmeta';
   const hint = document.createElement('span');
@@ -3729,18 +3791,8 @@ function wcDetailFooter(s, task) {
   const spacer = document.createElement('span');
   spacer.className = 'pa-sp';
   meta.append(hint, spacer);
-  if (task.status === '待验收') {
-    const accept = document.createElement('button');
-    accept.type = 'button';
-    accept.className = 'wc-accept-btn';
-    accept.textContent = '验收通过';
-    accept.title = '把验收决定发给主 Agent（由主 Agent 更新卡片状态）';
-    accept.disabled = !canReply;
-    accept.onclick = () => wcAcceptTask(s, task, accept);
-    meta.append(accept);
-  }
 
-  footer.append(notice, attached, composer.box, picker, meta);
+  footer.append(notice, attached, recipient, composer.box, picker, meta);
   return footer;
 }
 
@@ -3820,9 +3872,13 @@ function wcRender(s) {
       ? tasks.find((task) => String(task.id || '') === detailId) : null;
     if (detailTask) {
       const body = document.createElement('div');
-      body.className = 'wc-body pa-ab wc-detail-body';
+      body.className = 'pa-ab wc-detail-body';
       body.append(wcTaskDetail(s, detailTask));
-      panel.append(wcDetailHead(s, detailTask), body, wcDetailFooter(s, detailTask));
+      const kids = [wcDetailHead(s, detailTask), wcDetailTabs(s, detailTask), body];
+      const action = wcDetailAction(s, detailTask);
+      if (action) kids.push(action);
+      kids.push(wcDetailFooter(s, detailTask));
+      panel.append(...kids);
       if (typeof boardTaskNeedsDetail === 'function' && boardTaskNeedsDetail(detailTask)
         && typeof boardFetchTaskDetail === 'function') {
         boardFetchTaskDetail(detailTask.id).then(() => {
