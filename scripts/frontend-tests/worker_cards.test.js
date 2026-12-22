@@ -84,6 +84,7 @@ const w = dom.window;
 const doc = w.document;
 
 w.eval(`
+${fs.readFileSync(path.join(WEB, 'card-panel.js'), 'utf8')}
 window.__esList = [];
 window.__apiCalls = [];
 window.__apiLast = null;
@@ -122,6 +123,15 @@ async function uploadAttachment(f, sid) {
   return { name, size: (f && f.size) || 0, path: '/tmp/uploads/' + sid + '/' + name };
 }
 function boardOpenShareDialog(artifact) { window.__shared.push(artifact); }
+function boardCopyButton(text, label = '复制') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'board-copy-btn';
+  b.textContent = label;
+  b.dataset.value = text;
+  b.onclick = () => { window.__copied.push(String(text)); b.textContent = '已复制'; };
+  return b;
+}
 function boardCopyShareURL(url, button) {
   window.__copied.push(url);
   if (button) button.textContent = '已复制';
@@ -156,7 +166,6 @@ ${grabFn('wcCollapseButton')}
 ${grabFn('wcHead')}
 ${grabFn('wcDetailHead')}
 ${grabFn('wcEmpty')}
-${grabFn('wcRow')}
 ${grabFn('boardArtifactSize')}
 ${grabFn('boardArtifactKindLabel')}
 ${grabFn('boardArtifactViewURL')}
@@ -190,14 +199,10 @@ ${grabFn('wcReplyAttachList')}
 ${grabFn('wcRenderReplyAttached')}
 ${grabFn('wcReplyAddFiles')}
 ${grabFn('wcReplyPasteFiles')}
-${grabFn('wcArtifactTime')}
-${grabFn('wcArtifactItem')}
-${grabFn('wcDetailSection')}
-${grabFn('wcArtifactsSection')}
-${grabFn('wcTimelineEvent')}
-${grabFn('wcTimelineSection')}
 ${grabFn('wcReplySync')}
 ${grabFn('wcDetailSetNotice')}
+${grabFn('wcWorkerOfTask')}
+${grabFn('wcWorkerStateText')}
 ${grabFn('wcTaskDetail')}
 ${grabFn('wcSendToMain')}
 ${grabFn('wcReplySend')}
@@ -325,59 +330,80 @@ async function main() {
   check('详情页替换卡片列表', panel().querySelectorAll('.wc-card').length === 0);
   check('左上角有返回按钮',
     !!panel().querySelector('.wc-detail-head .wc-back [data-lucide="arrow-left"]'));
-  check('详情头显示「卡片详情」+ 状态',
-    panel().querySelector('.wc-detail-head .wc-head-title').textContent.replace(/\s+/g, '') === '卡片详情待验收');
-  const body = detailBody();
-  check('详情显示标题', body.querySelector('.wc-detail-title').textContent === '补测试');
+  check('详情头复用看板卡片头：状态胶囊 + 卡号 + 复制',
+    panel().querySelector('.wc-detail-head .pa-pill').textContent === '待验收'
+    && panel().querySelector('.wc-detail-head .pa-id').textContent === 'T-2'
+    && !!panel().querySelector('.wc-detail-head .pa-id-copy')
+    && panel().querySelector('.wc-detail-head').classList.contains('pa-ah'));
+  let body = detailBody();
+  check('详情复用看板卡片概览：概览 / 动态标签页',
+    [...body.querySelectorAll('.pa-ctabs button')].map((b) => b.textContent.replace(/\s+/g, '')).join(',') === '概览,动态2');
+  check('详情显示标题', body.querySelector('.pa-dt').textContent === '补测试');
   check('详情显示状态说明', body.querySelector('.board-callout').textContent.includes('等待你验收'));
   check('详情显示基础信息',
     body.textContent.includes('T-2') && body.textContent.includes('30%') && body.textContent.includes('等待确认'));
   check('详情显示标签',
-    [...body.querySelectorAll('.board-tag')].map((t) => t.textContent).join(',') === '测试');
-  check('详情显示任务流（最新在前）',
-    [...body.querySelectorAll('.wc-event .wc-event-kind')].map((t) => t.textContent).join(',') === '主 Agent 回复,用户消息');
-  check('详情显示回复正文',
-    body.querySelector('.wc-event-text').textContent.includes('第一版报告'));
+    [...body.querySelectorAll('.card-tags .board-tag')].map((t) => t.textContent).join(',') === '测试');
+  check('概览最近动态用看板时间线行', body.querySelectorAll('.pa-recent .board-drawer-event').length === 2);
 
-  // ---- 产物：打开 / 分享 / 复制 / legacy / 空 ----
-  const artifactItems = [...body.querySelectorAll('.wc-artifact')];
+  // ---- 产物：与看板抽屉同一份 board-artifact 渲染（打开 / 预览 / 下载 / 分享） ----
+  const artifactItems = [...body.querySelectorAll('.board-artifact')];
   check('列出全部产物', artifactItems.length === 4, String(artifactItems.length));
   const htmlArt = artifactItems.find((el) => el.textContent.includes('排查报告'));
-  check('HTML 产物显示标题 + 类型/大小/时间',
-    htmlArt && htmlArt.querySelector('.wc-artifact-title').textContent === '排查报告' &&
-    htmlArt.querySelector('.wc-artifact-meta').textContent === 'HTML · 19.2 KB · 11-17 10:30',
-    htmlArt && htmlArt.querySelector('.wc-artifact-meta').textContent);
-  const htmlOpen = htmlArt && htmlArt.querySelector('.wc-artifact-open');
+  check('HTML 产物显示标题 + 类型 / 文件名 / 大小 / 时间',
+    htmlArt && htmlArt.querySelector('.board-artifact-title').textContent === '排查报告' &&
+    htmlArt.querySelector('.board-artifact-badge').textContent === 'HTML' &&
+    htmlArt.querySelector('.board-artifact-meta').textContent.includes('19.2 KB') &&
+    htmlArt.querySelector('.board-artifact-meta').textContent.includes('2026-11-17 10:30:00'),
+    htmlArt && htmlArt.querySelector('.board-artifact-meta').textContent);
+  const htmlOpen = [...(htmlArt ? htmlArt.querySelectorAll('a.board-artifact-action') : [])]
+    .find((a) => a.textContent === '打开');
   check('HTML 产物可点开（同源视图地址）',
-    htmlOpen && htmlOpen.tagName === 'A' &&
-    htmlOpen.getAttribute('href') === 'http://localhost/api/agent-board/artifacts/A-1');
+    htmlOpen && htmlOpen.getAttribute('href') === 'http://localhost/api/agent-board/artifacts/A-1');
   check('新标签打开且断 opener', htmlOpen && htmlOpen.target === '_blank' && htmlOpen.rel === 'noopener');
-  const htmlShare = htmlArt && htmlArt.querySelector('.wc-artifact-share');
+  const htmlShare = htmlArt && htmlArt.querySelector('.board-artifact-share');
   check('托管 HTML 产物有分享动作', htmlShare && htmlShare.textContent === '分享');
   htmlShare.click();
   check('分享动作打开创建公开链接弹窗', w.__shared.length === 1 && w.__shared[0].id === 'A-1');
 
   const crossArt = artifactItems.find((el) => el.textContent.includes('跨域报告'));
-  const crossOpen = crossArt && crossArt.querySelector('.wc-artifact-open');
+  const crossOpen = [...(crossArt ? crossArt.querySelectorAll('a.board-artifact-action') : [])]
+    .find((a) => a.textContent === '打开');
   check('托管产物跨 origin 时换成当前页面 origin',
     crossOpen && crossOpen.getAttribute('href') === 'http://localhost/api/agent-board/artifacts/A-3',
     crossOpen && crossOpen.getAttribute('href'));
 
-  const urlArt = artifactItems.find((el) => el.dataset.kind === 'url');
-  const urlOpen = urlArt && urlArt.querySelector('.wc-artifact-open');
+  const urlArt = artifactItems.find((el) => el.textContent.includes('分享链接'));
+  const urlOpen = urlArt && [...urlArt.querySelectorAll('a.board-artifact-action')].find((a) => a.textContent === '打开');
   check('url 产物保持分享链接', urlOpen && urlOpen.getAttribute('href') === 'https://example.com/s/abc');
-  check('url 产物类型显示为链接', urlArt && urlArt.querySelector('.wc-artifact-kind').textContent === '链接');
-  const urlCopy = urlArt && urlArt.querySelector('.wc-artifact-share');
-  check('url 产物有复制链接动作', urlCopy && urlCopy.textContent === '复制链接');
+  check('url 产物类型显示为链接', urlArt && urlArt.querySelector('.board-artifact-badge').textContent === '链接');
+  const urlCopy = urlArt && [...urlArt.querySelectorAll('.board-copy-btn')].find((b) => b.textContent === '复制链接');
+  check('url 产物有复制链接动作', !!urlCopy && urlCopy.textContent === '复制链接');
   urlCopy.click();
   check('复制动作复制产物分享链接',
     w.__copied.length === 1 && w.__copied[0] === 'https://example.com/s/abc');
 
   const legacyArt = artifactItems.find((el) => el.textContent.includes('旧报告'));
   check('legacy 产物不可点', legacyArt && !legacyArt.querySelector('a'));
-  check('legacy 产物没有分享动作', legacyArt && !legacyArt.querySelector('.wc-artifact-share'));
+  check('legacy 产物没有分享动作', legacyArt && !legacyArt.querySelector('.board-artifact-share'));
   check('legacy 产物标注未托管路径',
-    legacyArt && legacyArt.querySelector('.wc-artifact-meta').textContent.includes('未托管路径'));
+    legacyArt && legacyArt.querySelector('.board-artifact-note').textContent.includes('未托管'));
+
+  // ---- 动态标签页：与看板抽屉同一份 board-drawer-timeline（最新在前 + 筛选） ----
+  body.querySelectorAll('.pa-ctabs button')[1].click();
+  body = detailBody();
+  const feedRows = [...body.querySelectorAll('.board-drawer-timeline .board-drawer-event')]
+    .filter((row) => !row.closest('.pa-recent'));
+  check('详情任务流（最新在前）',
+    feedRows.map((r) => r.querySelector('.board-drawer-event-kind').textContent).join(',') === '主 Agent 回复,用户消息',
+    feedRows.map((r) => r.querySelector('.board-drawer-event-kind').textContent).join(','));
+  check('详情显示回复正文',
+    feedRows[0].querySelector('.board-drawer-event-text').textContent.includes('第一版报告'));
+  check('任务流带筛选 chip（与看板抽屉一致）',
+    [...body.querySelectorAll('.board-drawer-filters .board-filter-chip')].map((c) => c.textContent).join(',')
+    === '全部 2,主 Agent 回复 1,用户消息 1');
+  body.querySelectorAll('.pa-ctabs button')[0].click();
+  body = detailBody();
 
   // ---- 返回按钮回到三卡列表 ----
   panel().querySelector('.wc-back').click();
@@ -386,8 +412,9 @@ async function main() {
 
   // 无产物的卡：详情里显示「—」
   detailCard('T-1').querySelector('.wc-card-head').click();
-  const emptyArtifacts = panel().querySelector('.wc-artifacts');
-  check('无产物显示「—」', !!emptyArtifacts && emptyArtifacts.textContent.includes('—'));
+  const emptyArtifacts = panel().querySelector('.pa-arts');
+  check('无产物显示空提示（与看板右栏同一套）',
+    !emptyArtifacts && panel().querySelector('.wc-detail-body').textContent.includes('暂无产物'));
   check('进行中的卡没有验收按钮', !panel().querySelector('.wc-accept-btn'));
   panel().querySelector('.wc-back').click();
 
@@ -452,8 +479,8 @@ async function main() {
   await wc.wcRefresh('s1');
   check('SSE 刷新后仍停在详情页', panel().querySelectorAll('.wc-card').length === 0);
   check('新回复出现并高亮',
-    !!panel().querySelector('.wc-event-fresh') &&
-    panel().querySelector('.wc-event-fresh').textContent.includes('已看，报告没问题'));
+    !!panel().querySelector('.board-event-fresh') &&
+    panel().querySelector('.board-event-fresh').textContent.includes('已看，报告没问题'));
   check('新回复后提示已回复',
     panel().querySelector('#wc-detail-notice').textContent.includes('已回复'));
 
@@ -687,7 +714,7 @@ async function main() {
     [...panel().querySelectorAll('.wc-card')].map((c) => c.dataset.taskId).join(',') === 'T-9,T-2');
   detailCard('T-9').querySelector('.wc-card-head').click();
   check('刷新后产物跟着更新',
-    panel().querySelector('.wc-artifact-title').textContent === '刷新后的产物');
+    panel().querySelector('.board-artifact-title').textContent === '刷新后的产物');
   check('已完成的卡没有验收按钮', !panel().querySelector('.wc-accept-btn'));
 
   // ---- 状态色映射 ----

@@ -97,6 +97,7 @@ const w = dom.window;
 const doc = w.document;
 
 w.eval(`
+${fs.readFileSync(path.join(WEB, 'card-panel.js'), 'utf8')}
 const $ = (sel) => document.querySelector(sel);
 const state = { current: null, currentGroup: null };
 function renderIcons() {}
@@ -140,6 +141,7 @@ ${grabFn('boardArtifactKindLabel')}
 ${grabFn('boardArtifactPreviewable')}
 ${grabFn('boardArtifactViewURL')}
 ${grabFn('boardArtifactAction')}
+${grabFn('boardArtifactOpts')}
 ${grabFn('boardArtifactItem')}
 ${grabFn('boardShareStatusLabel')}
 ${grabFn('boardShareShowError')}

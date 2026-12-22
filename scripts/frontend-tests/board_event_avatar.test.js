@@ -21,7 +21,8 @@ function grabFn(name) {
 }
 const dom = new JSDOM('<!doctype html><html><body></body></html>');
 const win = dom.window;
-const avatar = new Function('document', grabFn('boardEventAvatar') + '; return boardEventAvatar;')(win.document);
+const cardPanelSrc = fs.readFileSync(path.resolve(__dirname, '../../web/card-panel.js'), 'utf8');
+const avatar = new Function('document', 'window', cardPanelSrc + ';\nconst CardPanel = window.CardPanel;\n' + grabFn('boardEventAvatar') + '; return boardEventAvatar;')(win.document, win);
 
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });

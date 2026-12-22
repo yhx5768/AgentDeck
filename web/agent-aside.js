@@ -438,41 +438,38 @@ function paOverview(m) {
 }
 
 function paArtifactsSection(t) {
+  // 产物区块（按轮次分组、打开 / 下载 / 分享）与 worker 卡片详情、产物查看壳
+  // 共用 CardPanel.artifactsSection，样式与 DOM 只有一份。
   const list = Array.isArray(t.artifacts) ? t.artifacts : [];
-  const sec = paSec('产物', list.length || null);
-  if (!list.length) {
-    sec.append(paEl('p', { class: 'pa-none', text: '暂无产物。worker 发布到这张卡的文件会出现在这里。' }));
-    return sec;
-  }
-  // 复用看板抽屉的产物渲染：按轮次分组、预览 / 下载 / 复制 / 分享都是同一套。
-  const box = paEl('div', { class: 'pa-arts' });
-  boardArtifactGroups(list).forEach((g, i) => box.append(boardArtifactRoundCard(g, i === 0)));
-  sec.append(box);
-  return sec;
+  return CardPanel.artifactsSection(t, {
+    emptyText: list.length ? '' : '暂无产物。worker 发布到这张卡的文件会出现在这里。',
+    artifactOpts: {
+      copyButton: typeof boardCopyButton === 'function'
+        ? (text, label) => boardCopyButton(text, label) : undefined,
+      preview: typeof boardOpenArtifactPreview === 'function' ? boardOpenArtifactPreview : undefined,
+      share: typeof boardOpenShareDialog === 'function' ? boardOpenShareDialog : undefined,
+    },
+  });
 }
 
 function paRecentSection(t) {
-  const es = boardTaskEvents(t).slice(-3);
-  if (!es.length) return null;
-  const more = paEl('button', { type: 'button', class: 'more', text: '查看全部 →', onclick: () => { pa.ui.tab = 'feed'; agentRenderAside(true); } });
-  const sec = paSec('最近动态', null, more);
-  // 和「动态」同一种行，只是正文截成一行摘要
-  const list = paEl('div', { class: 'board-drawer-timeline pa-recent' });
-  es.forEach((e) => list.append(boardTimelineRow(Object.assign({}, e, { text: paClip(String(e.text || '').replace(/\s+/g, ' ').trim(), 120) }))));
-  sec.append(list);
-  return sec;
+  // 和「动态」同一种行（CardPanel.timelineRow），只是正文截成一行摘要。
+  return CardPanel.recentSection(t, {
+    md: md,
+    onShowFeed: () => { pa.ui.tab = 'feed'; agentRenderAside(true); },
+  });
 }
 
 function paProfile(t, w) {
-  const kv = paEl('dl', { class: 'pa-kv' });
-  const row = (k, v, mono) => { if (v) kv.append(paEl('dt', { text: k }), paEl('dd', { class: mono ? 'mono' : '', text: v })); };
+  const rows = [];
+  const row = (k, v, mono) => { if (v) rows.push([k, v, !!mono]); };
   row('worker', w ? w.name : t.worker);
   if (w) row('引擎', [w.engine || w.cli, w.provider, w.model_override, w.effort_override].filter(Boolean).join(' · '));
   row('会话', t.session, true);
   row('工作区', t.cwd || (w && w.cwd), true);
   row('项目', t.project);
   row('说明', t.status_reason || t.progress);
-  return paEl('details', { class: 'pa-src' }, paEl('summary', {}, paEl('b', { text: '卡片档案' }), paEl('span', { class: 'pa-ell', text: paClip(t.progress || t.status_reason || t.id, 28) })), kv);
+  return CardPanel.profileSection(t, { rows });
 }
 
 // 条目没绑看板卡（比如一个独立会话在要权限）：右栏只显示这条请求本身。

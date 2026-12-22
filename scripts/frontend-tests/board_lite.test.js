@@ -61,6 +61,7 @@ const ctx = {
   Number,
   Math,
   encodeURIComponent,
+  window: {},
 };
 const names = [
   'boardTaskNeedsDetail', 'boardMergeTaskDetail', 'boardFetchTaskDetail',
@@ -68,7 +69,9 @@ const names = [
 ];
 
 function load() {
-  const body = 'const boardTaskDetailInflight = new Map();\n'
+  const body = fs.readFileSync(path.join(WEB, 'card-panel.js'), 'utf8')
+    + '\nconst CardPanel = window.CardPanel;\n'
+    + 'const boardTaskDetailInflight = new Map();\n'
     + names.map(grabFn).join('\n') + '\nreturn { ' + names.join(', ') + ' };';
   const fn = new Function(...Object.keys(ctx), body);
   return fn(...Object.values(ctx));

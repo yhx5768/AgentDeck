@@ -12,7 +12,7 @@ const { JSDOM } = require('jsdom');
 const WEB = path.resolve(__dirname, '../../web');
 const appSrc = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
 const htmlSrc = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
-const cssSrc = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
+const cssSrc = ['style.css', 'card-panel.css'].map((f) => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\n');
 
 // 按大括号配对原样摘出顶层函数（处理转义、字符串、模板串、注释、正则）。
 function grabFn(name) {

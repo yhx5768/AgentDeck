@@ -3550,9 +3550,14 @@ func (s *Server) serveStatic() http.Handler {
 			http.ServeFileFS(w, r, s.static, "index.html")
 			return
 		}
-		// PWA assets and static resources must load without auth.
+		// PWA assets and static resources must load without auth. The shared
+		// card-panel stylesheet/script are also fetched by the artifact viewer,
+		// which may be opened from a public-capable tab with ?token= and no
+		// cookie; they contain no task metadata.
 		pwaAsset := r.URL.Path == "/manifest.json" ||
 			r.URL.Path == "/sw.js" ||
+			r.URL.Path == "/card-panel.css" ||
+			r.URL.Path == "/card-panel.js" ||
 			strings.HasPrefix(r.URL.Path, "/icons/") ||
 			strings.HasPrefix(r.URL.Path, "/vendor/")
 		if !s.tokenOK(r) && r.URL.Path != "/login.html" && !pwaAsset {

@@ -10,7 +10,7 @@ const { JSDOM } = require('jsdom');
 
 const WEB = path.resolve(__dirname, '../../web');
 const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
-const css = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
+const css = ['style.css', 'card-panel.css'].map((f) => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\n');
 const dom = new JSDOM(html);
 const doc = dom.window.document;
 

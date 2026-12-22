@@ -19,8 +19,10 @@ func TestServeStaticQueryTokenSetsCookie(t *testing.T) {
 	s := &Server{
 		cm: config.NewManager(filepath.Join(dir, "config.yaml"), cfg),
 		static: fstest.MapFS{
-			"index.html": {Data: []byte("<!doctype html><link rel=stylesheet href=/style.css>")},
-			"style.css":  {Data: []byte("body{color:red}")},
+			"index.html":     {Data: []byte("<!doctype html><link rel=stylesheet href=/style.css>")},
+			"style.css":      {Data: []byte("body{color:red}")},
+			"card-panel.css": {Data: []byte(".pa-sp{flex:1}")},
+			"card-panel.js":  {Data: []byte("window.CardPanel={}")},
 		},
 	}
 	w := httptest.NewRecorder()
@@ -39,6 +41,16 @@ func TestServeStaticQueryTokenSetsCookie(t *testing.T) {
 	s.serveStatic().ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("style.css code = %d", w.Code)
+	}
+
+	// Shared card-panel assets are fetched by the artifact viewer without a
+	// cookie (e.g. ?token= opened on a browser that blocks cookies).
+	for _, asset := range []string{"/card-panel.css", "/card-panel.js"} {
+		w = httptest.NewRecorder()
+		s.serveStatic().ServeHTTP(w, httptest.NewRequest(http.MethodGet, asset, nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s code = %d", asset, w.Code)
+		}
 	}
 }
 

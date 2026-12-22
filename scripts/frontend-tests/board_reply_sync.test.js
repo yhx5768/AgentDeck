@@ -42,6 +42,7 @@ const dom = new JSDOM(HTML, { runScripts: 'outside-only', pretendToBeVisual: tru
 const w = dom.window;
 
 w.eval(`
+${fs.readFileSync(path.join(WEB, 'card-panel.js'), 'utf8')}
 const $ = (sel) => document.querySelector(sel);
 const state = { current: { id: 'main-1' }, boardSelectedId: 'T-1' };
 let boardReplyWaits = {};

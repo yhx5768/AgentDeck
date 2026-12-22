@@ -46,6 +46,7 @@ const w = dom.window;
 const doc = w.document;
 
 w.eval(`
+${fs.readFileSync(path.join(WEB, 'card-panel.js'), 'utf8')}
 const $ = (sel) => document.querySelector(sel);
 function boardStatusCallout() { return { cls: '', title: '状态', text: '' }; }
 function boardPaneRow() { const d = document.createElement('div'); return d; }
@@ -68,6 +69,7 @@ ${grabFn('boardArtifactPreviewable')}
 ${grabFn('boardArtifactGroupOf')}
 ${grabFn('boardArtifactGroups')}
 ${grabFn('boardArtifactTimeRange')}
+${grabFn('boardArtifactOpts')}
 ${grabFn('boardArtifactRoundCard')}
 ${grabFn('boardArtifactViewURL')}
 ${grabFn('boardArtifactRawURL')}
@@ -398,7 +400,7 @@ async function main() {
   closePreview();
   w.__mdHTML = null;
 
-  const css = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
+  const css = ['style.css', 'card-panel.css'].map((f) => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\n');
   check('CSS: 宽表滚动容器 overflow-x:auto',
     /\.board-artifact-markdown \.board-artifact-table-wrap\s*\{[^}]*overflow-x:\s*auto/s.test(css));
   check('CSS: th 不换行',

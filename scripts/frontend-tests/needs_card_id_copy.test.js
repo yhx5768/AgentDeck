@@ -11,7 +11,7 @@ const path = require('path');
 const { makeEnv, sampleSessions } = require('./pa_harness');
 
 const WEB = path.resolve(__dirname, '../../web');
-const cssSrc = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
+const cssSrc = ['style.css', 'card-panel.css'].map((f) => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\n');
 
 const J = (x) => JSON.stringify(x);
 let failed = 0;

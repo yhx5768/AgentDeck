@@ -673,7 +673,7 @@ const state = {
   workerCardsSid: null,    // 上面这条 SSE 属于哪个会话
   // 绑定卡片详情页：打开某张卡后整面板切成详情视图，返回/收起时清空。
   // 回复草稿与等待状态放在 state 里，SSE 重绘不会丢正在输入的内容。
-  wcDetail: { sid: '', taskId: '' },
+  wcDetail: { sid: '', taskId: '', tab: 'overview', filter: 'all' },
   // attachments 按 task_id 存回复草稿附件：SSE 重绘/切卡不会把已贴的图挂错卡片。
   wcReply: { taskId: '', draft: '', notice: null, wait: null, freshKey: '', attachments: {} },
   boardEsOpen: false,      // SSE 已收到 ready（断线后由 EventSource 自动重连）
@@ -3128,13 +3128,13 @@ function wcReplyAttachList(taskId) {
 }
 
 function wcOpenDetail(s, taskId) {
-  state.wcDetail = { sid: s && s.id ? s.id : '', taskId: String(taskId || '') };
+  state.wcDetail = { sid: s && s.id ? s.id : '', taskId: String(taskId || ''), tab: 'overview', filter: 'all' };
   wcReplyReset();
   state.wcReply.taskId = String(taskId || '');
 }
 
 function wcCloseDetail() {
-  state.wcDetail = { sid: '', taskId: '' };
+  state.wcDetail = { sid: '', taskId: '', tab: 'overview', filter: 'all' };
   wcReplyReset();
 }
 
@@ -3224,9 +3224,11 @@ function wcHead(s, tasks) {
 }
 
 // 详情页头部：左上角返回按钮 + 「卡片详情」+ 状态胶囊 + 收起按钮。
+// 详情页头部：与看板右栏 / 产物查看壳同一个 .pa-ah 头部（返回 + 状态胶囊 +
+// 卡号 + 复制 + 收起）。
 function wcDetailHead(s, task) {
-  const head = document.createElement('div');
-  head.className = 'wc-head wc-detail-head';
+  const head = document.createElement('header');
+  head.className = 'pa-ah wc-head wc-detail-head';
   const back = document.createElement('button');
   back.type = 'button';
   back.className = 'icon-btn wc-back';
@@ -3239,15 +3241,23 @@ function wcDetailHead(s, task) {
     wcCloseDetail();
     wcRender(s);
   };
-  const title = document.createElement('div');
-  title.className = 'wc-head-title';
-  const text = document.createElement('span');
-  text.textContent = '卡片详情';
-  const status = document.createElement('span');
-  status.className = 'wc-status wc-st-' + wcStatusClass(task.status);
-  status.textContent = task.status || '未知';
-  title.append(text, status);
-  head.append(back, title, wcCollapseButton(s));
+  head.append(back, CardPanel.statusPill(task));
+  const wrap = document.createElement('span');
+  wrap.className = 'pa-id-wrap';
+  const id = document.createElement('span');
+  id.className = 'mono pa-dim pa-ell pa-id';
+  id.textContent = String(task.id || '');
+  wrap.append(id);
+  if (task.id) {
+    const copy = CardPanel.copyButton(String(task.id), '复制');
+    copy.classList.add('pa-id-copy');
+    copy.title = '复制完整卡号：' + task.id;
+    copy.setAttribute('aria-label', '复制完整卡号 ' + task.id);
+    wrap.append(copy);
+  }
+  const sp = document.createElement('span');
+  sp.className = 'pa-sp';
+  head.append(wrap, sp, wcCollapseButton(s));
   return head;
 }
 
@@ -3268,27 +3278,7 @@ function wcEmpty(s, loading) {
   return box;
 }
 
-function wcRow(label, value, mono) {
-  const row = document.createElement('div');
-  row.className = 'wc-row';
-  const key = document.createElement('span');
-  key.className = 'wc-row-key';
-  key.textContent = label;
-  const val = document.createElement('span');
-  val.className = 'wc-row-val' + (mono ? ' mono' : '');
-  val.textContent = value || '—';
-  val.title = value || '';
-  row.append(key, val);
-  return row;
-}
-
 // 窄面板里省掉年份和秒（完整时间放 title）。非标准格式原样返回。
-function wcArtifactTime(value) {
-  const raw = String(value || '').trim();
-  const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);
-  return m ? `${m[2]}-${m[3]} ${m[4]}` : raw;
-}
-
 // 详情里的一条产物：类型徽标 + 标题 + 类型/大小/时间，左边的打开区可点开。
 // kind=url 用产物自己的分享链接；html/file 走 boardArtifactViewURL 换同源视图
 // 地址（跨 origin 的托管链接在新标签里没有登录 cookie，会被 401/CORS 拦掉）。
@@ -3296,150 +3286,12 @@ function wcArtifactTime(value) {
 //   - url 产物本身就是公开分享链接 → 直接复制；
 //   - 托管产物 → 打开看板同一套「创建公开链接」弹窗（可复制/查看期限）；
 //   - legacy 无可分享内容。
-function wcArtifactItem(artifact) {
-  const a = artifact || {};
-  const href = a.legacy ? '' : (a.kind === 'url' ? (a.url || '') : boardArtifactViewURL(a));
-  const item = document.createElement('div');
-  item.className = 'wc-artifact';
-  item.dataset.kind = a.kind || '';
-
-  const open = document.createElement(href ? 'a' : 'span');
-  open.className = 'wc-artifact-open';
-  if (href) {
-    open.href = href;
-    open.target = '_blank';
-    open.rel = 'noopener';
-    open.title = href;
-    open.setAttribute('aria-label', `打开产物：${a.title || a.filename || '未命名产物'}`);
-  }
-  const kind = document.createElement('span');
-  kind.className = 'wc-artifact-kind';
-  kind.textContent = boardArtifactKindLabel(a);
-  const main = document.createElement('span');
-  main.className = 'wc-artifact-main';
-  const title = document.createElement('span');
-  title.className = 'wc-artifact-title';
-  title.textContent = a.title || a.filename || '未命名产物';
-  title.title = title.textContent;
-  const meta = document.createElement('span');
-  meta.className = 'wc-artifact-meta';
-  const bits = [boardArtifactKindLabel(a)];
-  const size = boardArtifactSize(a.size);
-  if (size) bits.push(size);
-  if (a.created_at) bits.push(wcArtifactTime(a.created_at));
-  if (a.legacy) bits.push('未托管路径');
-  meta.textContent = bits.join(' · ');
-  meta.title = [a.filename, a.created_at].filter(Boolean).join(' · ');
-  main.append(title, meta);
-  open.append(kind, main);
-  if (href) {
-    const go = document.createElement('span');
-    go.className = 'wc-artifact-go';
-    go.textContent = '↗';
-    go.setAttribute('aria-hidden', 'true');
-    open.append(go);
-  }
-  item.append(open);
-
-  if (href && !a.legacy) {
-    const share = document.createElement('button');
-    share.type = 'button';
-    share.className = 'wc-artifact-share';
-    if (a.kind === 'url') {
-      share.textContent = '复制链接';
-      share.title = '复制公开分享链接';
-      share.onclick = () => boardCopyShareURL(a.url, share);
-    } else if (a.id) {
-      share.textContent = '分享';
-      share.title = '创建公开分享链接（可设置有效期）';
-      share.onclick = () => boardOpenShareDialog(a);
-    }
-    if (share.textContent) item.append(share);
-  }
-  return item;
-}
-
 // 详情里的「产物」区块：0 个显示「—」，每个产物一条可打开/分享的条目。
-function wcArtifactsSection(task) {
-  const artifacts = Array.isArray(task.artifacts) ? task.artifacts.filter(Boolean) : [];
-  const section = wcDetailSection('产物', artifacts.length);
-  section.classList.add('wc-artifacts');
-  const list = document.createElement('div');
-  list.className = 'wc-artifact-list';
-  if (artifacts.length) {
-    artifacts.forEach((artifact) => list.append(wcArtifactItem(artifact)));
-  } else {
-    const none = document.createElement('div');
-    none.className = 'wc-detail-muted';
-    none.textContent = '—';
-    list.append(none);
-  }
-  section.append(list);
-  return section;
-}
-
 // 详情页的小节标题（可带数量胶囊）。
-function wcDetailSection(title, count) {
-  const section = document.createElement('section');
-  section.className = 'wc-detail-section';
-  const head = document.createElement('div');
-  head.className = 'wc-detail-section-head';
-  const label = document.createElement('span');
-  label.className = 'wc-detail-section-title';
-  label.textContent = title;
-  head.append(label);
-  if (typeof count === 'number') {
-    const pill = document.createElement('span');
-    pill.className = 'wc-detail-count';
-    pill.textContent = String(count);
-    head.append(pill);
-  }
-  section.append(head);
-  return section;
-}
-
-function wcTimelineEvent(event) {
-  const row = document.createElement('div');
-  row.className = 'wc-event'
-    + (event.kind === '用户消息' ? ' wc-event-user' : '')
-    + (boardReplyKind(event.kind) ? ' wc-event-reply' : '');
-  if (boardReplyKind(event.kind) && state.wcReply.freshKey
-    && boardReplyKey(event) === state.wcReply.freshKey) {
-    row.classList.add('wc-event-fresh');
-  }
-  const head = document.createElement('div');
-  head.className = 'wc-event-head';
-  const kind = document.createElement('span');
-  kind.className = 'wc-event-kind';
-  kind.textContent = event.kind || '事件';
-  const at = document.createElement('span');
-  at.className = 'wc-event-at';
-  at.textContent = event.at || '';
-  head.append(kind, at);
-  const text = document.createElement('div');
-  text.className = 'board-drawer-event-text md wc-event-text';
-  text.innerHTML = md(event.text || '', { artifacts: false });
-  row.append(head, text);
-  return row;
-}
-
 // 任务流：看板任务的 timeline 已按最新在前返回，窄面板里逐条铺开、随面板滚动。
-function wcTimelineSection(task) {
-  const events = boardTaskEvents(task);
-  const section = wcDetailSection('任务流', events.length);
-  section.classList.add('wc-timeline');
-  if (!events.length) {
-    const none = document.createElement('div');
-    none.className = 'wc-detail-muted';
-    none.textContent = '—';
-    section.append(none);
-    return section;
-  }
-  events.forEach((event) => section.append(wcTimelineEvent(event)));
-  return section;
-}
-
 // 主 Agent 轮次结束、服务端把最终回复写回卡片后，提示「已回复」并高亮新回复。
+// 主 Agent 轮次结束、服务端把最终回复写回卡片后，提示「已回复」、切到「动态」
+// 并高亮新回复（与看板右栏同一行为）。
 function wcReplySync(task) {
   const wait = state.wcReply.wait;
   state.wcReply.freshKey = '';
@@ -3454,6 +3306,8 @@ function wcReplySync(task) {
     text: '已回复 · 最新回复见下方任务流',
     kind: 'ok',
   };
+  state.wcDetail.tab = 'feed';
+  state.wcDetail.filter = 'all';
 }
 
 function wcDetailSetNotice(text, kind) {
@@ -3464,61 +3318,131 @@ function wcDetailSetNotice(text, kind) {
 }
 
 // 完整卡片详情：状态提示 + 基础信息 + 标签 + 产物 + 任务流。
-function wcTaskDetail(task) {
+// 卡片绑定的 worker 会话（只用于展示会话名 / 引擎 / 状态）。
+function wcWorkerOfTask(task) {
+  if (!task) return null;
+  const list = Array.isArray(state.sessions) ? state.sessions : [];
+  const sid = String(task.session || '').trim();
+  if (sid) {
+    const hit = list.find((x) => x && x.id === sid);
+    if (hit) return hit;
+  }
+  const addr = String(task.worker || '').trim().toLowerCase();
+  if (!addr) return null;
+  return list.find((x) => x && !x.main_agent && !x.archived
+    && [x.peer_name, x.name].some((n) => n && String(n).trim().toLowerCase() === addr)) || null;
+}
+
+function wcWorkerStateText(w) {
+  const st = (w && w.status) || {};
+  if (st.running) return '运行中';
+  if (st.queued > 0) return '排队中';
+  if (st.last_error && st.last_error !== 'interrupted') return '出错';
+  return '空闲';
+}
+
+// 完整卡片详情：与看板右栏 / 产物查看壳共用 CardPanel 的区块渲染（状态说明、
+// 产物轮次、最近动态、卡片档案、动态时间线），这里只接 worker 侧的数据与交互。
+function wcTaskDetail(s, task) {
   wcReplySync(task);
-  const body = document.createElement('div');
-  body.className = 'wc-detail-body';
+  const tab = state.wcDetail.tab === 'feed' ? 'feed' : 'overview';
+  const frag = document.createDocumentFragment();
+  const tabs = document.createElement('div');
+  tabs.className = 'pa-ctabs wc-detail-tabs';
+  tabs.setAttribute('role', 'tablist');
+  const mkTab = (value, label, count) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', tab === value ? 'true' : 'false');
+    if (tab === value) btn.classList.add('on');
+    btn.textContent = label;
+    if (count != null) {
+      const em = document.createElement('em');
+      em.textContent = String(count);
+      btn.append(em);
+    }
+    btn.onclick = () => {
+      state.wcDetail.tab = value;
+      wcRender(s);
+    };
+    return btn;
+  };
+  const pending = !!(task && task.timeline_omitted && !Array.isArray(task.timeline));
+  tabs.append(mkTab('overview', '概览'), mkTab('feed', '动态', pending ? '…' : CardPanel.taskEvents(task).length));
+  frag.append(tabs);
 
-  const title = document.createElement('div');
-  title.className = 'wc-detail-title';
-  title.textContent = task.full_title || task.title || '（无标题）';
-  title.title = title.textContent;
-
-  const info = boardStatusCallout(task);
-  const callout = document.createElement('div');
-  callout.className = 'board-callout wc-detail-callout ' + info.cls;
-  const calloutTitle = document.createElement('div');
-  calloutTitle.className = 'board-callout-title';
-  calloutTitle.textContent = info.title;
-  const calloutText = document.createElement('div');
-  calloutText.className = 'board-callout-text';
-  calloutText.textContent = info.text || '—';
-  callout.append(calloutTitle, calloutText);
-
-  const meta = wcDetailSection('基础信息');
-  meta.append(
-    wcRow('任务 ID', task.id, true),
-    wcRow('状态', task.status),
-    wcRow('进度', task.progress),
-    wcRow('最近事件', task.last_event),
-    wcRow('更新时间', task.updated_at),
-  );
-  if (task.project) meta.append(wcRow('项目', task.project));
-  if (task.worker) meta.append(wcRow('执行主体', task.worker));
-  if (task.session) meta.append(wcRow('会话', task.session, true));
-
-  const tagsSection = wcDetailSection('标签');
-  const tags = Array.isArray(task.tags) ? task.tags.filter(Boolean) : [];
-  if (tags.length) {
-    const tagRow = document.createElement('div');
-    tagRow.className = 'wc-tag-row';
-    tags.forEach((tag) => {
-      const chip = document.createElement('span');
-      chip.className = 'board-tag';
-      chip.textContent = tag;
-      tagRow.append(chip);
+  if (tab === 'feed') {
+    const filters = document.createElement('div');
+    filters.className = 'board-drawer-filters';
+    const timeline = document.createElement('div');
+    timeline.className = 'board-drawer-timeline';
+    CardPanel.renderTimeline(task, {
+      timeline, filters,
+      filter: state.wcDetail.filter || 'all',
+      onFilter: (key) => { state.wcDetail.filter = key; wcRender(s); },
+      md: md,
+      freshKey: state.wcReply.freshKey || '',
     });
-    tagsSection.append(tagRow);
-  } else {
-    const none = document.createElement('div');
-    none.className = 'wc-detail-muted';
-    none.textContent = '—';
-    tagsSection.append(none);
+    frag.append(filters, timeline);
+    return frag;
   }
 
-  body.append(title, callout, meta, tagsSection,
-    wcArtifactsSection(task), wcTimelineSection(task));
-  return body;
+  const w = wcWorkerOfTask(task);
+  const overview = document.createElement('div');
+  overview.className = 'wc-detail-overview';
+  const provNodes = [];
+  if (w) {
+    provNodes.push(CardPanel.el('b', '', w.name || w.peer_name || w.id));
+    provNodes.push(CardPanel.el('span', '', wcWorkerStateText(w)));
+  }
+  overview.append(CardPanel.titleBlock(task, {
+    providerNodes: w ? provNodes : null,
+    updatedText: task.updated_at ? '更新于 ' + task.updated_at : '',
+  }));
+  overview.append(CardPanel.calloutNode(task));
+  const tags = CardPanel.tagsRow(task);
+  if (tags) overview.append(tags);
+  if (task.artifacts_omitted && !Array.isArray(task.artifacts)) {
+    const sec = document.createElement('section');
+    sec.className = 'pa-sec';
+    const h3 = document.createElement('h3');
+    h3.textContent = '产物';
+    const none = document.createElement('p');
+    none.className = 'pa-none';
+    none.textContent = '读取产物…';
+    sec.append(h3, none);
+    overview.append(sec);
+  } else {
+    overview.append(CardPanel.artifactsSection(task, {
+      artifactOpts: {
+        copyButton: (text, label) => boardCopyButton(text, label),
+        preview: typeof boardOpenArtifactPreview === 'function' ? boardOpenArtifactPreview : undefined,
+        share: typeof boardOpenShareDialog === 'function' ? boardOpenShareDialog : undefined,
+      },
+    }));
+  }
+  const recent = CardPanel.recentSection(task, {
+    md: md,
+    freshKey: state.wcReply.freshKey || '',
+    onShowFeed: () => { state.wcDetail.tab = 'feed'; wcRender(s); },
+  });
+  if (recent) overview.append(recent);
+  const rows = [];
+  const row = (k, v, mono) => { if (v) rows.push([k, v, !!mono]); };
+  row('任务 ID', task.id, true);
+  row('worker', w ? (w.name || w.peer_name || w.id) : task.worker);
+  if (w) row('引擎', [w.engine || w.cli, w.provider, w.model_override, w.effort_override].filter(Boolean).join(' · '));
+  row('会话', task.session, true);
+  row('工作区', task.cwd || (w && w.cwd), true);
+  row('项目', task.project);
+  row('状态', task.status);
+  row('更新时间', task.updated_at);
+  row('最近事件', task.last_event);
+  row('说明', task.status_reason || task.progress);
+  overview.append(CardPanel.profileSection(task, { rows }));
+  frag.append(overview);
+  return frag;
 }
 
 // 发送到主 Agent 会话：带 board_task_id（服务端只允许主 Agent 会话携带），
@@ -3713,7 +3637,7 @@ async function wcAcceptTask(s, task, btn) {
 // 即使当前停在 worker 会话也不直接写卡片或发给 worker。
 function wcDetailFooter(s, task) {
   const footer = document.createElement('div');
-  footer.className = 'wc-detail-footer';
+  footer.className = 'pa-acmp wc-detail-footer';
   const main = wcMainAgentSession();
   const canReply = !!main;
   const taskId = task.id || '';
@@ -3896,8 +3820,8 @@ function wcRender(s) {
       ? tasks.find((task) => String(task.id || '') === detailId) : null;
     if (detailTask) {
       const body = document.createElement('div');
-      body.className = 'wc-body wc-detail-scroll';
-      body.append(wcTaskDetail(detailTask));
+      body.className = 'wc-body pa-ab wc-detail-body';
+      body.append(wcTaskDetail(s, detailTask));
       panel.append(wcDetailHead(s, detailTask), body, wcDetailFooter(s, detailTask));
       if (typeof boardTaskNeedsDetail === 'function' && boardTaskNeedsDetail(detailTask)
         && typeof boardFetchTaskDetail === 'function') {
@@ -4260,13 +4184,7 @@ function boardApplySnapshotData(data) {
 }
 
 function boardTaskEvents(task) {
-  // lite 快照的卡还没取时间线：返回空数组，别拿 progress 伪造一条「最近进度」
-  if (task && task.timeline_omitted && !Array.isArray(task.timeline)) return [];
-  let events = Array.isArray(task.timeline) ? task.timeline.slice() : [];
-  if (!events.length && task.progress) {
-    events = [{ at: task.updated_at || '', kind: '最近进度', text: task.progress }];
-  }
-  return events;
+  return CardPanel.taskEvents(task);
 }
 
 function boardTaskAge(events) {
@@ -4282,17 +4200,7 @@ function boardTaskAge(events) {
 }
 
 function boardStatusCallout(task) {
-  const status = task.status || '';
-  const map = {
-    '待人工': { cls: 'warn', title: '需要你处理', fallback: '等待用户拍板、补信息或提供权限。' },
-    '待验收': { cls: 'warn', title: '等待你验收', fallback: '确认无误后可将任务置为已完成。' },
-    '进行中': { cls: 'info', title: '正在执行', fallback: 'worker 执行中。' },
-    '已完成': { cls: 'ok', title: '已完成', fallback: '任务已完成。' },
-    '已取消': { cls: 'muted', title: '已取消', fallback: '任务已取消。' },
-    '新建': { cls: 'info', title: '待开始', fallback: '任务尚未派工。' },
-  };
-  const info = map[status] || { cls: 'info', title: status || '任务', fallback: '' };
-  return { ...info, text: task.status_reason || task.progress || info.fallback };
+  return CardPanel.statusCallout(task);
 }
 
 function boardRenderOverview(task) {
@@ -4406,116 +4314,43 @@ function boardMuted(text) {
 // ---------- 看板产物（多产物 + HTML 预览） ----------
 
 function boardArtifactSize(size) {
-  const n = Number(size) || 0;
-  if (n <= 0) return '';
-  if (n < 1024) return n + ' B';
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
-  return (n / 1024 / 1024).toFixed(1).replace(/\.0$/, '') + ' MB';
+  return CardPanel.artifactSize(size);
 }
 
 function boardArtifactKindLabel(artifact) {
-  const map = { html: 'HTML', markdown: 'Markdown', url: '链接', file: '文件' };
-  return map[artifact && artifact.kind] || '文件';
+  return CardPanel.artifactKindLabel(artifact);
 }
 
 function boardArtifactPreviewable(artifact) {
-  return !!(artifact && !artifact.legacy && artifact.url
-    && (artifact.kind === 'html' || artifact.kind === 'markdown'));
+  return CardPanel.artifactPreviewable(artifact);
 }
 
 // 产物按轮次分组：服务端下发 round（显式轮次）或 round_source=inferred +
 // round_batch（旧产物按发布时间聚类）。前端只负责排序/取标题，不猜服务端
 // 已经给出的 round；推断出来的旧产物一律不写成「第 N 轮」。
 function boardArtifactGroupOf(artifact) {
-  const round = Number(artifact && artifact.round);
-  if (Number.isFinite(round) && round > 0) {
-    const n = Math.floor(round);
-    return { rank: 0, key: 'round:' + n, round: n, batch: 0 };
-  }
-  const batch = Number(artifact && artifact.round_batch);
-  if (artifact && artifact.round_source === 'inferred'
-    && Number.isFinite(batch) && batch > 0) {
-    return { rank: 1, key: 'inferred:' + Math.floor(batch), round: 0, batch: Math.floor(batch) };
-  }
-  return { rank: 2, key: 'history', round: 0, batch: 0 };
+  return CardPanel.artifactGroupOf(artifact);
 }
 
 function boardArtifactGroups(artifacts) {
-  const groups = new Map();
-  (Array.isArray(artifacts) ? artifacts : []).forEach((artifact, index) => {
-    const meta = boardArtifactGroupOf(artifact);
-    let group = groups.get(meta.key);
-    if (!group) {
-      group = Object.assign({}, meta, { items: [] });
-      groups.set(meta.key, group);
-    }
-    group.items.push({ artifact, index });
-  });
-  const list = [...groups.values()];
-  list.sort((a, b) => {
-    if (a.rank !== b.rank) return a.rank - b.rank;
-    if (a.rank === 0) return b.round - a.round; // 最新一轮置顶
-    if (a.rank === 1) return a.batch - b.batch; // 1 = 最近的旧批次
-    return 0;
-  });
-  list.forEach((group) => {
-    if (group.rank === 0) group.title = '第 ' + group.round + ' 轮';
-    else if (group.rank === 1) group.title = '较早产物';
-    else group.title = '历史产物';
-  });
-  return list;
+  return CardPanel.artifactGroups(artifacts);
 }
 
 function boardArtifactTimeRange(items) {
-  const stamps = items
-    .map((item) => String((item.artifact && item.artifact.created_at) || '').trim())
-    .filter(Boolean)
-    .sort();
-  if (!stamps.length) return '';
-  const first = stamps[0];
-  const last = stamps[stamps.length - 1];
-  const compact = (value) => {
-    const m = value.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);
-    return m ? { day: m[2] + '-' + m[3], time: m[4] } : null;
+  return CardPanel.artifactTimeRange(items);
+}
+
+function boardArtifactOpts() {
+  return {
+    copyButton: typeof boardCopyButton === 'function'
+      ? (text, label) => boardCopyButton(text, label) : undefined,
+    preview: typeof boardOpenArtifactPreview === 'function' ? boardOpenArtifactPreview : undefined,
+    share: typeof boardOpenShareDialog === 'function' ? boardOpenShareDialog : undefined,
   };
-  const a = compact(first);
-  const b = compact(last);
-  if (!a || !b) return first === last ? first : first + ' – ' + last;
-  if (first === last) return a.day + ' ' + a.time;
-  if (a.day === b.day) return a.day + ' ' + a.time + '–' + b.time;
-  return a.day + ' ' + a.time + ' – ' + b.day + ' ' + b.time;
 }
 
 function boardArtifactRoundCard(group, latest) {
-  const section = document.createElement('section');
-  section.className = 'board-artifact-round' + (latest ? ' board-artifact-round-latest' : '');
-  section.dataset.roundKey = group.key;
-  section.dataset.roundTitle = group.title;
-
-  const head = document.createElement('div');
-  head.className = 'board-artifact-round-head';
-  const title = document.createElement('div');
-  title.className = 'board-artifact-round-title';
-  title.textContent = group.title;
-  head.append(title);
-  if (latest) {
-    const tag = document.createElement('span');
-    tag.className = 'board-artifact-round-latest-tag';
-    tag.textContent = '最新';
-    head.append(tag);
-  }
-  const meta = document.createElement('div');
-  meta.className = 'board-artifact-round-meta';
-  const bits = [];
-  const range = boardArtifactTimeRange(group.items);
-  if (range) bits.push(range);
-  bits.push(group.items.length + ' 个产物');
-  meta.textContent = bits.join(' · ');
-  head.append(meta);
-  section.append(head);
-
-  group.items.forEach((item) => section.append(boardArtifactItem(null, item.artifact)));
-  return section;
+  return CardPanel.artifactRoundCard(group, latest, boardArtifactOpts());
 }
 
 // 托管产物由 AgentDeck 进程自己服务，但服务端下发的 artifact.url 是按
@@ -4526,132 +4361,21 @@ function boardArtifactRoundCard(group, latest) {
 // 掉 origin、保留 path+query（反向代理的子路径前缀不能丢）；kind=url 是外部
 // 链接、legacy 没有 URL，一律保持原样。
 function boardArtifactViewURL(artifact) {
-  if (!artifact || !artifact.url) return '';
-  if (artifact.legacy || artifact.kind === 'url' || !artifact.id) return artifact.url;
-  let parsed;
-  try {
-    parsed = new URL(artifact.url, location.href);
-  } catch (_) {
-    return artifact.url;
-  }
-  if (!location.origin || parsed.origin === location.origin) return artifact.url;
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return artifact.url;
-  // 只改写本服务的产物路由；其余地址是原样存储的，换 origin 可能指到别的站。
-  if (parsed.pathname.indexOf('/api/agent-board/artifacts/') < 0) return artifact.url;
-  return location.origin + parsed.pathname + parsed.search;
+  return CardPanel.artifactViewURL(artifact);
 }
 
 // 原始字节旁路：预览 iframe / markdown fetch 必须拿字节，不能拿浏览器文档
 // 请求的包装页；服务端对顶层导航才返回 viewer，这里显式加 ?raw=1 兜底。
 function boardArtifactRawURL(artifact) {
-  const view = boardArtifactViewURL(artifact);
-  if (!view) return '';
-  return view + (view.includes('?') ? '&' : '?') + 'raw=1';
+  return CardPanel.artifactRawURL(artifact);
 }
 
 function boardArtifactAction(label, href, download) {
-  const a = document.createElement('a');
-  a.className = 'board-artifact-action';
-  a.href = download ? href + (href.includes('?') ? '&' : '?') + 'download=1' : href;
-  a.textContent = label;
-  if (download) {
-    a.setAttribute('download', '');
-  } else {
-    a.target = '_blank';
-    a.rel = 'noopener';
-  }
-  return a;
+  return CardPanel.artifactAction(label, href, download);
 }
 
 function boardArtifactItem(task, artifact) {
-  const item = document.createElement('div');
-  item.className = 'board-artifact' + (artifact.legacy ? ' board-artifact-legacy' : '');
-  if (artifact.id) item.dataset.artifactId = artifact.id;
-
-  const icon = document.createElement('span');
-  icon.className = 'board-artifact-icon';
-  icon.textContent = artifact.kind === 'html' ? 'H' : artifact.kind === 'markdown' ? 'M'
-    : artifact.kind === 'url' ? '链' : '文';
-
-  const main = document.createElement('div');
-  main.className = 'board-artifact-main';
-  const head = document.createElement('div');
-  head.className = 'board-artifact-head';
-  const title = document.createElement('div');
-  title.className = 'board-artifact-title';
-  title.textContent = artifact.title || artifact.filename || '未命名产物';
-  title.title = title.textContent;
-  const badge = document.createElement('span');
-  badge.className = 'board-artifact-badge';
-  badge.textContent = boardArtifactKindLabel(artifact);
-  head.append(title, badge);
-
-  const meta = document.createElement('div');
-  meta.className = 'board-artifact-meta';
-  const bits = [];
-  if (artifact.filename) bits.push(artifact.filename);
-  const size = boardArtifactSize(artifact.size);
-  if (size) bits.push(size);
-  if (artifact.source_session) bits.push('来源 ' + artifact.source_session);
-  if (artifact.created_at) bits.push(artifact.created_at);
-  meta.textContent = bits.join(' · ');
-  meta.title = meta.textContent;
-  main.append(head, meta);
-
-  if (artifact.legacy) {
-    const note = document.createElement('div');
-    note.className = 'board-artifact-note';
-    note.textContent = '旧 report_file 路径（未托管）';
-    main.append(note);
-  } else if (artifact.url_local_only) {
-    const note = document.createElement('div');
-    note.className = 'board-artifact-note board-artifact-note-warn';
-    note.textContent = '⚠ 仅本机/局域网可达（未配置 public_base_url）';
-    main.append(note);
-  }
-
-  item.append(icon, main);
-
-  const actions = document.createElement('div');
-  actions.className = 'board-artifact-actions';
-  if (artifact.legacy) {
-    if (artifact.storage_path) actions.append(boardCopyButton(artifact.storage_path, '复制路径'));
-  } else if (artifact.kind === 'url') {
-    if (artifact.url) {
-      actions.append(boardArtifactAction('打开', artifact.url));
-      actions.append(boardCopyButton(artifact.url, '复制链接'));
-    }
-  } else if (artifact.url) {
-    const viewURL = boardArtifactViewURL(artifact);
-    actions.append(boardArtifactAction('打开', viewURL));
-    if (boardArtifactPreviewable(artifact)) {
-      const preview = document.createElement('button');
-      preview.type = 'button';
-      preview.className = 'board-artifact-action';
-      preview.textContent = '预览';
-      preview.onclick = (e) => {
-        e.stopPropagation();
-        boardOpenArtifactPreview(artifact);
-      };
-      actions.append(preview);
-    }
-    actions.append(boardArtifactAction('下载', viewURL, true));
-    // 复制的是对外可分享的规范地址（public_base_url），不是本窗口的同源视图地址。
-    actions.append(boardCopyButton(artifact.url, '复制链接'));
-  }
-  if (!artifact.legacy && artifact.id) {
-    const share = document.createElement('button');
-    share.type = 'button';
-    share.className = 'board-artifact-action board-artifact-share';
-    share.textContent = '分享';
-    share.onclick = (e) => {
-      e.stopPropagation();
-      boardOpenShareDialog(artifact);
-    };
-    actions.append(share);
-  }
-  if (actions.children.length) main.append(actions);
-  return item;
+  return CardPanel.artifactItem(task, artifact, boardArtifactOpts());
 }
 
 let boardPreviewArtifact = null;
@@ -5344,96 +5068,30 @@ async function boardRenewShare(share, button) {
 }
 
 function boardEventAvatar(kind) {
-  const map = {
-    '用户消息': ['你', 'ev-user'],
-    '主 Agent 回复': ['主', 'ev-agent'],
-    'worker 回复': ['工', 'ev-report'],
-    '最近回报': ['报', 'ev-report'],
-    '路由事件': ['路', 'ev-route'],
-    '建卡': ['建', 'ev-create'],
-    '原始任务': ['原', 'ev-create'],
-    'A2A 发': ['发', 'ev-agent'],
-    'A2A 收': ['收', 'ev-user'],
-    '最近进度': ['进', 'ev-report'],
-  };
-  const [label, cls] = map[kind] || ['事', 'ev-other'];
-  const avatar = document.createElement('span');
-  avatar.className = 'board-drawer-event-avatar ' + cls;
-  avatar.setAttribute('aria-hidden', 'true');
-  avatar.textContent = label;
-  return avatar;
+  return CardPanel.eventAvatar(kind);
 }
 
 // 时间线的一行：看板抽屉和 Personal Agent 右栏共用同一份渲染，样式 / markdown 行为一致。
+// 时间线的一行：看板抽屉、Personal Agent 右栏、worker 卡片详情、产物查看壳
+// 共用 CardPanel.timelineRow，样式 / markdown 行为一致。
 function boardTimelineRow(event) {
-  const isUser = event.kind === '用户消息';
-  const row = document.createElement('div');
-  row.className = 'board-drawer-event' + (isUser ? ' board-event-user' : '');
-  row.dataset.kind = event.kind || '事件';
-  if (boardReplyKind(event.kind)) row.dataset.replyKey = boardReplyKey(event);
-  const at = document.createElement('span');
-  at.className = 'board-drawer-event-at';
-  at.textContent = event.at || '';
-  const kind = document.createElement('span');
-  kind.className = 'board-drawer-event-kind' + (isUser ? ' kind-user' : '');
-  kind.textContent = event.kind || '事件';
-  const text = document.createElement('div');
-  text.className = 'board-drawer-event-text md';
-  text.innerHTML = md(event.text || '', { artifacts: false });
-  row.append(boardEventAvatar(event.kind), at, kind, text);
-  return row;
+  return CardPanel.timelineRow(event, { md: md });
 }
 
 // opts 缺省时画抽屉里的时间线；Personal Agent 右栏传自己的容器和筛选状态，其余完全一样。
+// opts 缺省时画抽屉里的时间线；Personal Agent 右栏 / worker 卡片详情传自己的
+// 容器和筛选状态，其余完全一样（渲染实现见 CardPanel.renderTimeline）。
 function boardRenderTimeline(task, opts) {
-  const o = opts || {};
-  const timeline = o.timeline || $('#board-drawer-timeline');
-  const filters = o.filters || $('#board-drawer-filters');
-  if (!timeline || !filters) return;
-  const pendingDetail = !!(task && task.timeline_omitted && !Array.isArray(task.timeline));
-  const events = pendingDetail ? [] : boardTaskEvents(task);
-  const count = o.timeline ? null : $('#board-drawer-timeline-count');
-  if (count) count.textContent = pendingDetail ? '…' : String(events.length);
-  const current = o.filter != null ? o.filter : boardTimelineFilter;
-  if (pendingDetail) {
-    filters.innerHTML = '';
-    timeline.innerHTML = '';
-    timeline.append(boardMuted('读取时间线…'));
-    return;
+  const o = Object.assign({}, opts || {});
+  if (!o.timeline) {
+    o.timeline = $('#board-drawer-timeline');
+    o.filters = $('#board-drawer-filters');
+    o.count = $('#board-drawer-timeline-count');
   }
-  if (!events.length) {
-    filters.innerHTML = '';
-    timeline.innerHTML = '';
-    timeline.append(boardMuted('暂无时间线'));
-    return;
-  }
-  const order = ['主 Agent 回复', 'worker 回复', '用户消息', 'A2A 发', 'A2A 收', '最近回报', '路由事件', '原始任务', '建卡', '最近进度'];
-  const present = order.filter((kind) => events.some((e) => e.kind === kind));
-  const extra = events.map((e) => e.kind).filter((k) => k && !order.includes(k));
-  const kinds = present.concat([...new Set(extra)]);
-  filters.innerHTML = '';
-  const all = { key: 'all', label: '全部', count: events.length };
-  const entries = [all].concat(kinds.map((kind) => ({
-    key: kind, label: kind, count: events.filter((e) => e.kind === kind).length,
-  })));
-  entries.forEach((entry) => {
-    const chip = document.createElement('button');
-    chip.type = 'button';
-    chip.className = 'board-filter-chip' + (current === entry.key ? ' active' : '');
-    chip.textContent = `${entry.label} ${entry.count}`;
-    chip.onclick = () => {
-      if (o.onFilter) { o.onFilter(entry.key); return; }
-      boardTimelineFilter = entry.key;
-      boardRenderTimeline(task);
-    };
-    filters.append(chip);
-  });
-
-  timeline.innerHTML = '';
-  events.forEach((event) => {
-    if (current !== 'all' && event.kind !== current) return;
-    timeline.append(boardTimelineRow(event));
-  });
+  if (o.filter == null) o.filter = boardTimelineFilter;
+  if (!o.onFilter) o.onFilter = (key) => { boardTimelineFilter = key; boardRenderTimeline(task); };
+  if (!o.md) o.md = md;
+  return CardPanel.renderTimeline(task, o);
 }
 
 function boardRenderLinks(task) {
@@ -5942,7 +5600,7 @@ function boardMsgBubble(box, ts, info, images, opts) {
 // 看板「回复」类事件：主 Agent 回合的自动回写，以及直投 worker 回合的回写。
 // 「已回复 / 回复中」判定、时间线高亮、统计都按同一集合处理。
 function boardReplyKind(kind) {
-  return kind === '主 Agent 回复' || kind === 'worker 回复';
+  return CardPanel.isReplyKind(kind);
 }
 
 function boardReplyEvents(task) {
@@ -5950,13 +5608,7 @@ function boardReplyEvents(task) {
 }
 
 function boardReplyKey(event) {
-  if (!event) return '';
-  // 自动回写带 turn_id（服务端写入），手动评论退回 at+正文。用「发送前已有
-  // key 集合 → 刷新后出现新 key」判定本轮回复，不依赖时间线排序，也不依赖
-  // 客户端与服务端时钟一致。
-  const data = event.data;
-  if (data && data.turn_id) return 'turn:' + data.turn_id;
-  return `sig:${event.at || ''} ${event.text || ''}`;
+  return CardPanel.replyKey(event);
 }
 
 function boardReplyKeys(task) {
@@ -6058,56 +5710,9 @@ function boardComposerSync(task) {
 // 达（比"点开菜单再选"少一步），也避免勾选框只显示开关、不显示收件人的问题。
 // worker 不可用时那段置灰并写原因；选择按卡保持、换卡复位。
 function boardRecipientRow(task, direct, onChange, opts) {
-  const o = opts || {};
-  const worker = boardTaskWorker(task);
-  const useDirect = !!(direct && worker);
-  const mainName = o.mainName || '主 Agent';
-
-  const row = document.createElement('div');
-  row.className = 'board-recipient';
-  row.setAttribute('role', 'radiogroup');
-  row.setAttribute('aria-label', '发往');
-
-  const lead = document.createElement('span');
-  lead.className = 'br-lead';
-  lead.textContent = '发往';
-  const seg = document.createElement('div');
-  seg.className = 'br-seg';
-
-  const choice = (active, disabled, title, value, cls, ...kids) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'br-choice' + (active ? ' on' : '') + (cls ? ' ' + cls : '');
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', active ? 'true' : 'false');
-    b.disabled = !!disabled;
-    b.title = title;
-    b.append(...kids);
-    b.onclick = (ev) => {
-      ev.stopPropagation();
-      if (!disabled && value !== useDirect) onChange(value);
-    };
-    return b;
-  };
-
-  const mainBtn = choice(!useDirect, false,
-    `发给主 Agent「${mainName}」：协调 / 决策，自动派工、结单与状态流转`,
-    false, '', document.createTextNode('主 Agent'));
-
-  const workerDot = document.createElement('span');
-  workerDot.className = 'br-dot' + (worker ? ' ok' : '');
-  const workerText = document.createElement('span');
-  workerText.className = 'br-worker-name';
-  workerText.textContent = worker ? boardWorkerName(worker) : '直接问 worker';
-  const workerBtn = choice(useDirect, !worker,
-    worker
-      ? `直接发给 worker「${boardWorkerName(worker)}」，不经过主 Agent；失败会自动转交主 Agent`
-      : '该卡没有可用的 worker 会话（未派工、已归档或不存在）',
-    true, 'direct', workerDot, workerText);
-
-  seg.append(mainBtn, workerBtn);
-  row.append(lead, seg);
-  return row;
+  const o = Object.assign({}, opts || {});
+  o.worker = boardTaskWorker(task);
+  return CardPanel.recipientRow(task, direct, onChange, o);
 }
 
 // 渲染/更新抽屉输入框上方的收件人切换，并切换输入框占位文案。卡只绑定一个
@@ -11475,39 +11080,7 @@ function renderAttachedThumbs() {
 // paRenderComposer 的 #pa-cnote）和 worker 卡片详情回复框（#wc-reply-input）
 // 用同一套 DOM 与 .pa-c* 样式，避免两套视觉。这里只建结构，行为由调用方绑定。
 function noteComposerBox(opts) {
-  const o = opts || {};
-  const box = document.createElement('div');
-  box.className = 'pa-cbox';
-
-  const attach = document.createElement('button');
-  attach.type = 'button';
-  attach.className = 'pa-cattach';
-  attach.title = '添加图片或文件（可粘贴/拖拽）';
-  attach.setAttribute('aria-label', '添加图片或文件');
-  if (o.attachId) attach.id = o.attachId;
-  attach.disabled = !!o.disabled;
-  attach.innerHTML = o.attachIcon || '<i data-lucide="plus"></i>';
-
-  const input = document.createElement('textarea');
-  input.rows = 1;
-  input.className = 'pa-cnote';
-  if (o.inputId) input.id = o.inputId;
-  input.placeholder = o.placeholder || '';
-  input.value = o.value || '';
-  input.disabled = !!o.disabled;
-  input.setAttribute('aria-label', o.ariaLabel || '给主 Agent 留言');
-
-  const send = document.createElement('button');
-  send.type = 'button';
-  send.className = 'pa-csend';
-  if (o.sendId) send.id = o.sendId;
-  send.textContent = o.sendLabel || '发送';
-  if (o.sendTitle) send.title = o.sendTitle;
-  send.disabled = !!o.disabled || !!o.sendDisabled;
-  if (o.onSend) send.onclick = o.onSend;
-
-  box.append(attach, input, send);
-  return { box, attach, input, send };
+  return CardPanel.composerBox(opts);
 }
 
 // Is a turn currently running for the open session? Derived from the session

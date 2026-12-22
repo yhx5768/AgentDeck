@@ -688,6 +688,8 @@ func TestArtifactViewerBoundCardPanelAuthenticatedOnly(t *testing.T) {
 		`id="avc-recipient"`,
 		`id="avc-open-board"`,
 		`href="../../../?view=board&amp;task=T-1"`,
+		`href="/card-panel.css"`,
+		`src="/card-panel.js"`,
 		`产物托管`,
 	} {
 		if !strings.Contains(body, want) {
@@ -703,6 +705,7 @@ func TestArtifactViewerBoundCardPanelAuthenticatedOnly(t *testing.T) {
 		"board_task_id",
 		"来自产物查看页",
 		"av-card-open",
+		"window.CardPanel",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("authenticated viewer script missing %q", want)
@@ -727,6 +730,7 @@ func TestArtifactViewerBoundCardPanelAuthenticatedOnly(t *testing.T) {
 	for _, forbidden := range []string{
 		"avc-timeline", "avc-input", "avc-send", "/api/agent-board/tasks/",
 		"/api/sessions?lite=1", "来自产物查看页", "T-1", "产物托管", "view=board",
+		"card-panel.css", "card-panel.js",
 	} {
 		if strings.Contains(publicBody, forbidden) {
 			t.Fatalf("public share viewer leaked %q", forbidden)

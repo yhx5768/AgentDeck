@@ -246,24 +246,39 @@ var artifactViewerTemplate = template.Must(template.New("artifact-viewer").Parse
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow, noarchive">
 <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+{{if not .Public}}<link rel="stylesheet" href="/card-panel.css">{{end}}
 <title>{{.Title}} · AgentDeck</title>
 <style>
 :root {
-  --bg: #ffffff; --bg2: #f6f7f9; --fg: #1f2328; --dim: #68717c;
-  --border: #d8dee4; --accent: #2f6feb; --accent-dim: rgba(47, 111, 235, .10);
-  --green: #1a7f37; --red: #cf222e; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+  --bg: #ffffff; --bg2: #f6f8fa; --bg3: #eaeef2; --fg: #1f2328; --dim: #656d76;
+  --border: #d0d7de; --accent: #0969da; --accent-dim: rgba(9, 105, 218, .15);
+  --green: #1a7f37; --red: #cf222e; --orange: #9a6700; --todo: #db6d28;
+  --thinking: #8250df; --dot-off: #c2c8d0; --code-bg: #f6f8fa;
+  --danger-bg: rgba(207, 34, 46, .08); --warning-fg: #9a6700;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-mono: "SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei", monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --sp-1: 4px; --sp-2: 6px; --sp-3: 8px; --sp-4: 12px; --sp-5: 16px; --sp-6: 20px; --sp-7: 24px; --sp-8: 32px;
+  --r-sm: 4px; --r-md: 6px; --r-lg: 8px; --r-xl: 10px; --r-2xl: 12px; --r-full: 9999px;
+  --fs-xs: 11px; --fs-sm: 12px; --fs-base: 13px; --fs-md: 14px; --fs-lg: 15px; --fs-xl: 16px;
+  --lh-tight: 1.4; --lh-normal: 1.55; --lh-relaxed: 1.75;
+  --t-fast: .12s; --t-normal: .18s; --ease: cubic-bezier(.4, 0, .2, 1);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d1117; --bg2: #161b22; --fg: #e6edf3; --dim: #9198a1;
-    --border: #30363d; --accent: #4493f8; --accent-dim: rgba(68, 147, 248, .15);
-    --green: #3fb950; --red: #f85149;
+    color-scheme: dark;
+    --bg: #0d1117; --bg2: #161b22; --bg3: #21262d; --fg: #e6edf3; --dim: #8b949e;
+    --border: #30363d; --accent: #58a6ff; --accent-dim: rgba(88, 166, 255, .2);
+    --green: #3fb950; --red: #f85149; --orange: #d29922; --todo: #f0883e;
+    --thinking: #a371f7; --dot-off: #484f58; --code-bg: #161b22;
+    --danger-bg: rgba(248, 81, 73, .12); --warning-fg: #d29922;
   }
 }
 html, body { height: 100%; margin: 0; }
 body {
   display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
-  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 14px/1.55 var(--font-sans);
 }
 .av-head {
   flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
@@ -287,7 +302,9 @@ a.av-task:hover { color: var(--accent); border-color: var(--accent); }
 .av-task-id { flex: none; font-family: var(--mono); font-size: 10.5px; color: var(--dim); }
 .av-task-dead { opacity: .75; }
 .av-task-dead .av-task-title { text-decoration: line-through; }
-/* 绑定卡片面板：点顶部卡片胶囊直接在查看器里展开卡片详情/时间线，并给主 Agent 投送留言。 */
+/* 绑定卡片面板：点顶部卡片胶囊直接在查看器里展开卡片详情/时间线，并给主
+   Agent 投送留言。内层头部 / 标签页 / 概览 / 时间线 / composer 全部复用
+   /card-panel.css 的看板卡片样式（与看板抽屉、PA 右栏、worker 卡片一致）。 */
 .av-card {
   position: fixed; top: 0; right: 0; bottom: 0; z-index: 5;
   width: min(460px, 100vw); box-sizing: border-box;
@@ -297,42 +314,10 @@ a.av-task:hover { color: var(--accent); border-color: var(--accent); }
 }
 .av-card.hidden { display: none; }
 body.av-card-open { padding-right: min(460px, 100vw); box-sizing: border-box; }
-.av-card-head { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; padding: 12px 14px; border-bottom: 1px solid var(--border); background: var(--bg2); }
-.av-card-head-main { flex: 1 1 180px; min-width: 0; }
-.av-card-kicker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); }
-.av-card-chip { padding: 0 7px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 10.5px; line-height: 1.7; color: var(--fg); }
-.av-card-id { font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.av-card-title { margin-top: 3px; font-size: 14px; font-weight: 650; line-height: 1.4; overflow-wrap: anywhere; }
-.av-card-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; }
-.av-card-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 11.5px; color: var(--dim); }
-.av-card-meta-item { color: var(--dim); }
-.av-card-reason { margin-top: 6px; font-size: 12.5px; color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
-.av-card-reason:empty { display: none; }
-.av-card-timeline { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
-.av-ev { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
-.av-ev-user { background: var(--bg2); }
-.av-ev-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 11px; color: var(--dim); }
-.av-ev-kind { font-weight: 600; color: var(--fg); }
-.av-ev-user .av-ev-kind { color: var(--accent); }
-.av-ev-text { margin-top: 4px; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.av-ev-text.av-ev-clamp { max-height: 9.5em; overflow: hidden; }
-.av-ev-text.av-ev-clamp.open { max-height: none; }
-.av-ev-toggle { margin: 2px 0 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 11.5px; cursor: pointer; }
-.av-card-hint { font-size: 11.5px; color: var(--dim); }
-.av-card-more { display: block; margin: 8px auto 0; }
-.av-card-more.hidden { display: none; }
-.av-card-note { flex: 1 1 120px; min-width: 0; font-size: 11.5px; color: var(--dim); }
-.av-card-note.ok { color: var(--green); }
-.av-card-note.error { color: var(--red); }
-.av-card-note.queued { color: var(--accent); }
-.av-card-composer { flex: none; padding: 10px 14px 12px; border-top: 1px solid var(--border); background: var(--bg2); }
-.av-card-recipient { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.av-card *, .av-card *::before, .av-card *::after { box-sizing: border-box; }
+.av-card button, .av-card textarea { font-family: inherit; }
+.av-card-tabs { padding: 0; margin-top: 14px; }
 .av-card-lead { font-size: 11.5px; color: var(--dim); }
-.av-rchoice { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); color: var(--dim); font: inherit; font-size: 11.5px; line-height: 1.6; cursor: pointer; }
-.av-rchoice.on { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); font-weight: 600; }
-.av-rchoice:disabled { opacity: .45; cursor: default; }
-.av-card-composer textarea { box-sizing: border-box; width: 100%; resize: vertical; min-height: 56px; max-height: 220px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
-.av-card-actions { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .av-head-actions { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .av-btn {
   display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px;
@@ -426,34 +411,52 @@ body.av-card-open { padding-right: min(460px, 100vw); box-sizing: border-box; }
 </main>
 {{if and (not .Public) .HasTask (not .TaskArchived)}}
 <aside class="av-card hidden" id="av-card" aria-label="卡片详情">
-  <div class="av-card-head">
-    <div class="av-card-head-main">
-      <div class="av-card-kicker"><span class="av-card-chip" id="avc-status">卡片</span><span class="av-card-id" id="avc-id">{{.TaskID}}</span></div>
-      <div class="av-card-title" id="avc-title">{{.TaskTitle}}</div>
-    </div>
+  <header class="pa-ah av-card-head">
+    <span class="pa-pill" id="avc-status">卡片</span>
+    <span class="pa-id-wrap">
+      <span class="mono pa-dim pa-ell pa-id" id="avc-id">{{.TaskID}}</span>
+    </span>
+    <span class="pa-sp"></span>
+    <a class="av-btn" id="avc-open-board" href="{{.TaskHref}}">在看板打开</a>
     <button class="av-btn" type="button" id="avc-close" title="收起卡片">收起</button>
-  </div>
-  <div class="av-card-body" id="avc-body">
-    <div class="av-card-meta" id="avc-meta"></div>
-    <div class="av-card-reason" id="avc-reason"></div>
-    <div class="av-card-timeline" id="avc-timeline"></div>
-    <button class="av-btn av-card-more hidden" type="button" id="avc-more">显示更早</button>
-  </div>
-  <div class="av-card-composer">
-    <div class="av-card-recipient" id="avc-recipient"></div>
-    <textarea id="avc-input" rows="2" placeholder="给主 Agent 留言（带上这张卡的上下文）…"></textarea>
-    <div class="av-card-actions">
-      <span class="av-card-note" id="avc-note" role="status" aria-live="polite"></span>
-      <a class="av-btn" id="avc-open-board" href="{{.TaskHref}}">在看板打开</a>
-      <button class="av-btn av-btn-primary" type="button" id="avc-send">发送</button>
+  </header>
+  <div class="pa-ab av-card-body" id="avc-body">
+    <h2 class="pa-dt" id="avc-title">{{.TaskTitle}}</h2>
+    <div class="pa-prov" id="avc-prov"></div>
+    <div class="pa-ctabs av-card-tabs" id="avc-tabs" role="tablist">
+      <button type="button" class="on" data-av-tab="overview" role="tab" aria-selected="true">概览</button>
+      <button type="button" data-av-tab="feed" role="tab" aria-selected="false">动态 <em id="avc-tab-count"></em></button>
     </div>
+    <div id="avc-overview" class="av-card-pane">
+      <div id="avc-callout"></div>
+      <div id="avc-tags"></div>
+      <div id="avc-artifacts"></div>
+      <div id="avc-recent"></div>
+      <div id="avc-profile"></div>
+    </div>
+    <div id="avc-feed" class="av-card-pane hidden">
+      <div id="avc-filters" class="board-drawer-filters"></div>
+      <div id="avc-timeline" class="board-drawer-timeline"></div>
+    </div>
+  </div>
+  <div class="pa-acmp av-card-composer">
+    <div class="pa-cstatus hidden" id="avc-note" role="status" aria-live="polite"></div>
+    <div class="board-recipient-row" id="avc-recipient"></div>
+    <div class="pa-cbox">
+      <textarea id="avc-input" class="pa-cnote" rows="1" aria-label="给主 Agent 留言" placeholder="给主 Agent 留言（带上这张卡的上下文）…"></textarea>
+      <button class="pa-csend" type="button" id="avc-send">发送</button>
+    </div>
+    <div class="pa-cmeta"><span>Enter 发送 · Shift+Enter 换行</span><span class="pa-sp"></span></div>
   </div>
 </aside>
 {{end}}
-{{if eq .Mode "markdown"}}
+{{if or (eq .Mode "markdown") (and (not .Public) .HasTask (not .TaskArchived))}}
 <script src="/vendor/marked.min.js"></script>
 <script src="/vendor/purify.min.js"></script>
 <script src="/vendor/highlight.min.js"></script>
+{{end}}
+{{if and (not .Public) .HasTask (not .TaskArchived)}}
+<script src="/card-panel.js"></script>
 {{end}}
 <script nonce="{{.Nonce}}">{{.Script}}</script>
 </body>
@@ -699,9 +702,10 @@ const artifactViewerCardScript = `(function () {
   'use strict';
   var chip = document.getElementById('av-task');
   var panel = document.getElementById('av-card');
-  if (!chip || !panel) return;
+  if (!chip || !panel || !window.CardPanel) return;
   var taskId = chip.getAttribute('data-task-id') || '';
   if (!taskId) return;
+  var CP = window.CardPanel;
 
   function make(tag, cls, text) {
     var el = document.createElement(tag);
@@ -725,20 +729,62 @@ const artifactViewerCardScript = `(function () {
       });
     });
   }
+  if (window.marked && marked.setOptions) {
+    try { marked.setOptions({ breaks: true }); } catch (_) {}
+  }
+  // 时间线正文用与 SPA 同一套 Markdown 渲染（marked + DOMPurify；链接新标签打开）。
+  function viewerMd(text) {
+    var raw = String(text == null ? '' : text);
+    if (window.marked && window.DOMPurify) {
+      try {
+        var box = document.createElement('div');
+        box.innerHTML = DOMPurify.sanitize(marked.parse(raw));
+        Array.prototype.forEach.call(box.querySelectorAll('a[href]'), function (a) {
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+        });
+        return box.innerHTML;
+      } catch (_) {}
+    }
+    return CP.escapeHtml(raw).replace(/\n/g, '<br>');
+  }
+  // 同源产物地址在 ?token= 打开且禁用 cookie 时带上 token（仅对托管产物路由）。
+  function artifactUrlFor(artifact) {
+    var url = CP.artifactViewURL(artifact);
+    if (!authToken || !url) return url;
+    if (url.indexOf('/api/agent-board/artifacts/') < 0) return url;
+    if (/[?&]token=/.test(url)) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(authToken);
+  }
 
   var statusEl = document.getElementById('avc-status');
   var idEl = document.getElementById('avc-id');
   var titleEl = document.getElementById('avc-title');
-  var closeBtn = document.getElementById('avc-close');
-  var bodyEl = document.getElementById('avc-body');
-  var metaEl = document.getElementById('avc-meta');
-  var reasonEl = document.getElementById('avc-reason');
+  var provEl = document.getElementById('avc-prov');
+  var tabsEl = document.getElementById('avc-tabs');
+  var countEl = document.getElementById('avc-tab-count');
+  var overviewEl = document.getElementById('avc-overview');
+  var feedEl = document.getElementById('avc-feed');
+  var calloutEl = document.getElementById('avc-callout');
+  var tagsEl = document.getElementById('avc-tags');
+  var artifactsEl = document.getElementById('avc-artifacts');
+  var recentEl = document.getElementById('avc-recent');
+  var profileEl = document.getElementById('avc-profile');
+  var filtersEl = document.getElementById('avc-filters');
   var timelineEl = document.getElementById('avc-timeline');
-  var moreBtn = document.getElementById('avc-more');
+  var closeBtn = document.getElementById('avc-close');
   var recipientEl = document.getElementById('avc-recipient');
   var inputEl = document.getElementById('avc-input');
   var noteEl = document.getElementById('avc-note');
   var sendBtn = document.getElementById('avc-send');
+
+  if (idEl && idEl.parentNode) {
+    var copyBtn = CP.copyButton(taskId, '复制');
+    copyBtn.classList.add('pa-id-copy');
+    copyBtn.title = '复制完整卡号：' + taskId;
+    copyBtn.setAttribute('aria-label', '复制完整卡号 ' + taskId);
+    idEl.parentNode.appendChild(copyBtn);
+  }
 
   var state = {
     task: null,
@@ -747,8 +793,8 @@ const artifactViewerCardScript = `(function () {
     main: null,
     worker: null,
     recipient: 'main',
-    visible: 12,
-    expanded: {},
+    tab: 'overview',
+    filter: 'all',
     busy: false,
     wait: null,
     timer: 0,
@@ -758,7 +804,7 @@ const artifactViewerCardScript = `(function () {
 
   function note(text, kind) {
     if (!noteEl) return;
-    noteEl.className = 'av-card-note' + (kind ? ' ' + kind : '');
+    noteEl.className = 'pa-cstatus' + (kind ? ' ' + kind : '') + (text ? '' : ' hidden');
     noteEl.textContent = text || '';
   }
   function isOpen() { return !panel.classList.contains('hidden'); }
@@ -825,31 +871,12 @@ const artifactViewerCardScript = `(function () {
     } else if (!hasMain) {
       recipientEl.appendChild(make('span', 'av-card-lead', '还没有主 Agent 会话，暂不能投送'));
     } else {
-      recipientEl.appendChild(make('span', 'av-card-lead', '发往'));
-      var w = state.worker;
-      var mk = function (active, disabled, title, value, text) {
-        var b = make('button', 'av-rchoice' + (active ? ' on' : ''), text);
-        b.type = 'button';
-        b.disabled = !!disabled;
-        b.title = title;
-        b.setAttribute('aria-pressed', active ? 'true' : 'false');
-        b.onclick = function () {
-          if (b.disabled) return;
-          if (state.recipient !== value) {
-            state.recipient = value;
-            renderRecipient();
-            if (inputEl) inputEl.focus();
-          }
-        };
-        return b;
-      };
-      recipientEl.appendChild(mk(state.recipient === 'main', false,
-        '发给主 Agent「' + mainName() + '」：协调 / 决策，自动派工、结单与状态流转',
-        'main', '主 Agent'));
-      recipientEl.appendChild(mk(state.recipient === 'worker', !w,
-        w ? '直接发给 worker「' + workerName(w) + '」，不经过主 Agent；失败会自动转交主 Agent'
-          : '该卡没有可用的 worker 会话（未派工、已归档或不存在）',
-        'worker', w ? workerName(w) : '直接问 worker'));
+      recipientEl.appendChild(CP.recipientRow(state.task, state.recipient === 'worker' && !!state.worker,
+        function (direct) {
+          state.recipient = direct ? 'worker' : 'main';
+          renderRecipient();
+          if (inputEl) inputEl.focus();
+        }, { mainName: mainName(), worker: state.worker }));
     }
     if (inputEl) {
       inputEl.disabled = !hasMain;
@@ -862,100 +889,116 @@ const artifactViewerCardScript = `(function () {
     if (sendBtn) sendBtn.disabled = !hasMain || state.busy;
   }
 
-  function replyKey(ev) {
-    if (!ev) return '';
-    var d = ev.data;
-    if (d && d.turn_id) return 'turn:' + d.turn_id;
-    return 'sig:' + (ev.at || '') + ' ' + (ev.text || '');
-  }
-  function isReply(ev) {
-    return !!(ev && (ev.kind === '主 Agent 回复' || ev.kind === 'worker 回复'));
-  }
-  function replyKeys(task) {
-    var out = [];
-    var events = (task && Array.isArray(task.timeline)) ? task.timeline : [];
-    for (var i = 0; i < events.length; i++) {
-      if (isReply(events[i])) out.push(replyKey(events[i]));
+  function renderTab() {
+    if (tabsEl) {
+      Array.prototype.forEach.call(tabsEl.querySelectorAll('[data-av-tab]'), function (btn) {
+        var on = btn.getAttribute('data-av-tab') === state.tab;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
     }
-    return out;
+    if (overviewEl) overviewEl.classList.toggle('hidden', state.tab !== 'overview');
+    if (feedEl) feedEl.classList.toggle('hidden', state.tab !== 'feed');
+  }
+  function setTab(tab) {
+    state.tab = tab === 'feed' ? 'feed' : 'overview';
+    renderTab();
   }
 
-  function renderTimeline(events) {
-    if (!timelineEl) return;
-    var scrollTop = bodyEl ? bodyEl.scrollTop : 0;
-    timelineEl.textContent = '';
-    if (!events.length) timelineEl.appendChild(make('div', 'av-card-hint', '暂无动态'));
-    var n = Math.min(events.length, state.visible);
-    for (var i = 0; i < n; i++) {
-      var ev = events[i] || {};
-      var row = make('div', 'av-ev' + (ev.kind === '用户消息' ? ' av-ev-user' : ''));
-      var head = make('div', 'av-ev-head');
-      head.appendChild(make('span', 'av-ev-kind', ev.kind || '事件'));
-      head.appendChild(make('span', 'av-ev-at', ev.at || ''));
-      row.appendChild(head);
-      var evKey = (ev.at || '') + '|' + String(ev.text || '').slice(0, 40);
-      if (String(ev.text || '').length > 700) {
-        var txt = make('div', 'av-ev-text av-ev-clamp' + (state.expanded[evKey] ? ' open' : ''), ev.text || '');
-        var toggle = make('button', 'av-ev-toggle', state.expanded[evKey] ? '收起' : '展开全文');
-        toggle.type = 'button';
-        toggle.onclick = function (k, el, btn) {
-          return function () {
-            var open = !state.expanded[k];
-            if (open) state.expanded[k] = true; else delete state.expanded[k];
-            el.classList.toggle('open', open);
-            btn.textContent = open ? '收起' : '展开全文';
-          };
-        }(evKey, txt, toggle);
-        row.appendChild(txt);
-        row.appendChild(toggle);
-      } else {
-        row.appendChild(make('div', 'av-ev-text', ev.text || ''));
-      }
-      timelineEl.appendChild(row);
+  function renderOverview(task, events) {
+    if (calloutEl) {
+      calloutEl.textContent = '';
+      calloutEl.appendChild(CP.calloutNode(task));
     }
-    if (moreBtn) {
-      if (events.length > state.visible) {
-        moreBtn.classList.remove('hidden');
-        moreBtn.textContent = '显示更早（还有 ' + (events.length - state.visible) + ' 条）';
+    if (tagsEl) {
+      tagsEl.textContent = '';
+      var tags = CP.tagsRow(task);
+      if (tags) tagsEl.appendChild(tags);
+    }
+    if (artifactsEl) {
+      artifactsEl.textContent = '';
+      if (task.artifacts_omitted && !Array.isArray(task.artifacts)) {
+        artifactsEl.appendChild(make('p', 'pa-none', '读取产物…'));
       } else {
-        moreBtn.classList.add('hidden');
+        artifactsEl.appendChild(CP.artifactsSection(task, { artifactOpts: { urlFor: artifactUrlFor } }));
       }
     }
-    if (bodyEl) bodyEl.scrollTop = scrollTop;
+    if (recentEl) {
+      recentEl.textContent = '';
+      var recent = CP.recentSection(task, { md: viewerMd, onShowFeed: function () { setTab('feed'); } });
+      if (recent) recentEl.appendChild(recent);
+    }
+    if (profileEl) {
+      profileEl.textContent = '';
+      var rows = [];
+      var row = function (k, v, mono) { if (v) rows.push([k, v, !!mono]); };
+      var w = state.worker;
+      row('任务 ID', task.id, true);
+      row('worker', w ? workerName(w) : task.worker);
+      if (w) row('引擎', [w.engine || w.cli, w.provider, w.model_override, w.effort_override].filter(Boolean).join(' · '));
+      row('会话', task.session, true);
+      row('工作区', task.cwd, true);
+      row('项目', task.project);
+      row('状态', task.status);
+      row('更新时间', task.updated_at);
+      row('最近事件', task.last_event);
+      row('说明', task.status_reason || task.progress);
+      profileEl.appendChild(CP.profileSection(task, { rows: rows }));
+    }
+  }
+
+  function renderFeed(task) {
+    if (!timelineEl || !filtersEl) return;
+    CP.renderTimeline(task, {
+      timeline: timelineEl,
+      filters: filtersEl,
+      filter: state.filter,
+      onFilter: function (key) { state.filter = key; renderFeed(state.task); },
+      md: viewerMd
+    });
   }
 
   function render() {
     var task = state.task;
     if (!task) return;
-    var events = Array.isArray(task.timeline) ? task.timeline : [];
-    if (statusEl) statusEl.textContent = task.status || '卡片';
+    var events = CP.taskEvents(task);
+    if (statusEl) {
+      var tone = CP.taskPillClass(task.status || '');
+      statusEl.className = 'pa-pill' + (tone ? ' ' + tone : '');
+      statusEl.textContent = task.status || '卡片';
+    }
     if (idEl) idEl.textContent = task.id || taskId;
     if (titleEl) titleEl.textContent = task.full_title || task.title || task.id || taskId;
-    if (metaEl) {
-      metaEl.textContent = '';
-      var bits = ['worker ' + (task.worker || '未派工')];
-      if (task.project) bits.push(task.project);
-      if (task.updated_at) bits.push('更新于 ' + task.updated_at);
-      if (task.cwd) bits.push(task.cwd);
-      for (var i = 0; i < bits.length; i++) {
-        if (i) metaEl.appendChild(make('span', 'av-card-meta-item', '·'));
-        metaEl.appendChild(make('span', 'av-card-meta-item', bits[i]));
-      }
-    }
-    if (reasonEl) reasonEl.textContent = task.status_reason || task.progress || '';
     state.worker = pickWorker(task, state.sessions);
     if (state.recipient === 'worker' && !state.worker) state.recipient = 'main';
+    if (provEl) {
+      provEl.textContent = '';
+      var w = state.worker;
+      provEl.appendChild(make('b', '', w ? workerName(w) : (task.worker || '未派工')));
+      if (task.project) {
+        provEl.appendChild(make('i', '', '·'));
+        provEl.appendChild(make('span', '', task.project));
+      }
+      if (task.updated_at) {
+        provEl.appendChild(make('i', '', '·'));
+        provEl.appendChild(make('span', '', '更新于 ' + task.updated_at));
+      }
+    }
+    if (countEl) countEl.textContent = String(events.length);
+    renderTab();
+    renderOverview(task, events);
+    renderFeed(task);
     renderRecipient();
-    renderTimeline(events);
     if (state.wait) {
-      var keys = replyKeys(task);
+      var keys = CP.replyKeys(task);
       var hasNew = false;
       for (var k = 0; k < keys.length; k++) {
         if (state.wait.baseline.indexOf(keys[k]) < 0) { hasNew = true; break; }
       }
       if (hasNew && !state.busy) {
         state.wait = null;
-        note('已回复 · 最新回复见上方', 'ok');
+        setTab('feed');
+        note('已回复 · 最新回复见动态', 'ok');
       }
     }
   }
@@ -985,8 +1028,10 @@ const artifactViewerCardScript = `(function () {
         if (state.task) {
           state.worker = pickWorker(state.task, state.sessions);
           if (state.recipient === 'worker' && !state.worker) state.recipient = 'main';
+          render();
+        } else {
+          renderRecipient();
         }
-        renderRecipient();
       })
       .catch(function (err) {
         state.sessionsLoaded = true;
@@ -1014,7 +1059,6 @@ const artifactViewerCardScript = `(function () {
     panel.classList.remove('hidden');
     document.body.classList.add('av-card-open');
     chip.setAttribute('aria-expanded', 'true');
-    state.visible = 12;
     if (!state.started) {
       state.started = true;
       note('读取卡片…');
@@ -1062,7 +1106,7 @@ const artifactViewerCardScript = `(function () {
     var worker = state.worker;
     var useWorker = state.recipient === 'worker' && !!worker;
     var context = taskContext(task);
-    var baseline = replyKeys(task);
+    var baseline = CP.replyKeys(task);
     state.busy = true;
     renderRecipient();
     note(useWorker ? '发送给 ' + workerName(worker) + '…' : '发送中…', 'queued');
@@ -1114,16 +1158,17 @@ const artifactViewerCardScript = `(function () {
     });
   }
 
+  if (tabsEl) {
+    Array.prototype.forEach.call(tabsEl.querySelectorAll('[data-av-tab]'), function (btn) {
+      btn.addEventListener('click', function () { setTab(btn.getAttribute('data-av-tab')); });
+    });
+  }
   chip.addEventListener('click', function (ev) {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || (ev.button && ev.button !== 0)) return;
     ev.preventDefault();
     if (isOpen()) closePanel(); else openPanel();
   });
   if (closeBtn) closeBtn.onclick = closePanel;
-  if (moreBtn) moreBtn.onclick = function () {
-    state.visible += 30;
-    if (state.task) renderTimeline(Array.isArray(state.task.timeline) ? state.task.timeline : []);
-  };
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && isOpen()) closePanel();
   });

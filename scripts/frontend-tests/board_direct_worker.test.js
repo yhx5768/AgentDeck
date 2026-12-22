@@ -50,6 +50,7 @@ const w = dom.window;
 const doc = w.document;
 
 w.eval(`
+${fs.readFileSync(path.join(WEB, 'card-panel.js'), 'utf8')}
 const $ = (sel) => document.querySelector(sel);
 const state = {
   current: { id: 'main-1', main_agent: true, peer_name: 'mainAgent', name: '主 Agent', status: { running: false } },

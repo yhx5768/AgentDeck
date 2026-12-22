@@ -160,6 +160,7 @@ function makeEnv(opts = {}) {
   w.__api = opts.api || {};
   Object.defineProperty(w, 'innerWidth', { value: opts.width || 1440, configurable: true, writable: true });
   if (opts.mode) w.localStorage.setItem('cc-webui:mode', opts.mode);
+  run(w, read('card-panel.js'), 'card-panel.js');
   run(w, STUBS + '\n' + mdStub + '\n' + GRABBED.map(grabFn).join('\n'), 'stubs.js');
   for (const f of ['agent.js', 'agent-queue.js', 'agent-aside.js', 'agent-fold.js']) run(w, read(f), f);
   return { dom, w, doc: w.document, ev: (code) => w.eval(code) };
