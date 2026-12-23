@@ -85,6 +85,24 @@ function termFontFamily() {
     '"SF Mono", "JetBrains Mono", Consolas, monospace';
 }
 
+// xterm 的字号是具体像素值，不能走 CSS 变量（--fs-scale）；跟随设置里的字体大小。
+const TERM_FONT_BASE = 12.5;
+function termFontSize() {
+  const pct = typeof fontSizePref === 'function' ? fontSizePref() : 100;
+  return TERM_FONT_BASE * pct / 100;
+}
+
+// termSyncFontSize repaints every live terminal when the font size setting changes.
+function termSyncFontSize() {
+  if (!window.Terminal) return;
+  const size = termFontSize();
+  for (const rt of termRuntime.tabs.values()) {
+    if (!rt.term) continue;
+    try { rt.term.options.fontSize = size; } catch (_) { /* disposed */ }
+    if (rt.tab) termScheduleFit(rt.tab);
+  }
+}
+
 function termHasSession() {
   return !!(typeof wsState !== 'undefined' && wsState.sid);
 }
@@ -428,7 +446,7 @@ async function termOpenTab(tab, focus) {
   const term = new window.Terminal({
     cursorBlink: true,
     fontFamily: termFontFamily(),
-    fontSize: 12.5,
+    fontSize: termFontSize(),
     lineHeight: 1.2,
     scrollback: 5000,
     theme: termTheme(),
@@ -447,7 +465,7 @@ async function termOpenTab(tab, focus) {
   term.open(screen);
   termHideLoading(tab);
 
-  const rt = { term, fit, es: null, ro: null, resizeTimer: 0, inputQueue: Promise.resolve() };
+  const rt = { term, fit, tab, es: null, ro: null, resizeTimer: 0, inputQueue: Promise.resolve() };
   termRuntime.tabs.set(tab.id, rt);
   tab.term = term;
   tab.fit = fit;

@@ -18,10 +18,17 @@
 <link rel="stylesheet" href="/card-panel.css">
 <link rel="stylesheet" href="/style.css">
 <script>
-// 首屏前应用主题，避免闪烁；默认浅色
+// 首屏前应用主题与字体大小，避免闪烁；默认浅色 / 100%
 (function () {
   var t = localStorage.getItem('cc-webui-theme') || 'light';
   document.documentElement.dataset.theme = t;
+  // 字体缩放只作用于字号（--fs-scale），不改间距/控件高度；和后端无关，仅本机浏览器生效。
+  try {
+    var fs = parseInt(localStorage.getItem('cc-webui-font-size') || '100', 10);
+    if (!isFinite(fs)) fs = 100;
+    fs = Math.min(160, Math.max(100, fs));
+    document.documentElement.style.setProperty('--fs-scale', String(fs / 100));
+  } catch (_) {}
   // 没有本地界面模式偏好时，等 /api/config 的 default_ui_mode 决定首屏，
   // 期间先藏住外壳，避免先闪一下普通对话页。超时兜底防止接口异常时白屏。
   var mode = null;
@@ -1103,7 +1110,18 @@
 <div id="modal-settings" class="modal hidden">
   <div class="modal-card">
     <h3>设置</h3>
-    <div class="settings-note">通知与提示音、界面模式仅保存在当前浏览器；浏览器开关、主 Agent 自动创建与 worker 默认档保存在服务器，所有终端共享。</div>
+    <div class="settings-note">通知与提示音、界面模式、字体大小仅保存在当前浏览器；浏览器开关、主 Agent 自动创建与 worker 默认档保存在服务器，所有终端共享。</div>
+    <div class="settings-row">
+      <div class="settings-text">
+        <div class="settings-label">字体大小</div>
+        <div class="settings-sub">只缩放文字，不放大按钮和间距；仅保存在当前浏览器。</div>
+      </div>
+      <div class="font-size-ctl">
+        <input id="pref-font-size" type="range" min="100" max="160" step="5" value="100" aria-label="字体大小">
+        <span id="font-size-val" class="font-size-val">100%</span>
+        <button id="btn-font-size-reset" class="link-btn" type="button">重置</button>
+      </div>
+    </div>
     <div class="settings-row">
       <div class="settings-text">
         <div class="settings-label">界面模式</div>

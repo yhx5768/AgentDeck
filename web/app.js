@@ -753,6 +753,44 @@ $('#btn-theme').onclick = () => {
   applyTheme(next, true);
 };
 
+// ---------- 字体大小（设置里调，存 localStorage，仅当前浏览器生效） ----------
+// 只改 html 上的 --fs-scale（100–160%，步进 5）：style.css / card-panel.css 的
+// 所有字号（包括原先写死的 px 字号）都乘它，间距与控件高度不跟着放大——小屏上
+// 放大文字不会像浏览器缩放那样把上下工具条一起撑大、挤掉中间的对话区。
+// index.html 首屏内联脚本读同一个 key，避免刷新时先小后大闪一下。
+const FONT_SIZE_KEY = 'cc-webui-font-size';
+const FONT_SIZE_MIN = 100;
+const FONT_SIZE_MAX = 160;
+const FONT_SIZE_DEFAULT = 100;
+const FONT_SIZE_STEP = 5;
+function normalizeFontSize(value) {
+  const n = parseInt(value, 10);
+  if (!isFinite(n)) return FONT_SIZE_DEFAULT;
+  const clamped = Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, n));
+  return Math.round(clamped / FONT_SIZE_STEP) * FONT_SIZE_STEP;
+}
+function fontSizePref() {
+  try {
+    return normalizeFontSize(localStorage.getItem(FONT_SIZE_KEY) || FONT_SIZE_DEFAULT);
+  } catch (_) {
+    return FONT_SIZE_DEFAULT;
+  }
+}
+function applyFontSize(pct, persist) {
+  const n = normalizeFontSize(pct);
+  document.documentElement.style.setProperty('--fs-scale', String(n / 100));
+  const slider = $('#pref-font-size');
+  if (slider && Number(slider.value) !== n) slider.value = String(n);
+  const readout = $('#font-size-val');
+  if (readout) readout.textContent = n + '%';
+  if (persist) {
+    try { localStorage.setItem(FONT_SIZE_KEY, String(n)); } catch (_) {}
+  }
+  // 工作区终端的 xterm 字号是具体像素，不走 CSS 变量，跟着同步一下。
+  if (typeof termSyncFontSize === 'function') termSyncFontSize();
+  return n;
+}
+
 // lucide icons: replace <i data-lucide="xxx"> with <svg>....
 // Falls back to inner text if lucide isn't loaded.
 function renderIcons(root) {
@@ -1941,7 +1979,7 @@ function renderSessionList() {
 
   if (!list.length && !(state.groups || []).length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'padding:24px 12px;color:var(--dim);font-size:12px;text-align:center';
+    empty.style.cssText = 'padding:24px 12px;color:var(--dim);font-size:calc(12px * var(--fs-scale, 1));text-align:center';
     empty.textContent = q
       ? '没有匹配的会话'
       : mainAgentSessions().length
@@ -2052,7 +2090,7 @@ function renderArchiveList() {
   document.querySelector('.archive-count').textContent = state.archived.length;
   if (!state.archived.length) {
     const empty = document.createElement('div');
-    empty.style.cssText = 'padding:12px;color:var(--dim);font-size:11.5px;text-align:center';
+    empty.style.cssText = 'padding:12px;color:var(--dim);font-size:calc(11.5px * var(--fs-scale, 1));text-align:center';
     empty.textContent = '暂无归档';
     el.appendChild(empty);
     renderIcons(document.getElementById('archive-section'));
@@ -13293,6 +13331,7 @@ $('#btn-settings').onclick = () => {
   $('#pref-banner').checked = prefs.banner;
   $('#pref-sound').checked = prefs.sound;
   $('#notify-perm-hint').textContent = notifyPermText();
+  applyFontSize(fontSizePref(), false);
   openModal('#modal-settings');
   loadMaWorkerSettings();
   loadMaAutocreateSetting();
@@ -13354,6 +13393,11 @@ $('#pref-sound').addEventListener('change', (e) => {
 });
 
 $('#btn-test-sound').onclick = () => playNotifySound(false);
+
+$('#pref-font-size').addEventListener('input', (e) => {
+  applyFontSize(e.target.value, true);
+});
+$('#btn-font-size-reset').onclick = () => applyFontSize(FONT_SIZE_DEFAULT, true);
 
 // ---------- 设置：首次启动自动创建主 Agent ----------
 // 服务端持久化在 <data_dir>/main-agent/autocreate.json；缺省继承 config.yaml
@@ -15568,6 +15612,7 @@ document.addEventListener('keydown', (e) => {
 
 (async function boot() {
   maybeShowWhatsNew();
+  applyFontSize(fontSizePref(), false);
   await api('/api/me'); // redirects to login when unauthorized
   applyTheme(document.documentElement.dataset.theme || 'light', false);
   state.clis = await api('/api/clis');
