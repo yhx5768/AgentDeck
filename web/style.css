@@ -2835,6 +2835,17 @@ body.session-running .rewind-btn { opacity: .35 !important; pointer-events: none
 .mc-row.mc-back { min-height: 30px; color: var(--dim); font-size: var(--fs-sm); }
 .mc-row.mc-back .mc-val { color: var(--dim); }
 .mc-group { padding: 6px 10px 2px; font-size: var(--fs-xs); color: var(--dim); }
+/* 模型子面板顶部的实时筛选框 */
+.mc-search { padding: 4px 4px 6px; }
+.mc-filter-input {
+  display: block; width: 100%; box-sizing: border-box; height: 32px;
+  padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-lg);
+  background: var(--bg2, var(--bg3)); color: var(--fg);
+  font-family: var(--font-sans); font-size: calc(13px * var(--fs-scale, 1));
+  outline: none;
+}
+.mc-filter-input::placeholder { color: var(--dim); }
+.mc-filter-input:focus { border-color: var(--accent); }
 
 /* 跨引擎切换待确认条：不打断输入，嵌在 composer 顶部；确认按钮由发送键临时
    变成「重建会话」。 */

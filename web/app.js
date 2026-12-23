@@ -15794,8 +15794,8 @@ $('#modal-goal').addEventListener('keydown', (e) => {
 // 钻入各自选项列表（选项文案直接取原生 select 的 option）。
 // 同一套代码通过 MC_INSTANCES 服务主 composer（session-*，默认实例）和
 // 新建会话页（ns-*）；新增入口只需加一份 id 映射，不要复制交互逻辑。
-const mcState = { pane: 'root', slide: '', skipMorph: false };
-const mcStateNs = { pane: 'root', slide: '', skipMorph: false };
+const mcState = { pane: 'root', slide: '', skipMorph: false, filter: '' };
+const mcStateNs = { pane: 'root', slide: '', skipMorph: false, filter: '' };
 const MC_INSTANCES = [
   {
     key: 'session', state: mcState,
@@ -15852,6 +15852,9 @@ function fitCliPill(inst) {
 function mcFocusFirstRow(inst) {
   const menu = mcById(inst, 'menu');
   if (!menu || !mcMenuOpen(inst)) return;
+  // 模型子面板有实时筛选框：打开就把焦点放进去，直接打字即可筛选。
+  const filter = menu.querySelector('.mc-filter-input');
+  if (filter) { filter.focus(); return; }
   const first = menu.querySelector('.mc-row:not([disabled])');
   if (first) first.focus();
 }
@@ -15867,6 +15870,7 @@ function renderModelMenu(inst) {
   const effHidden = !eSel || eSel.classList.contains('hidden');
   if (st.pane === 'effort' && effHidden) st.pane = 'root';
   const pane = st.pane;
+  menu._mcApplyFilter = null;
 
   // 根层只变了值（如 provider 选中后的异步 PATCH 重建了 model/effort select）时
   // 原地改文本即可：整表重建会把刚起的回退滑动动画打断。
@@ -15888,6 +15892,11 @@ function renderModelMenu(inst) {
 
   const slide = st.slide;
   st.slide = '';
+  // 选项重建（如 provider 切换后异步刷新模型列表）时若用户正在筛选框里打字，
+  // 保留筛选词并把焦点放回输入框，别让一次重建把输入打断。
+  const activeEl = document.activeElement;
+  const filterWasFocused = pane === 'model' && !!activeEl &&
+    activeEl.classList && activeEl.classList.contains('mc-filter-input') && menu.contains(activeEl);
   const prevH = (st.skipMorph || mcReducedMotion()) ? 0 : menu.offsetHeight;
   st.skipMorph = false;
   if (menu._mcMorph) {
@@ -15932,6 +15941,7 @@ function renderModelMenu(inst) {
     back.addEventListener('click', () => {
       st.pane = 'root';
       st.slide = 'back';
+      st.filter = '';
       renderModelMenu(I);
       mcFocusFirstRow(I);
     });
@@ -15939,7 +15949,27 @@ function renderModelMenu(inst) {
 
     const sel = pane === 'provider' ? pSel : pane === 'model' ? mSel : eSel;
     const cur = sel ? sel.value : '';
-    let any = false;
+    const optRows = [];
+    let filterInput = null;
+    let applyFilter = null;
+    if (pane === 'model' && sel) {
+      const wrap = document.createElement('div');
+      wrap.className = 'mc-search';
+      filterInput = document.createElement('input');
+      filterInput.type = 'text';
+      filterInput.className = 'mc-filter-input';
+      filterInput.placeholder = '筛选模型…';
+      filterInput.setAttribute('aria-label', '筛选模型');
+      filterInput.autocomplete = 'off';
+      filterInput.spellcheck = false;
+      filterInput.value = st.filter || '';
+      filterInput.addEventListener('input', () => {
+        st.filter = filterInput.value;
+        if (applyFilter) applyFilter();
+      });
+      wrap.appendChild(filterInput);
+      menu.appendChild(wrap);
+    }
     if (sel) {
       for (const o of sel.options) {
         // 跳过占位项（如 pendingSwitch 未选 Provider 时的「选择 Provider…」）
@@ -15954,14 +15984,47 @@ function renderModelMenu(inst) {
         b.querySelector('.mc-check').textContent = o.value === cur ? '✓' : '';
         b.addEventListener('click', () => mcPick(sel.id, o.value, I));
         addRow(b);
-        any = true;
+        if (pane === 'model') {
+          optRows.push({ row: b, hay: (o.textContent + ' ' + o.value).toLowerCase() });
+        }
       }
     }
-    if (!any) {
-      const empty = document.createElement('div');
-      empty.className = 'mc-group';
+    const empty = document.createElement('div');
+    empty.className = 'mc-group mc-empty';
+    menu.appendChild(empty);
+    if (pane === 'model' && filterInput) {
+      applyFilter = () => {
+        const q = (st.filter || '').trim().toLowerCase();
+        let shown = 0;
+        for (const it of optRows) {
+          const hit = !q || it.hay.includes(q);
+          it.row.classList.toggle('hidden', !hit);
+          if (hit) shown++;
+        }
+        if (!optRows.length) {
+          empty.textContent = '暂无可选项';
+          empty.classList.remove('hidden');
+        } else if (!shown) {
+          empty.textContent = '没有匹配的模型';
+          empty.classList.remove('hidden');
+        } else {
+          empty.textContent = '';
+          empty.classList.add('hidden');
+        }
+      };
+      applyFilter();
+      menu._mcApplyFilter = applyFilter;
+    } else if (!optRows.length && !sel) {
       empty.textContent = '暂无可选项';
-      menu.appendChild(empty);
+    } else {
+      // provider / effort 无筛选框：沿用原来的空态判断
+      const hasAny = sel && [...sel.options].some((o) => !(o.disabled && !o.value));
+      if (!hasAny) empty.textContent = '暂无可选项';
+      else empty.classList.add('hidden');
+    }
+    if (filterWasFocused && filterInput) {
+      filterInput.focus();
+      try { filterInput.setSelectionRange(filterInput.value.length, filterInput.value.length); } catch (_) {}
     }
   }
 
@@ -16004,12 +16067,14 @@ function mcPick(selId, value, inst) {
   sel.value = value;
   if (sel.value !== value) return; // 选项被并发重建、值不存在：不动
   if (selId === I.model || selId === I.effort) {
+    st.filter = '';
     if (prev !== value) sel.dispatchEvent(new Event('change', { bubbles: true }));
     closeModelMenu(true, I);
   } else {
     // provider 选完回根层（带方向滑动）；模型列表由既有 handler 按新 provider 重建
     st.pane = 'root';
     st.slide = 'back';
+    st.filter = '';
     if (prev !== value) sel.dispatchEvent(new Event('change', { bubbles: true }));
     syncModelCombo(I);
     mcFocusFirstRow(I);
@@ -16023,6 +16088,7 @@ function mcOpenPane(pane, inst) {
   openModelMenu(I);
   I.state.pane = pane;
   I.state.slide = 'fwd';
+  I.state.filter = '';
   I.state.skipMorph = true;
   renderModelMenu(I);
   mcFocusFirstRow(I);
@@ -16044,6 +16110,7 @@ function openModelMenu(inst) {
   st.pane = 'root';
   st.slide = '';
   st.skipMorph = true;
+  st.filter = '';
   if (I.slideTimer) { clearTimeout(I.slideTimer); I.slideTimer = null; }
   menu.classList.remove('mc-slide-fwd', 'mc-slide-back');
   menu.classList.remove('hidden');
@@ -16071,6 +16138,7 @@ function closeModelMenu(refocus, inst) {
   st.pane = 'root';
   st.slide = '';
   st.skipMorph = false;
+  st.filter = '';
   if (I.slideTimer) { clearTimeout(I.slideTimer); I.slideTimer = null; }
   if (menu._mcMorph) {
     try { menu._mcMorph.cancel(); } catch (_) {}
@@ -16148,18 +16216,29 @@ function initModelCombo() {
       if (combo && !combo.contains(e.target)) closeModelMenu(false, I);
     }
   });
-  // capture 阶段拦 Esc（先退子面板再关闭），避免同一次按键触发其它全局 Esc 逻辑
+  // capture 阶段拦 Esc（先退子面板再关闭），避免同一次按键触发其它全局 Esc 逻辑。
+  // 筛选框里的按键也走这里（capture 先于 target，在这里统一处理）：
+  // Esc 有词先清空、空词回退/关闭；上下键从输入框跳到可见选项，跳过被筛掉的行。
   document.addEventListener('keydown', (e) => {
     const I = mcOpenInst();
     if (!I) return;
     const menu = mcById(I, 'menu');
     if (!menu) return;
+    const active = document.activeElement;
+    const inFilter = !!(active && active.classList && active.classList.contains('mc-filter-input'));
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      if (inFilter && active.value) {
+        active.value = '';
+        I.state.filter = '';
+        if (menu._mcApplyFilter) menu._mcApplyFilter();
+        return;
+      }
       if (I.state.pane !== 'root') {
         I.state.pane = 'root';
         I.state.slide = 'back';
+        I.state.filter = '';
         renderModelMenu(I);
         mcFocusFirstRow(I);
       } else {
@@ -16169,10 +16248,16 @@ function initModelCombo() {
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const rows = [...menu.querySelectorAll('.mc-row:not([disabled])')];
-      if (!rows.length) return;
-      const i = rows.indexOf(document.activeElement);
       const step = e.key === 'ArrowDown' ? 1 : -1;
+      if (inFilter) {
+        const opts = [...menu.querySelectorAll('.mc-opt:not([disabled]):not(.hidden)')];
+        if (!opts.length) return;
+        opts[step > 0 ? 0 : opts.length - 1].focus();
+        return;
+      }
+      const rows = [...menu.querySelectorAll('.mc-row:not([disabled]):not(.hidden)')];
+      if (!rows.length) return;
+      const i = rows.indexOf(active);
       const next = i < 0
         ? (step > 0 ? 0 : rows.length - 1)
         : (i + step + rows.length) % rows.length;
