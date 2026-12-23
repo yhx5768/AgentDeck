@@ -731,6 +731,18 @@ async function main() {
     wc.wcStatusClass('待人工') === 'warn' && wc.wcStatusClass('待验收') === 'warn' &&
     wc.wcStatusClass('已完成') === 'done' && wc.wcStatusClass('已取消') === 'muted');
 
+  // ---- 窄屏布局：收起窄轨留在文档流，只有展开态才是 fixed 覆盖层 ----
+  const cssSrc = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
+  const openFixed = cssSrc.match(/#worker-cards:not\(\.wc-collapsed\)\s*\{[^}]*\}/);
+  check('窄屏展开态是 fixed 覆盖层', !!openFixed && /position:\s*fixed/.test(openFixed[0])
+    && /width:\s*min\(360px,\s*92vw\)/.test(openFixed[0]), openFixed && openFixed[0]);
+  const bareFixed = cssSrc.match(/#worker-cards\s*\{[^}]*position:\s*fixed[^}]*\}/);
+  check('窄屏收起态不再 fixed 压住聊天区（基础规则不含 position:fixed）', !bareFixed, bareFixed && bareFixed[0]);
+  const collapsedRule = cssSrc.match(/#worker-cards\.wc-collapsed\s*\{[^}]*\}/g) || [];
+  check('收起窄轨只占 38px、不固定定位', collapsedRule.length > 0
+    && collapsedRule.every((rule) => !/position:\s*fixed/.test(rule))
+    && collapsedRule.some((rule) => /width:\s*38px/.test(rule)), collapsedRule.join('|'));
+
   console.log(failed ? `\n${failed} 项失败` : '\n全部通过');
   process.exit(failed ? 1 : 0);
 }

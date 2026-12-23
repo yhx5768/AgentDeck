@@ -6907,8 +6907,9 @@ html.pa-mode-pending body { visibility: hidden; }
 /* =============================================================
    worker 会话右侧：绑定卡片面板
    #chat-shell 把聊天区和面板并排；面板只在非主 Agent 会话显示，
-   默认收起成 38px 窄轨，展开 340px。窄屏（≤900px）改成右侧覆盖层，
-   不挤压聊天区。类名一律 wc- 前缀。
+   默认收起成 38px 窄轨，展开 340px。窄屏（≤900px）只有展开态是
+   右侧覆盖层（点遮罩收起）；收起态留在文档流里占 38px，不能 fixed
+   压在顶栏按钮 / 消息正文 / 底部 tab 栏上。类名一律 wc- 前缀。
    ============================================================= */
 #chat-shell { flex: 1; display: flex; min-width: 0; min-height: 0; }
 /* chat-view 隐藏时整个壳一起消失，别让空壳占掉 flex 高度 */
@@ -7098,8 +7099,10 @@ html.pa-mode-pending body { visibility: hidden; }
 .wc-mask { display: none; }
 
 @media (max-width: 900px) {
-  /* 窄屏改成覆盖层：不挤压聊天区，点遮罩收起 */
-  #worker-cards {
+  /* 窄屏展开态改成覆盖层：不挤压聊天区，点遮罩收起。
+     收起态仍留在文档流里（38px 窄轨），整条 fixed 会压住顶栏按钮、
+     消息正文右侧和手机底部 tab 栏（移动端实测踩过）。 */
+  #worker-cards:not(.wc-collapsed) {
     position: fixed;
     top: 0;
     right: 0;
