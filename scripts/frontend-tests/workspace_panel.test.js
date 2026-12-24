@@ -336,6 +336,27 @@ test('打开文件后面包屑和正文都出来，markdown 走 md()', async () 
   assert.ok($('#ws-diff').classList.contains('hidden') === false, '改动按钮应可见');
 });
 
+test('图片文件（binary=true）直接渲染预览，不再提示「二进制文件，无法预览」', () => {
+  const prevFile = wsState.file;
+  const prevMode = wsState.mode;
+  wsState.file = {
+    path: 'images/p002/ernie_base.png', name: 'ernie_base.png',
+    abs: '/tmp/wsdemo/images/p002/ernie_base.png',
+    binary: true, truncated: false, size: 2048, mtime: 1, loading: false,
+  };
+  wsState.mode = 'preview';
+  wsRenderViewer();
+  const body = $('#ws-viewer-body');
+  const img = body.querySelector('img.ws-image');
+  assert.ok(img, '应渲染 <img class="ws-image">：' + body.innerHTML);
+  assert.strictEqual(img.getAttribute('src'),
+    '/api/image?path=' + encodeURIComponent('/tmp/wsdemo/images/p002/ernie_base.png'));
+  assert.ok(!body.textContent.includes('二进制文件'), '不应再显示二进制无法预览提示');
+  assert.ok($('#ws-source').classList.contains('hidden'), '二进制图片不显示源码切换');
+  wsState.file = prevFile;
+  wsState.mode = prevMode;
+});
+
 // 全局 reset 是 `* { margin: 0; padding: 0; }`，所以 Markdown 正文的段间距一旦
 // 不在 .ws-md 里补，整篇就会黏成一片（用户反馈过「行间距太小、太挤」）。
 // jsdom 不做布局，这里只钉「规则写没写、写在哪个选择器上」。

@@ -1301,6 +1301,23 @@ function wsRenderViewer() {
     wsRenderDiff(body);
     return;
   }
+  // 图片要在「二进制文件」分支之前判断：png/jpg 等本来就含 NUL 字节，
+  // 服务端只按字节判定会给它标 binary=true、不返回 content，落到文本分支
+  // 就只剩一句「无法预览」。图片内容走 /api/image 原样返回（服务端限工作区
+  // 内 + 扩展名白名单；svg 不在白名单里，退回按文本源码预览）。
+  if (wsState.mode !== 'source' && wsIsImage(file.name) && wsExt(file.name) !== 'svg') {
+    body.innerHTML = '';
+    const img = document.createElement('img');
+    img.className = 'ws-image';
+    img.src = '/api/image?path=' + encodeURIComponent(file.abs || '');
+    img.alt = file.name;
+    img.addEventListener('error', () => {
+      body.innerHTML = '<div class="ws-empty">图片加载失败（可能超过 10 MB 或格式不受支持）。点右上角「打开」用系统程序查看。</div>';
+    });
+    body.appendChild(img);
+    wsAppendNote(body, file);
+    return;
+  }
   if (wsState.mode === 'source' || file.binary) {
     if (file.binary) {
       body.innerHTML = '<div class="ws-empty">二进制文件，无法预览。点右上角「打开」用系统程序查看。</div>';
@@ -1317,15 +1334,6 @@ function wsRenderViewer() {
   }
 
   body.innerHTML = '';
-  if (wsIsImage(file.name)) {
-    const img = document.createElement('img');
-    img.className = 'ws-image';
-    img.src = '/api/image?path=' + encodeURIComponent(file.abs || '');
-    img.alt = file.name;
-    body.appendChild(img);
-    wsAppendNote(body, file);
-    return;
-  }
   if (wsIsMarkdown(file.name)) {
     const div = document.createElement('div');
     div.className = 'ws-md';
