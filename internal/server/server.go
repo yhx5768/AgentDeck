@@ -3507,7 +3507,7 @@ func (s *Server) handleFork(w http.ResponseWriter, r *http.Request) {
 // conversation so the rolled-back text can be re-sent. Requires no
 // running/queued turn.
 //
-// Two engines support it, each with its own file-rewind mechanism:
+// Three engines support it, each with its own rollback mechanism:
 //
 //	claude   — files restored by the CLI itself (--rewind-files); the
 //	           checkpoint uuid is attached to each turn's user event by the
@@ -3517,6 +3517,9 @@ func (s *Server) handleFork(w http.ResponseWriter, r *http.Request) {
 //	           by the opencode message id. There is no cc-webui-side
 //	           transcript to truncate: the replay path reads opencode's store,
 //	           and opencode's own revert is what rolls that store back.
+//	codex    — conversation-only (codex has no file checkpoints): the
+//	           CLI's rollout is truncated before the target turn and its
+//	           derived history projections are cleared.
 //
 // Every other engine is refused up front rather than failing mid-operation.
 func (s *Server) handleRewind(w http.ResponseWriter, r *http.Request) {
@@ -3534,8 +3537,11 @@ func (s *Server) handleRewind(w http.ResponseWriter, r *http.Request) {
 	case config.KindOpenCode:
 		s.handleOpenCodeRewind(w, r, id, sess)
 		return
+	case config.KindCodex:
+		s.handleCodexRewind(w, r, id, sess)
+		return
 	default:
-		writeErr(w, http.StatusBadRequest, eng+" 引擎不支持 rewind（文件回滚仅 claude / opencode 会话具备）")
+		writeErr(w, http.StatusBadRequest, eng+" 引擎不支持 rewind（仅 claude / opencode / codex 会话支持）")
 		return
 	}
 	var body struct {

@@ -102,5 +102,5 @@ func (m *Manager) RewindOpenCode(sess *store.Session, cli *config.CLI, prov *con
 // by the server to refuse up front and by the frontend to decide whether to
 // offer the action.
 func OpenCodeRewindSupported(engine string) bool {
-	return engine == config.KindClaude || engine == config.KindOpenCode
+	return engine == config.KindClaude || engine == config.KindOpenCode || engine == config.KindCodex
 }

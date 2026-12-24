@@ -1837,6 +1837,7 @@ func (m *Manager) runCodexTurn(sessionID string, msg Message, sess *store.Sessio
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 
+	startedAt := time.Now()
 	if err := cmd.Start(); err != nil {
 		m.emit(sessionID, "status", map[string]string{"state": "error", "error": "start codex: " + err.Error()})
 		return
@@ -1890,7 +1891,9 @@ func (m *Manager) runCodexTurn(sessionID string, msg Message, sess *store.Sessio
 		m.emit(sessionID, "status", map[string]string{"state": "turn_end"})
 		m.setIdle(sessionID, "")
 	}
-	// No captureCheckpoint: codex exposes no claude-style file rewind.
+	// Codex has no claude-style file checkpoint, but its rollout user-message
+	// id is the conversation-rewind checkpoint: stamp this turn's user event.
+	m.captureCodexCheckpoint(sessionID, msg, sess, cli, startedAt)
 }
 
 // isImageFile reports whether path looks like an image codex can attach with
