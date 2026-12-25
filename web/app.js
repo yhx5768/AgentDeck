@@ -3897,6 +3897,15 @@ async function wcAcceptTask(s, task, btn) {
   if (ok) wcRender(s);
 }
 
+// 回复框按草稿内容自撑高（与看板右栏 paRenderComposer 的 grow 一致）。
+// wcRender 在 SSE 刷新 / 切标签页时会重建 DOM：草稿 value 恢复后必须再撑一次，
+// 否则多行草稿会被压回默认一行、在框内滚动，看起来不像看板右栏那样向上顶开。
+function wcGrowReplyInput(input) {
+  if (!input) return;
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+}
+
 // 详情页底部：回复主 Agent 输入框 + 验收通过。回复目标固定为主 Agent 会话，
 // 即使当前停在 worker 会话也不直接写卡片或发给 worker。
 // 详情页底部：与看板右栏同款的「发往」收件人切换 + 留言 composer。
@@ -3960,8 +3969,7 @@ function wcDetailFooter(s, task) {
   input.addEventListener('input', () => {
     state.wcReply.taskId = taskId;
     state.wcReply.draft = input.value;
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    wcGrowReplyInput(input);
   });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -4066,6 +4074,7 @@ function wcRender(s) {
     panel.innerHTML = '';
     panel.classList.remove('wc-collapsed');
     panel.dataset.sid = '';
+    panel.dataset.detailKey = '';
     wcCloseDetail();
     if (mask) mask.classList.add('hidden');
     return;
@@ -4078,9 +4087,15 @@ function wcRender(s) {
   const replyFocus = open && active && active.id === 'wc-reply-input' ? active : null;
   const selStart = replyFocus ? replyFocus.selectionStart : null;
   const selEnd = replyFocus ? replyFocus.selectionEnd : null;
+  // SSE 刷新会重建详情 DOM：同一张卡同一标签页时保住正文滚动位置（看板右栏
+  // paAside 同款）；切卡 / 切标签页才回到顶部。
+  const prevBody = open ? panel.querySelector('.wc-detail-body') : null;
+  const prevKey = panel.dataset.detailKey || '';
+  const prevTop = prevBody ? prevBody.scrollTop : 0;
   panel.innerHTML = '';
   if (!open) {
     wcCloseDetail();
+    panel.dataset.detailKey = '';
     panel.append(wcRail(s, tasks));
     if (mask) mask.classList.add('hidden');
   } else {
@@ -4096,6 +4111,11 @@ function wcRender(s) {
       if (action) kids.push(action);
       kids.push(wcDetailFooter(s, detailTask));
       panel.append(...kids);
+      const detailKey = detailId + '|' + (state.wcDetail.tab === 'feed' ? 'feed' : 'overview');
+      panel.dataset.detailKey = detailKey;
+      if (prevKey === detailKey) body.scrollTop = prevTop;
+      const replyInput = $('#wc-reply-input');
+      if (replyInput && replyInput.value) wcGrowReplyInput(replyInput);
       if (typeof boardTaskNeedsDetail === 'function' && boardTaskNeedsDetail(detailTask)
         && typeof boardFetchTaskDetail === 'function') {
         boardFetchTaskDetail(detailTask.id).then(() => {
@@ -4105,6 +4125,7 @@ function wcRender(s) {
       }
     } else {
       if (detailId) wcCloseDetail();
+      panel.dataset.detailKey = '';
       panel.append(wcHead(s, tasks));
       const body = document.createElement('div');
       body.className = 'wc-body';

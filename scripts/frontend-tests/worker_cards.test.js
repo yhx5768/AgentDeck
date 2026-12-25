@@ -212,6 +212,7 @@ ${grabFn('wcSendToMain')}
 ${grabFn('wcReplySend')}
 ${grabFn('wcAcceptTask')}
 ${grabFn('wcDetailFooter')}
+${grabFn('wcGrowReplyInput')}
 ${grabFn('wcTaskItem')}
 ${grabFn('wcRender')}
 ${grabFn('wcDisconnect')}
@@ -232,6 +233,19 @@ const state = w.__state;
 const wc = w.__wc;
 const panel = () => doc.querySelector('#worker-cards');
 const mask = () => doc.querySelector('#worker-cards-mask');
+
+// jsdom 不做布局：给 textarea 一个按行数计算的 scrollHeight，用来验证
+// 「草稿恢复后重新撑高」与看板右栏 paRenderComposer 的 grow 对齐。
+const origScrollH = Object.getOwnPropertyDescriptor(w.Element.prototype, 'scrollHeight');
+Object.defineProperty(w.HTMLElement.prototype, 'scrollHeight', {
+  configurable: true,
+  get() {
+    if (this.tagName === 'TEXTAREA') {
+      return Math.max(24, String(this.value || '').split('\n').length * 20);
+    }
+    return origScrollH && origScrollH.get ? origScrollH.get.call(this) : 0;
+  },
+});
 
 let failed = 0;
 function check(name, cond, extra) {
@@ -512,16 +526,32 @@ async function main() {
   check('验收后提示等待处理',
     panel().querySelector('#wc-detail-notice').textContent.includes('等待主 Agent 处理'));
 
-  // ---- SSE 刷新保留正在输入的草稿 ----
+  // ---- SSE 刷新保留正在输入的草稿，并按内容重新撑高（与看板右栏 grow 对齐） ----
   const input2 = panel().querySelector('#wc-reply-input');
-  input2.value = '半截草稿';
+  input2.value = '第一行\n第二行\n第三行';
   input2.dispatchEvent(new w.Event('input'));
+  check('多行草稿输入时按内容撑高', input2.style.height === '60px', input2.style.height);
   w.__nextBoard = { tasks: withReply };
   // wcRefresh 只接受当前会话；此时 current 还是 s1
   await wc.wcRefresh('s1');
   const input3 = panel().querySelector('#wc-reply-input');
-  check('SSE 刷新后草稿还在', input3 && input3.value === '半截草稿');
+  check('SSE 刷新后草稿还在', input3 && input3.value === '第一行\n第二行\n第三行');
+  check('SSE 刷新后多行草稿重新撑高（不被压回一行）',
+    input3 && input3.style.height === '60px', input3 && input3.style.height);
   check('SSE 刷新后详情仍在', panel().querySelectorAll('.wc-detail-body').length === 1);
+
+  // ---- SSE 刷新保住正文滚动位置（看板右栏同款），切标签页才回顶 ----
+  panel().querySelectorAll('.wc-detail-tabs button')[0].click(); // 回到概览
+  const scrollBody = panel().querySelector('.wc-detail-body');
+  scrollBody.scrollTop = 120;
+  await wc.wcRefresh('s1');
+  check('SSE 刷新后正文滚动位置保留',
+    panel().querySelector('.wc-detail-body').scrollTop === 120,
+    String(panel().querySelector('.wc-detail-body').scrollTop));
+  panel().querySelectorAll('.wc-detail-tabs button')[1].click();
+  check('切到动态标签页回到顶部', panel().querySelector('.wc-detail-body').scrollTop === 0);
+  panel().querySelectorAll('.wc-detail-tabs button')[0].click();
+  check('切回概览标签页也回到顶部', panel().querySelector('.wc-detail-body').scrollTop === 0);
 
   // ---- 回复框附件：粘贴图片 → 缩略图 → 随消息发送 ----
   const replyBox = () => panel().querySelector('#wc-reply-input');
