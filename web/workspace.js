@@ -25,6 +25,7 @@ const wsState = {
   searchTimer: 0,
   searchSeq: 0,
   searchAbort: null,
+  treeSeq: 0,
   width: 720,
   // 标签页：files（文件树首页，不可关闭）| file | term | browser。
   // file 标签自己持有一份 file/mode/diff/line；切换标签时与上面的
@@ -102,6 +103,7 @@ function wsToggle(force) {
     if (wsState.split) wsAttachPaneTerm(1, pane === 1);
     wsLoadActivePaneFiles();
     wsRefreshStatus();
+    wsRefreshTree();
   } else {
     // 浏览器画面是持续截图的，面板收起就断开；终端保持运行（用户回来还要接上）。
     if (typeof browserTabSetActive === 'function') browserTabSetActive(false);
@@ -128,6 +130,7 @@ function wsEnsureRoot() {
   if (prevSid !== wsState.sid) wsSwitchSessionTabs(prevSid, wsState.sid);
   wsState.dirs = {};
   wsState.changes = {};
+  wsState.treeSeq++;
   wsState.file = null;
   wsState.mode = 'preview';
   wsState.diff = null;
@@ -159,6 +162,7 @@ function wsOnSessionChange() {
   }
   wsEnsureRoot();
   wsRefreshStatus();
+  wsRefreshTree();
 }
 
 // ---------- 标签页 ----------
@@ -460,8 +464,9 @@ function wsActivateTab(id, pane) {
   wsSyncViews();
   if (tab.type === 'term') {
     if (typeof termOpenTab === 'function') termOpenTab(tab);
-  } else if (tab.type === 'file' && !tab.file) {
-    wsLoadFile(tab);
+  } else if (tab.type === 'file') {
+    if (!tab.file) wsLoadFile(tab);
+    else wsRefreshCurrentFile(true);
   }
   wsSaveTabs();
 }
@@ -903,6 +908,7 @@ async function wsLoadDir(path, force) {
     node.loaded = true;
     node.skipped = !!res.skipped;
     node.truncated = !!res.truncated;
+    node.error = '';
   } catch (err) {
     node.entries = [];
     node.loaded = true;
@@ -911,12 +917,54 @@ async function wsLoadDir(path, force) {
   wsRenderTree();
 }
 
+// wsRefreshTree 重拉所有已加载目录（含根目录），保留展开状态并就地更新文件树。
+// 树是懒加载的：每个目录只在首次点开时加载一次，agent 新增/删掉文件后如果
+// 不重拉，树里会一直停在旧快照（表现为「有新增删减好像没有同步」）。
+// 用请求序号防竞态：连续两轮结束或切会话时，旧请求的结果直接丢弃。
+async function wsRefreshTree() {
+  if (!wsState.open || !wsState.sid || !wsState.root) return;
+  const sid = wsState.sid;
+  const root = wsState.root;
+  const seq = ++wsState.treeSeq;
+  const paths = Object.keys(wsState.dirs).filter((p) => {
+    const node = wsState.dirs[p];
+    return !!node && node.loaded;
+  });
+  if (!paths.length) return;
+  const results = await Promise.all(paths.map(async (p) => {
+    try {
+      const res = await api(`/api/sessions/${sid}/workspace/tree?path=${encodeURIComponent(p)}`);
+      return { path: p, res };
+    } catch (err) {
+      return { path: p, error: err };
+    }
+  }));
+  if (wsState.sid !== sid || wsState.root !== root || wsState.treeSeq !== seq) return;
+  for (const item of results) {
+    const node = wsState.dirs[item.path];
+    if (!node) continue;
+    if (item.error) {
+      // 目录可能已被删除/改名：父目录的新条目里不再有它，不会渲染；
+      // 留着旧条目只作为临时失败时的兜底，下次展开/刷新会重试。
+      node.error = item.error.message || String(item.error);
+      continue;
+    }
+    node.entries = item.res.entries || [];
+    node.loaded = true;
+    node.skipped = !!item.res.skipped;
+    node.truncated = !!item.res.truncated;
+    node.error = '';
+  }
+  if (wsState.filter) await wsSearchNow(wsState.filter);
+  else wsRenderTree();
+}
+
 function wsToggleDir(path) {
   // 目录节点是「第一次展开时」才创建的：父目录的列表里有这一项，
   // 但 wsState.dirs 里还没有它的条目。所以这里要现建，不能只查。
   const node = wsState.dirs[path] || (wsState.dirs[path] = { entries: [], loaded: false, expanded: false });
   node.expanded = !node.expanded;
-  if (node.expanded && !node.loaded) wsLoadDir(path);
+  if (node.expanded && (!node.loaded || node.error)) wsLoadDir(path, true);
   else wsRenderTree();
 }
 
@@ -1436,19 +1484,32 @@ async function wsShowDiff() {
 }
 
 // 重新拉一次当前文件（agent 改完文件后按一下就能看到新的）。
+// silent=true 用于一轮结束/切标签时的后台刷新：内容没变不重绘；文件被删掉时
+// 也要撤下旧内容并显示错误，不能继续展示过期快照；之前报错的路径恢复后也能重新读回。
 async function wsRefreshCurrentFile(silent) {
   if (!wsState.open) return;
   const file = wsState.file;
-  if (!file || !file.path || file.loading || file.error) return;
-  const before = file.content;
+  if (!file || !file.path || file.loading) return;
+  const sid = wsState.sid;
+  const path = file.path;
+  const name = file.name || path.split('/').pop();
+  const wasError = !!file.error;
   try {
-    const res = await api(`/api/sessions/${wsState.sid}/workspace/file?path=${encodeURIComponent(file.path)}`);
-    const changed = res.content !== before;
-    wsState.file = Object.assign({ path: file.path, name: file.name }, res);
+    const res = await api(`/api/sessions/${sid}/workspace/file?path=${encodeURIComponent(path)}`);
+    if (wsState.sid !== sid) return;
+    const cur = wsState.file;
+    if (!cur || cur.path !== path) return;
+    const changed = wasError || res.content !== file.content;
+    wsState.file = Object.assign({ path, name }, res);
     wsSaveActiveFileState();
     if (changed || !silent) wsRenderViewer();
-  } catch (_) {
-    if (!silent) wsRenderViewer();
+  } catch (err) {
+    if (wsState.sid !== sid) return;
+    const cur = wsState.file;
+    if (!cur || cur.path !== path) return;
+    wsState.file = { path, name, error: err.message || String(err) };
+    wsSaveActiveFileState();
+    wsRenderViewer();
   }
 }
 
@@ -1685,6 +1746,14 @@ function wsInit() {
     };
   }
 
+  const treeRefresh = $('#ws-tree-refresh');
+  if (treeRefresh) {
+    treeRefresh.onclick = () => {
+      wsRefreshTree();
+      wsRefreshStatus();
+    };
+  }
+
   const treeToggle = $('#ws-tree-toggle');
   if (treeToggle) {
     treeToggle.onclick = () => {
@@ -1857,7 +1926,7 @@ function wsRevealDir(path) {
       cur = cur ? cur + '/' + part : part;
       const node = wsState.dirs[cur] || (wsState.dirs[cur] = { entries: [], loaded: false, expanded: false });
       node.expanded = true;
-      if (!node.loaded) await wsLoadDir(cur, true);
+      if (!node.loaded || node.error) await wsLoadDir(cur, true);
     }
     wsRenderTree();
     const row = document.querySelector(`.ws-row[data-path="${CSS.escape(path)}"]`);

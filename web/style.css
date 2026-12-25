@@ -5503,9 +5503,10 @@ body.ws-fullscreen-open { overflow: hidden; }
 }
 #ws-tree-pane.collapsed .ws-tree-title,
 #ws-tree-pane.collapsed .ws-changed,
+#ws-tree-pane.collapsed .ws-tree-refresh,
 #ws-tree-pane.collapsed .ws-tree-search,
 #ws-tree-pane.collapsed .ws-tree { display: none; }
-.ws-tree-toggle { flex: none; }
+.ws-tree-toggle, .ws-tree-refresh { flex: none; }
 
 /* ---------- 工作区标签页：终端 ----------
    每个终端标签一个 host，绝对定位铺满；非活动标签 display:none 让 xterm 的

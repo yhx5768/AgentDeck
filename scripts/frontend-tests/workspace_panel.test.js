@@ -113,8 +113,11 @@ async function api(url) {
     return { entries: p === 'docs' ? window.__treeDocs : window.__treeRoot, skipped: false };
   }
   if (url.includes('/workspace/file')) {
+    window.__fileCalls = (window.__fileCalls || 0) + 1;
+    if (window.__fileError) throw new Error(window.__fileError);
+    const content = window.__fileContent !== undefined ? window.__fileContent : '# 会议纪要\\n\\n正文';
     return { path: 'docs/notes.md', name: 'notes.md', abs: '/tmp/wsdemo/docs/notes.md',
-             content: '# 会议纪要\\n\\n正文', binary: false, truncated: false, size: 20, mtime: 1 };
+             content, binary: false, truncated: false, size: 20, mtime: 1 };
   }
   if (url.includes('/workspace/search')) {
     const q = decodeURIComponent((url.split('q=')[1] || '')).toLowerCase();
@@ -149,6 +152,7 @@ ${grabFn('wsSearchNow')}
 ${grabFn('wsScheduleSearch')}
 ${grabFn('wsClearFilter')}
 ${grabFn('wsLoadDir')}
+${grabFn('wsRefreshTree')}
 ${grabFn('wsToggleDir')}
 ${grabFn('wsNewId')}
 ${grabFn('wsStartTab')}
@@ -211,12 +215,13 @@ ${grabFn('wsEnsureRoot')}
 ${grabFn('wsOpenPath')}
 ${grabFn('wsRevealFile')}
 ${grabFn('wsRefreshStatus')}
+${grabFn('wsRefreshCurrentFile')}
 ${grabFn('wsRevealDir')}
 ${grabFn('wsTreeCollapsed')}
 ${grabFn('wsDownloadURL')}
 ${grabFn('wsDownload')}
 ${grabFn('wsInitTips')}
-window.__ws = { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsToggle, wsTreeCollapsed, wsInitTips, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage, wsToggleSplit, wsToggleFullscreen };
+window.__ws = { wsState, wsRenderTree, wsLoadDir, wsRefreshTree, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsToggle, wsTreeCollapsed, wsInitTips, wsSearchNow, wsDownloadURL, wsRefreshCurrentFile, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage, wsToggleSplit, wsToggleFullscreen };
 `;
 
 const dom = new JSDOM(
@@ -250,7 +255,7 @@ win.__treeRoot = TREE_ROOT;
 win.__treeDocs = TREE_DOCS;
 win.__search = SEARCH_HITS;
 win.eval(setup);
-const { wsState, wsRenderTree, wsLoadDir, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsTreeCollapsed, wsSearchNow, wsDownloadURL, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage, wsToggleSplit, wsToggleFullscreen } = win.__ws;
+const { wsState, wsRenderTree, wsLoadDir, wsRefreshTree, wsToggleDir, wsOpenFile, wsRenderViewer, wsShowDiff, wsOpenPath, wsTreeCollapsed, wsSearchNow, wsDownloadURL, wsRefreshCurrentFile, wsEnsureTabs, wsNewTerminalTab, wsOpenBrowserTab, wsOpenFilesTab, wsShowStartPage, wsCloseTab, wsActivateTab, wsActiveTabObj, wsRestoreTabsFromStorage, wsToggleSplit, wsToggleFullscreen } = win.__ws;
 const $ = (sel) => win.document.querySelector(sel);
 const rows = () => [...win.document.querySelectorAll('#ws-tree .ws-row')].map((r) => r.dataset.path);
 
@@ -609,6 +614,105 @@ test('全屏开关切面板 class', () => {
   wsToggleFullscreen(false);
   assert.strictEqual(wsState.fullscreen, false);
   assert.ok(!panel.classList.contains('ws-fullscreen'));
+});
+
+test('刷新文件树：已加载目录的新增/删除同步，展开状态保留', async () => {
+  wsState.open = true;
+  wsState.sid = 's1';
+  wsState.root = '/tmp/wsdemo';
+  wsState.filter = '';
+  wsState.onlyChanged = false;
+  wsState.changes = {};
+  wsState.dirs = {
+    '': { entries: TREE_ROOT, loaded: true, expanded: true },
+    docs: { entries: TREE_DOCS, loaded: true, expanded: true },
+  };
+  const oldRoot = win.__treeRoot;
+  const oldDocs = win.__treeDocs;
+  win.__treeRoot = [
+    TREE_ROOT.find((e) => e.path === 'docs'),
+    { name: 'ADDED.md', path: 'ADDED.md', dir: false, size: 3, mtime: 1 },
+  ];
+  win.__treeDocs = [{ name: 'fresh.md', path: 'docs/fresh.md', dir: false, size: 3, mtime: 1 }];
+  calls.length = 0;
+  await wsRefreshTree();
+  const got = rows();
+  assert.ok(got.includes('ADDED.md'), '新增的根目录文件应出现，实际：' + JSON.stringify(got));
+  assert.ok(got.includes('docs/fresh.md'), '已加载子目录里的新增文件应出现，实际：' + JSON.stringify(got));
+  assert.ok(!got.includes('NEW.md') && !got.includes('README.md'), '已删除的根文件应消失');
+  assert.ok(!got.includes('docs/notes.md'), '已删除的子目录文件应消失');
+  assert.strictEqual(wsState.dirs.docs.expanded, true, '刷新不应把已展开目录收起');
+  assert.ok(calls.some((u) => u.includes('workspace/tree') && /path=(&|$)/.test(u)),
+    '应重拉根目录，实际：' + JSON.stringify(calls));
+  assert.ok(calls.some((u) => u.includes('workspace/tree') && u.includes('path=docs')),
+    '应重拉已加载子目录，实际：' + JSON.stringify(calls));
+  win.__treeRoot = oldRoot;
+  win.__treeDocs = oldDocs;
+  wsState.dirs = { '': { entries: TREE_ROOT, loaded: true, expanded: true } };
+});
+
+test('刷新文件树：被删目录连同旧子行一起消失', async () => {
+  wsState.open = true;
+  wsState.sid = 's1';
+  wsState.root = '/tmp/wsdemo';
+  wsState.filter = '';
+  wsState.dirs = {
+    '': { entries: TREE_ROOT, loaded: true, expanded: true },
+    docs: { entries: TREE_DOCS, loaded: true, expanded: true },
+  };
+  const oldRoot = win.__treeRoot;
+  win.__treeRoot = TREE_ROOT.filter((e) => e.path !== 'docs');
+  await wsRefreshTree();
+  const got = rows();
+  assert.ok(!got.includes('docs'), '被删目录不应再显示');
+  assert.ok(!got.includes('docs/notes.md'), '被删目录的旧子行不应残留');
+  win.__treeRoot = oldRoot;
+  wsState.dirs = { '': { entries: TREE_ROOT, loaded: true, expanded: true } };
+});
+
+test('筛选状态下刷新文件树会重跑整树搜索', async () => {
+  wsState.open = true;
+  wsState.sid = 's1';
+  wsState.root = '/tmp/wsdemo';
+  wsState.dirs = { '': { entries: TREE_ROOT, loaded: true, expanded: true } };
+  wsState.filter = 'added';
+  const oldSearch = win.__search;
+  win.__search = [{ name: 'ADDED.md', path: 'ADDED.md', dir: false, size: 3, mtime: 1 }];
+  calls.length = 0;
+  await wsRefreshTree();
+  assert.ok(rows().includes('ADDED.md'), '筛选结果应跟着刷新：' + JSON.stringify(rows()));
+  assert.ok(calls.some((u) => u.includes('/workspace/search') && u.includes('q=added')));
+  wsState.filter = '';
+  wsState.search = { q: '', entries: [], loaded: false, loading: false, error: '', truncated: false };
+  win.__search = oldSearch;
+});
+
+test('预览中的文件被删后刷新撤下旧内容，恢复后能重新读回', async () => {
+  wsState.open = true;
+  wsState.sid = 's1';
+  wsState.root = '/tmp/wsdemo';
+  wsState.tabs = [];
+  wsState.activeTab = '';
+  wsState.fileTab = null;
+  wsState.mode = 'preview';
+  wsState.diff = null;
+  wsState.line = 0;
+  wsState.file = { path: 'docs/notes.md', name: 'notes.md', content: '旧内容', binary: false };
+  win.__fileContent = '# 新内容';
+  await wsRefreshCurrentFile(true);
+  assert.ok($('#ws-viewer-body').innerHTML.includes('新内容'), '内容变了应重绘');
+  win.__fileError = '文件不存在';
+  await wsRefreshCurrentFile(true);
+  assert.ok(wsState.file.error, '文件被删刷新后应带错误');
+  assert.ok($('#ws-viewer-body').innerHTML.includes('文件不存在'), '应显示错误而不是旧内容');
+  assert.ok(!$('#ws-viewer-body').innerHTML.includes('新内容'), '旧内容必须撤下');
+  delete win.__fileError;
+  win.__fileContent = '# 回来了';
+  await wsRefreshCurrentFile(true);
+  assert.ok(!wsState.file.error, '恢复后错误应清掉');
+  assert.ok($('#ws-viewer-body').innerHTML.includes('回来了'), '恢复后应重新显示新内容');
+  delete win.__fileContent;
+  wsState.file = null;
 });
 
 // CommonJS 文件里不能混顶层 await：整个跑一遍包进 async main。

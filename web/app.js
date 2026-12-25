@@ -11426,10 +11426,11 @@ function renderEvent(ev, box) {
     } else if (d.state === 'turn_end' || d.state === 'interrupted') {
       liveFinalizeAll(); // 中断时部分 block 永远等不到完整事件，固化已生成的内容
       updateStatusUI({ running: false, queued: 0 });
-      // 一轮跑完，agent 可能改了一堆文件：刷新工作区面板的 git 改动标记，
-      // 并把正在预览的文件重新读一遍（内容变了才重绘）。
+      // 一轮跑完，agent 可能改了一堆文件：刷新工作区面板的 git 改动标记、
+      // 文件树（新增/删除的条目）以及正在预览的文件（内容变了才重绘）。
       if (!state.renderingHistory && typeof wsRefreshStatus === 'function') {
         wsRefreshStatus();
+        if (typeof wsRefreshTree === 'function') wsRefreshTree();
         if (typeof wsRefreshCurrentFile === 'function') wsRefreshCurrentFile(true);
       }
       // Submit any message held while this turn was running. 历史回放里的旧
