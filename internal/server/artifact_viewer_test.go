@@ -738,6 +738,62 @@ func TestArtifactViewerBoundCardPanelAuthenticatedOnly(t *testing.T) {
 	}
 }
 
+func TestArtifactViewerCardPanelCarriesArtifactContext(t *testing.T) {
+	s, _ := boardMCPServer(t)
+	createArtifactTestTask(t, s)
+	artifact := publishShareTestArtifact(t, s, "T-1", map[string]any{
+		"title": "多产物验收 A", "kind": "markdown", "filename": "report-a.md", "content": "# A\n",
+	})
+	id, _ := artifact["id"].(string)
+	url := "http://deck.local/api/agent-board/artifacts/" + id
+
+	// Viewer opened with ?token=: the card panel must carry the current
+	// artifact's metadata for the message context, but its artifact link must
+	// never include the query token.
+	s.cfg().GatewayToken = "viewer-secret"
+	req := viewerDocumentRequest(url + "?token=viewer-secret")
+	req.SetPathValue("id", id)
+	body := serveArtifactGET(s, req).Body.String()
+	s.cfg().GatewayToken = ""
+
+	panel := viewerCardPanel(body)
+	if panel == "" {
+		t.Fatalf("authenticated viewer missing bound-card panel: %s", body)
+	}
+	for _, want := range []string{
+		`data-artifact-id="` + id + `"`,
+		`data-artifact-title="多产物验收 A"`,
+		`data-artifact-kind="Markdown"`,
+		`data-artifact-filename="report-a.md"`,
+		`data-artifact-size="4 B"`,
+		`data-artifact-url="http://deck.local/api/agent-board/artifacts/` + id + `"`,
+	} {
+		if !strings.Contains(panel, want) {
+			t.Fatalf("viewer card panel missing %q: %s", want, panel)
+		}
+	}
+	if strings.Contains(panel, `data-artifact-url="http://deck.local/api/agent-board/artifacts/`+id+`?token=`) {
+		t.Fatalf("viewer card panel artifact context link leaked token: %s", panel)
+	}
+	for _, want := range []string{"artifactContext", "产物 ID:", "产物类型:", "产物链接:"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("authenticated viewer script missing %q", want)
+		}
+	}
+
+	// Public share page: no card panel, no artifact context metadata/script.
+	share := createShareTestLink(t, s, id, 0, http.StatusCreated)
+	token := shareTokenFromURL(t, share["url"].(string))
+	req = viewerDocumentRequest("http://deck.local/s/" + token)
+	req.SetPathValue("token", token)
+	publicBody := serveShareGET(s, req).Body.String()
+	for _, forbidden := range []string{"data-artifact-url", `data-artifact-title="多产物验收 A"`, "artifactContext", "产物 ID:"} {
+		if strings.Contains(publicBody, forbidden) {
+			t.Fatalf("public share viewer leaked %q", forbidden)
+		}
+	}
+}
+
 func TestArtifactViewerBoundCardPanelHiddenForArchivedAndOrphan(t *testing.T) {
 	s, _ := boardMCPServer(t)
 	createArtifactTestTask(t, s)

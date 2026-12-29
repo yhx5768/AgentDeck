@@ -5664,7 +5664,7 @@ function boardMsgParse(d) {
       // 没有分隔线的旧格式：只剥开头的 key: value 行。
       const lines = rest.split('\n');
       let n = 0;
-      while (n < lines.length && /^(task_id|标题|状态|标签|worker|会话|cwd|最近事件|报告)[:：]/.test(lines[n])) n++;
+      while (n < lines.length && /^(task_id|标题|状态|标签|worker|会话|cwd|最近事件|报告|产物 ID|产物类型|产物链接|产物)[:：]/.test(lines[n])) n++;
       headBlock = lines.slice(0, n).join('\n');
       body = lines.slice(n).join('\n');
     }
@@ -5681,6 +5681,10 @@ function boardMsgParse(d) {
     cwd: '',
     lastEvent: '',
     report: '',
+    artifact: '',
+    artifactId: '',
+    artifactKind: '',
+    artifactLink: '',
     body: body.replace(/^\n+/, ''),
   };
   for (const line of headBlock.split('\n')) {
@@ -5703,6 +5707,10 @@ function boardMsgParse(d) {
     } else if (key === 'cwd') info.cwd = val;
     else if (key === '最近事件') info.lastEvent = val;
     else if (key === '报告') info.report = val;
+    else if (key === '产物') info.artifact = val;
+    else if (key === '产物 ID') info.artifactId = val;
+    else if (key === '产物类型') info.artifactKind = val;
+    else if (key === '产物链接') info.artifactLink = val;
   }
   if (structured) info.taskId = structured;
   return info;
@@ -5847,6 +5855,9 @@ function boardMsgBubble(box, ts, info, images, opts) {
     ['cwd', info.cwd],
     ['最近事件', info.lastEvent],
     ['报告', info.report],
+    ['产物', [info.artifact, info.artifactId].filter(Boolean).join(' · ')],
+    ['产物类型', info.artifactKind],
+    ['产物链接', info.artifactLink],
   ].filter((row) => row[1]);
   if (rows.length) {
     const details = document.createElement('details');

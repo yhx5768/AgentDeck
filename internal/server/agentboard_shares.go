@@ -535,7 +535,7 @@ func (s *Server) handleArtifactShare(w http.ResponseWriter, r *http.Request) {
 	// and file shares keep serving raw bytes so existing embeds stay unchanged.
 	if artifact.Kind == "markdown" && artifactShareWantsViewer(r) {
 		s.recordArtifactShareVisit(w, r, st, share)
-		if err := s.serveArtifactViewer(w, artifact, true, ""); err != nil {
+		if err := s.serveArtifactViewer(w, r, artifact, true, ""); err != nil {
 			log.Printf("public artifact viewer %s: %v", artifact.ID, err)
 		}
 		return

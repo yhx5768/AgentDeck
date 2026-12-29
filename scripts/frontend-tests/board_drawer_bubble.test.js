@@ -192,6 +192,42 @@ test('解析新格式：结构化 task_id 优先，元信息与正文分离', ()
   assert.strictEqual(info.body, '正文第一行\n---\n正文里的分隔线不是边界', '正文里再出现 --- 不能被当分隔线');
 });
 
+test('产物查看页上下文：解析并展示当前产物信息', () => {
+  const text = [
+    '【来自产物查看页】',
+    'task_id: T-42',
+    '标题: 修复看板气泡',
+    '状态: 进行中 · 项目: cc-webui',
+    'worker: 牛马号-UI · 会话: sess-1',
+    'cwd: /home/x/proj',
+    '最近事件: 主 Agent 收到消息',
+    '报告: —',
+    '产物: 验收报告 A',
+    '产物 ID: A-20261229-165745-f3be8457',
+    '产物类型: Markdown · report-a.md · 4 B',
+    '产物链接: http://deck.local/api/agent-board/artifacts/A-20261229-165745-f3be8457',
+    '---',
+    '看看这个产物',
+  ].join('\n');
+  const info = parse({ text, board_task_id: 'T-42' });
+  assert.ok(info);
+  assert.strictEqual(info.label, '来自产物查看页');
+  assert.strictEqual(info.artifact, '验收报告 A');
+  assert.strictEqual(info.artifactId, 'A-20261229-165745-f3be8457');
+  assert.strictEqual(info.artifactKind, 'Markdown · report-a.md · 4 B');
+  assert.strictEqual(info.artifactLink, 'http://deck.local/api/agent-board/artifacts/A-20261229-165745-f3be8457');
+  assert.strictEqual(info.body, '看看这个产物');
+  reset();
+  const bubble = bubbleFor(box, null, info, []);
+  const details = bubble.parentElement.querySelector('.bd-more');
+  assert.ok(details, '产物元信息进折叠区');
+  assert.ok(details.textContent.includes('验收报告 A'));
+  assert.ok(details.textContent.includes('A-20261229-165745-f3be8457'));
+  assert.ok(details.textContent.includes('Markdown · report-a.md · 4 B'));
+  assert.ok(details.textContent.includes('http://deck.local/api/agent-board/artifacts/A-20261229-165745-f3be8457'));
+  assert.strictEqual(bubble.parentElement.querySelector('.bd-body').textContent, '看看这个产物');
+});
+
 test('解析旧消息（没有 board_task_id）：按头部标签识别并从正文取 task_id', () => {
   const old = NEW_TEXT.replace('【来自看板任务抽屉】', '【来自看板任务抽屉】');
   const info = parse({ text: old });

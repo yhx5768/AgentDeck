@@ -282,7 +282,7 @@ func (s *Server) handleAgentBoardArtifact(w http.ResponseWriter, r *http.Request
 	// Top-level browser navigation gets the sharing/markdown wrapper; API
 	// clients, iframe embeds, downloads and ?raw=1 keep the raw bytes.
 	if artifactWantsViewer(r) {
-		if err := s.serveArtifactViewer(w, artifact, false, token); err != nil {
+		if err := s.serveArtifactViewer(w, r, artifact, false, token); err != nil {
 			log.Printf("artifact viewer %s: %v", artifact.ID, err)
 		}
 		return

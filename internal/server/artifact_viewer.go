@@ -181,6 +181,7 @@ type artifactViewerData struct {
 	Mode         string
 	Nonce        string
 	ArtifactID   string
+	ArtifactURL  string
 	HasFilename  bool
 	HasSize      bool
 	Public       bool
@@ -409,7 +410,7 @@ body.av-card-open { padding-right: min(460px, 100vw); box-sizing: border-box; }
 {{end}}
 </main>
 {{if and (not .Public) .HasTask (not .TaskArchived)}}
-<aside class="av-card hidden" id="av-card" aria-label="卡片详情">
+<aside class="av-card hidden" id="av-card" aria-label="卡片详情" data-artifact-id="{{.ArtifactID}}" data-artifact-title="{{.Title}}" data-artifact-kind="{{.KindLabel}}" data-artifact-filename="{{.Filename}}" data-artifact-size="{{.SizeLabel}}" data-artifact-url="{{.ArtifactURL}}">
   <header class="pa-ah av-card-head">
     <span class="pa-pill" id="avc-status">卡片</span>
     <span class="pa-id-wrap">
@@ -1043,6 +1044,28 @@ const artifactViewerCardScript = `(function () {
     stopPoll();
   }
 
+  // 当前正在看的产物：来自服务端渲染在 #av-card 上的 data-artifact-*。
+  // 产物链接由服务端按 artifactBaseURL 生成，不带 ?token=，可以安全地写进
+  // 消息上下文。
+  function artifactContext() {
+    function attr(name) {
+      var value = panel.getAttribute(name) || '';
+      return value.replace(/[\r\n\t]+/g, ' ').trim();
+    }
+    var id = attr('data-artifact-id');
+    if (!id) return '';
+    var lines = [];
+    var title = attr('data-artifact-title');
+    if (title) lines.push('产物: ' + title);
+    lines.push('产物 ID: ' + id);
+    var meta = [attr('data-artifact-kind'), attr('data-artifact-filename'), attr('data-artifact-size')]
+      .filter(Boolean);
+    if (meta.length) lines.push('产物类型: ' + meta.join(' · '));
+    var url = attr('data-artifact-url');
+    if (url) lines.push('产物链接: ' + url);
+    return lines.join('\n');
+  }
+
   function taskContext(task) {
     var lines = [
       '【来自产物查看页】',
@@ -1052,12 +1075,14 @@ const artifactViewerCardScript = `(function () {
       'worker: ' + (task.worker || '未派工') + ' · 会话: ' + (task.session || '—'),
       'cwd: ' + (task.cwd || '—'),
       '最近事件: ' + (task.last_event || '—'),
-      '报告: ' + (task.report_file || '—'),
-      '---'
+      '报告: ' + (task.report_file || '—')
     ];
     if (Array.isArray(task.tags) && task.tags.length) {
       lines.splice(4, 0, '标签: ' + task.tags.join(' / '));
     }
+    var artifact = artifactContext();
+    if (artifact) lines.push(artifact);
+    lines.push('---');
     return lines.join('\n');
   }
 
@@ -1179,7 +1204,7 @@ func (s *Server) artifactViewerFileInfo(artifact *boarddb.TaskArtifact) os.FileI
 	return info
 }
 
-func (s *Server) serveArtifactViewer(w http.ResponseWriter, artifact *boarddb.TaskArtifact, public bool, token string) error {
+func (s *Server) serveArtifactViewer(w http.ResponseWriter, r *http.Request, artifact *boarddb.TaskArtifact, public bool, token string) error {
 	nonce, err := artifactViewerNonce()
 	if err != nil {
 		return err
@@ -1239,6 +1264,10 @@ func (s *Server) serveArtifactViewer(w http.ResponseWriter, artifact *boarddb.Ta
 	// The authenticated viewer links back to the card the artifact belongs to.
 	// Public /s/ pages never carry task metadata (or the link), and artifacts
 	// whose card is missing simply omit the chip.
+	if !public {
+		base, _ := s.artifactBaseURL(r)
+		data.ArtifactURL = strings.TrimRight(base, "/") + "/api/agent-board/artifacts/" + url.PathEscape(artifact.ID)
+	}
 	if hasTask {
 		data.HasTask = true
 		data.TaskID = taskLink.ID
